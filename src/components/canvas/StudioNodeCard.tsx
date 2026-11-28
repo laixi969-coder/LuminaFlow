@@ -1,16 +1,22 @@
 "use client";
 
 import React, { useRef } from "react";
+import Link from "next/link";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import {
   Clapperboard,
+  Copy,
+  Download,
+  ExternalLink,
   FileText,
   Film,
   Image as ImageIcon,
   Layers,
   Loader2,
+  Maximize2,
   Mic,
   Play,
+  Plus,
   Scissors,
   ScrollText,
   Trash2,
@@ -21,24 +27,32 @@ import { LATEST_IMAGE_MODELS, LATEST_VIDEO_MODELS } from "@/data/models";
 
 export const NODE_META: Record<
   CanvasNodeType,
-  { label: string; desc: string; dot: string; icon: React.ComponentType<{ className?: string; strokeWidth?: number }> }
+  {
+    label: string;
+    desc: string;
+    dot: string;
+    icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
+  }
 > = {
-  text: { label: "文字", desc: "剧本、广告词、品牌文案", dot: "#a1a1a6", icon: FileText },
-  image: { label: "图片", desc: "主图、海报、商业静帧", dot: "#3b82f6", icon: ImageIcon },
-  video: { label: "视频", desc: "可灵 / 即梦 / Fal 动态镜头", dot: "#4cc38a", icon: Film },
-  audio: { label: "音频", desc: "口播配音与配乐", dot: "#a1a1a6", icon: Mic },
-  script: { label: "脚本", desc: "结构化分镜表", dot: "#a1a1a6", icon: ScrollText },
-  "video-compose": { label: "影片合成", desc: "多轨合成与成片导出", dot: "#4cc38a", icon: Scissors },
-  "image-editor": { label: "图片编辑台", desc: "局部重绘与图层合成", dot: "#3b82f6", icon: Layers },
-  director: { label: "导演台", desc: "机位、焦段与运镜参数", dot: "#d4a054", icon: Clapperboard },
-  upload: { label: "素材上传", desc: "本地商品图与参考图", dot: "#85858b", icon: Upload },
+  text: { label: "文字", desc: "剧本、广告词、品牌文案", dot: "#b4bac8", icon: FileText },
+  image: { label: "图片", desc: "主图、海报、商业静帧", dot: "#e5a03b", icon: ImageIcon },
+  video: { label: "视频", desc: "可灵 / 即梦 / Fal 动态镜头", dot: "#2fd3c5", icon: Film },
+  audio: { label: "音频", desc: "口播配音与配乐", dot: "#b4bac8", icon: Mic },
+  script: { label: "脚本", desc: "结构化分镜表", dot: "#b4bac8", icon: ScrollText },
+  "video-compose": { label: "影片合成", desc: "多轨合成与成片导出", dot: "#35c48b", icon: Scissors },
+  "image-editor": { label: "图片编辑台", desc: "局部重绘与图层合成", dot: "#e5a03b", icon: Layers },
+  director: { label: "导演台", desc: "机位、焦段与运镜参数", dot: "#e5a03b", icon: Clapperboard },
+  upload: { label: "素材上传", desc: "本地商品图与参考图", dot: "#8c93a6", icon: Upload },
 };
 
 interface StudioNodeCardProps extends NodeProps<StudioNode> {
   data: StudioNodeData & {
     onUpdate?: (patch: Partial<StudioNodeData>) => void;
     onDelete?: () => void;
+    onDuplicate?: () => void;
     onRun?: () => void;
+    onPreview?: (url: string) => void;
+    onPickMedia?: () => void;
   };
 }
 
@@ -55,7 +69,7 @@ export function StudioNodeCard({ data, selected }: StudioNodeCardProps) {
       data.onUpdate?.({
         label: file.name,
         outputUrl: String(reader.result),
-        outputMediaType: "image",
+        outputMediaType: file.type.startsWith("video/") ? "video" : "image",
         status: "done",
       });
     };
@@ -64,25 +78,25 @@ export function StudioNodeCard({ data, selected }: StudioNodeCardProps) {
 
   return (
     <div
-      className={`w-[312px] rounded-xl border bg-[#19191b] transition-colors duration-150 ${
-        selected ? "border-[#3b82f6]" : "border-white/[0.1] hover:border-white/[0.18]"
+      className={`w-[320px] rounded-xl border bg-[var(--panel-2)] transition-colors duration-150 ${
+        selected ? "border-[var(--accent)]" : "border-[var(--border-strong)] hover:border-[var(--border-strong)]"
       }`}
     >
       <Handle type="target" position={Position.Left} />
       <Handle type="source" position={Position.Right} />
 
       {/* Node Header */}
-      <div className="flex items-center justify-between border-b border-white/[0.08] px-3.5 py-2.5">
+      <div className="flex items-center justify-between border-b border-[var(--border)] px-3.5 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
           <span
             className="h-2 w-2 shrink-0 rounded-full"
             style={{ backgroundColor: meta.dot }}
           />
-          <Icon className="h-4 w-4 shrink-0 text-[#85858b]" strokeWidth={1.5} />
+          <Icon className="h-4 w-4 shrink-0 text-[var(--ink-3)]" strokeWidth={1.5} />
           <input
             value={data.label}
             onChange={(e) => data.onUpdate?.({ label: e.target.value })}
-            className="nodrag min-w-0 flex-1 bg-transparent text-xs font-medium text-[#ededed] outline-none"
+            className="nodrag min-w-0 flex-1 bg-transparent text-xs font-medium text-[var(--ink-1)] outline-none"
           />
         </div>
         <div className="flex items-center gap-1">
@@ -91,7 +105,7 @@ export function StudioNodeCard({ data, selected }: StudioNodeCardProps) {
               onClick={() => data.onRun?.()}
               disabled={data.status === "running"}
               title="运行此节点"
-              className="nodrag flex h-6 items-center gap-1 rounded-md border border-white/[0.08] bg-[#232325] px-2 text-[11px] font-medium text-[#ededed] transition-colors duration-150 hover:bg-[#ededed] hover:text-[#111112] disabled:opacity-50"
+              className="nodrag flex h-6 items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--panel-3)] px-2 text-[11px] font-medium text-[var(--ink-1)] transition-colors hover:bg-[var(--accent)] hover:text-[var(--on-accent)] disabled:opacity-50"
             >
               {data.status === "running" ? (
                 <Loader2 className="h-3 w-3 animate-spin" strokeWidth={1.5} />
@@ -102,9 +116,16 @@ export function StudioNodeCard({ data, selected }: StudioNodeCardProps) {
             </button>
           )}
           <button
+            onClick={() => data.onDuplicate?.()}
+            title="复制节点"
+            className="nodrag rounded-md p-1 text-[var(--ink-3)] transition-colors hover:text-[var(--ink-1)]"
+          >
+            <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
+          </button>
+          <button
             onClick={() => data.onDelete?.()}
             title="删除节点"
-            className="nodrag rounded-md p-1 text-[#85858b] transition-colors duration-150 hover:text-[#e5484d]"
+            className="nodrag rounded-md p-1 text-[var(--ink-3)] transition-colors hover:text-[var(--down)]"
           >
             <Trash2 className="h-3.5 w-3.5" strokeWidth={1.5} />
           </button>
@@ -114,36 +135,55 @@ export function StudioNodeCard({ data, selected }: StudioNodeCardProps) {
       {/* Node Body */}
       <div className="nodrag space-y-2.5 p-3.5 text-xs">
         {data.nodeType === "upload" && (
-          <div>
+          <div className="space-y-2">
             <input
               ref={fileRef}
               type="file"
-              accept="image/*"
+              accept="image/*,video/*"
               onChange={handleUpload}
               className="hidden"
             />
             {data.outputUrl ? (
               <div className="relative">
-                <img
-                  src={data.outputUrl}
-                  alt={data.label}
-                  className="h-40 w-full rounded-lg border border-white/[0.08] object-cover"
-                />
-                <button
-                  onClick={() => fileRef.current?.click()}
-                  className="absolute bottom-2 right-2 rounded-md bg-black/75 px-2 py-1 text-[11px] text-[#ededed]"
-                >
-                  更换
-                </button>
+                {data.outputMediaType === "video" ? (
+                  <video
+                    src={data.outputUrl}
+                    controls
+                    className="h-40 w-full rounded-lg border border-[var(--border)] bg-black object-cover"
+                  />
+                ) : (
+                  <img
+                    src={data.outputUrl}
+                    alt={data.label}
+                    className="h-40 w-full rounded-lg border border-[var(--border)] object-cover"
+                  />
+                )}
+                <div className="absolute bottom-2 right-2 flex gap-1">
+                  <button
+                    onClick={() => fileRef.current?.click()}
+                    className="rounded-md bg-black/75 px-2 py-1 text-[11px] text-[var(--ink-1)]"
+                  >
+                    更换
+                  </button>
+                </div>
               </div>
             ) : (
-              <button
-                onClick={() => fileRef.current?.click()}
-                className="flex h-24 w-full flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed border-white/[0.12] bg-[#141415] text-[#85858b] transition-colors duration-150 hover:border-white/[0.25] hover:text-[#ededed]"
-              >
-                <Upload className="h-4 w-4" strokeWidth={1.5} />
-                <span>选择本地参考图</span>
-              </button>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  onClick={() => fileRef.current?.click()}
+                  className="flex h-20 flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-[var(--border-strong)] bg-[var(--bg)] text-[11px] text-[var(--ink-3)] hover:border-[var(--border-strong)] hover:text-[var(--ink-1)]"
+                >
+                  <Upload className="h-4 w-4" strokeWidth={1.5} />
+                  <span>本地上传</span>
+                </button>
+                <button
+                  onClick={() => data.onPickMedia?.()}
+                  className="flex h-20 flex-col items-center justify-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--bg)] text-[11px] text-[var(--ink-3)] hover:border-white/[0.2] hover:text-[var(--ink-1)]"
+                >
+                  <Layers className="h-4 w-4" strokeWidth={1.5} />
+                  <span>从商品/素材选</span>
+                </button>
+              </div>
             )}
           </div>
         )}
@@ -153,18 +193,30 @@ export function StudioNodeCard({ data, selected }: StudioNodeCardProps) {
           data.nodeType === "video-compose") && (
           <div className="space-y-2">
             {data.nodeType === "audio" && (
-              <input
-                value={data.voiceTone || ""}
-                onChange={(e) => data.onUpdate?.({ voiceTone: e.target.value })}
-                placeholder="音色与语速"
-                className="h-8 w-full rounded-lg border border-white/[0.08] bg-[#141415] px-2.5 text-xs text-[#ededed] outline-none focus:border-[#3b82f6]"
-              />
+              <div className="grid grid-cols-3 gap-1.5">
+                <input
+                  value={data.voiceTone || ""}
+                  onChange={(e) => data.onUpdate?.({ voiceTone: e.target.value })}
+                  placeholder="音色描述"
+                  className="col-span-2 h-8 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs text-[var(--ink-1)] outline-none focus:border-[var(--accent)]"
+                />
+                <select
+                  value={data.voiceSpeed || "1.0x"}
+                  onChange={(e) => data.onUpdate?.({ voiceSpeed: e.target.value })}
+                  className="h-8 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-1.5 font-mono text-[11px] text-[var(--ink-2)] outline-none"
+                >
+                  <option value="0.85x">0.85x</option>
+                  <option value="1.0x">1.0x</option>
+                  <option value="1.15x">1.15x</option>
+                  <option value="1.3x">1.3x</option>
+                </select>
+              </div>
             )}
             <textarea
               rows={4}
               value={data.content || ""}
               onChange={(e) => data.onUpdate?.({ content: e.target.value })}
-              className="w-full resize-none rounded-lg border border-white/[0.08] bg-[#141415] p-2.5 text-xs leading-relaxed text-[#ededed] outline-none focus:border-[#3b82f6]"
+              className="w-full resize-none rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5 text-xs leading-relaxed text-[var(--ink-1)] outline-none focus:border-[var(--accent)]"
             />
           </div>
         )}
@@ -174,54 +226,115 @@ export function StudioNodeCard({ data, selected }: StudioNodeCardProps) {
             {(data.shots || []).map((s, idx) => (
               <div
                 key={s.id}
-                className="rounded-lg border border-white/[0.08] bg-[#141415] p-2.5 text-[11px]"
+                className="space-y-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5 text-[11px]"
               >
-                <div className="flex items-center justify-between font-medium text-[#ededed]">
+                <div className="flex items-center justify-between font-medium text-[var(--ink-1)]">
                   <span>
-                    <span className="font-mono text-[#85858b]">0{idx + 1}</span> {s.shot}
+                    <span className="font-mono text-[var(--ink-3)]">0{idx + 1}</span> {s.shot}
                   </span>
-                  <span className="font-mono text-[#85858b] tabular-nums">{s.duration}</span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-mono text-[var(--ink-3)] tabular-nums">{s.duration}</span>
+                    {(data.shots || []).length > 1 && (
+                      <button
+                        onClick={() =>
+                          data.onUpdate?.({
+                            shots: (data.shots || []).filter((x) => x.id !== s.id),
+                          })
+                        }
+                        className="text-[var(--ink-3)] hover:text-[var(--down)]"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <div className="mt-1 text-[#a1a1a6]">{s.visual}</div>
-                <div className="mt-1 text-[#85858b]">
-                  {s.camera} · {s.voiceover}
-                </div>
+                <input
+                  value={s.visual}
+                  onChange={(e) =>
+                    data.onUpdate?.({
+                      shots: (data.shots || []).map((x) =>
+                        x.id === s.id ? { ...x, visual: e.target.value } : x
+                      ),
+                    })
+                  }
+                  placeholder="画面描述"
+                  className="w-full rounded border border-[var(--border)] bg-[var(--panel-2)] px-2 py-1 text-[11px] text-[var(--ink-2)] outline-none focus:border-[var(--accent)]"
+                />
+                <input
+                  value={s.voiceover}
+                  onChange={(e) =>
+                    data.onUpdate?.({
+                      shots: (data.shots || []).map((x) =>
+                        x.id === s.id ? { ...x, voiceover: e.target.value } : x
+                      ),
+                    })
+                  }
+                  placeholder="口播台词"
+                  className="w-full rounded border border-[var(--border)] bg-[var(--panel-2)] px-2 py-1 text-[11px] text-[var(--ink-3)] outline-none focus:border-[var(--accent)]"
+                />
               </div>
             ))}
+            <button
+              onClick={() =>
+                data.onUpdate?.({
+                  shots: [
+                    ...(data.shots || []),
+                    {
+                      id: `shot-${Date.now()}`,
+                      shot: `镜头 ${(data.shots || []).length + 1}`,
+                      duration: "3s",
+                      visual: "补充新镜头画面描述",
+                      camera: "平缓推近",
+                      voiceover: "补充对应口播文案",
+                    },
+                  ],
+                })
+              }
+              className="flex h-7 w-full items-center justify-center gap-1 rounded-lg border border-dashed border-[var(--border-strong)] text-[11px] text-[var(--ink-3)] hover:border-white/[0.2] hover:text-[var(--ink-1)]"
+            >
+              <Plus className="h-3 w-3" /> 添加分镜
+            </button>
           </div>
         )}
 
         {data.nodeType === "director" && (
           <div className="grid grid-cols-2 gap-2 text-xs">
             <label className="space-y-1">
-              <span className="text-[#85858b]">焦段</span>
+              <span className="text-[var(--ink-3)]">焦段</span>
               <select
                 value={data.focalLength || "50mm"}
                 onChange={(e) => data.onUpdate?.({ focalLength: e.target.value })}
-                className="h-8 w-full rounded-lg border border-white/[0.08] bg-[#141415] px-2 font-mono text-xs text-[#ededed] outline-none"
+                className="h-8 w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-xs text-[var(--ink-1)] outline-none"
               >
                 <option value="24mm">24mm</option>
                 <option value="35mm">35mm</option>
                 <option value="50mm">50mm</option>
                 <option value="85mm">85mm</option>
+                <option value="135mm">135mm</option>
               </select>
             </label>
             <label className="space-y-1">
-              <span className="text-[#85858b]">机位</span>
+              <span className="text-[var(--ink-3)]">机位</span>
               <input
                 value={data.shotAngle || "平视 10°"}
                 onChange={(e) => data.onUpdate?.({ shotAngle: e.target.value })}
-                className="h-8 w-full rounded-lg border border-white/[0.08] bg-[#141415] px-2 text-xs text-[#ededed] outline-none"
+                className="h-8 w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 text-xs text-[var(--ink-1)] outline-none"
               />
             </label>
             <label className="col-span-2 space-y-1">
-              <span className="text-[#85858b]">运镜轨迹</span>
+              <span className="text-[var(--ink-3)]">运镜轨迹</span>
               <input
                 value={data.cameraMove || "30° 弧线环绕"}
                 onChange={(e) => data.onUpdate?.({ cameraMove: e.target.value })}
-                className="h-8 w-full rounded-lg border border-white/[0.08] bg-[#141415] px-2 text-xs text-[#ededed] outline-none"
+                className="h-8 w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 text-xs text-[var(--ink-1)] outline-none"
               />
             </label>
+            <Link
+              href="/apps/director"
+              className="col-span-2 flex h-7 items-center justify-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--bg)] text-[11px] text-[var(--accent)] hover:bg-[var(--panel-3)]"
+            >
+              <ExternalLink className="h-3 w-3" /> 打开 3D 导演台全屏视口
+            </Link>
           </div>
         )}
 
@@ -229,12 +342,32 @@ export function StudioNodeCard({ data, selected }: StudioNodeCardProps) {
           data.nodeType === "video" ||
           data.nodeType === "image-editor") && (
           <div className="space-y-2">
+            {data.nodeType === "image-editor" && (
+              <div className="flex items-center justify-between gap-2">
+                <select
+                  value={data.editMode || "局部替换填充"}
+                  onChange={(e) => data.onUpdate?.({ editMode: e.target.value })}
+                  className="h-7 flex-1 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 text-[11px] text-[var(--ink-1)] outline-none"
+                >
+                  <option value="局部替换填充">局部替换填充</option>
+                  <option value="抠图换背景">抠图换背景</option>
+                  <option value="智能消除">智能消除</option>
+                  <option value="超清放大 4K">超清放大 4K</option>
+                </select>
+                <Link
+                  href="/apps/region"
+                  className="flex h-7 items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 text-[11px] text-[var(--accent)] hover:bg-[var(--panel-3)]"
+                >
+                  <ExternalLink className="h-3 w-3" /> 涂抹台
+                </Link>
+              </div>
+            )}
             <textarea
               rows={3}
               value={data.prompt || ""}
               onChange={(e) => data.onUpdate?.({ prompt: e.target.value })}
               placeholder="提示词（上游连线内容将自动注入）"
-              className="w-full resize-none rounded-lg border border-white/[0.08] bg-[#141415] p-2.5 text-xs text-[#ededed] placeholder-[#85858b] outline-none focus:border-[#3b82f6]"
+              className="w-full resize-none rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5 text-xs text-[var(--ink-1)] placeholder-[var(--ink-3)] outline-none focus:border-[var(--accent)]"
             />
             <select
               value={
@@ -242,7 +375,7 @@ export function StudioNodeCard({ data, selected }: StudioNodeCardProps) {
                 (data.nodeType === "video" ? "kling-v2-6" : "fal-ai/flux-2-pro")
               }
               onChange={(e) => data.onUpdate?.({ model: e.target.value })}
-              className="h-8 w-full rounded-lg border border-white/[0.08] bg-[#141415] px-2 font-mono text-[11px] text-[#a1a1a6] outline-none"
+              className="h-8 w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-[11px] text-[var(--ink-2)] outline-none"
             >
               {data.model &&
                 !(data.nodeType === "video" ? LATEST_VIDEO_MODELS : LATEST_IMAGE_MODELS).some(
@@ -258,7 +391,7 @@ export function StudioNodeCard({ data, selected }: StudioNodeCardProps) {
               <select
                 value={data.aspectRatio || (data.nodeType === "video" ? "16:9" : "3:4")}
                 onChange={(e) => data.onUpdate?.({ aspectRatio: e.target.value })}
-                className="h-7 rounded-md border border-white/[0.08] bg-[#141415] px-2 font-mono text-[11px] text-[#a1a1a6] outline-none"
+                className="h-7 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-[11px] text-[var(--ink-2)] outline-none"
               >
                 <option value="1:1">1:1</option>
                 <option value="3:4">3:4</option>
@@ -269,7 +402,7 @@ export function StudioNodeCard({ data, selected }: StudioNodeCardProps) {
                 <select
                   value={data.duration || "5s"}
                   onChange={(e) => data.onUpdate?.({ duration: e.target.value })}
-                  className="h-7 rounded-md border border-white/[0.08] bg-[#141415] px-2 font-mono text-[11px] text-[#a1a1a6] outline-none"
+                  className="h-7 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-[11px] text-[var(--ink-2)] outline-none"
                 >
                   <option value="5s">5s</option>
                   <option value="10s">10s</option>
@@ -278,14 +411,14 @@ export function StudioNodeCard({ data, selected }: StudioNodeCardProps) {
                 <select
                   value={data.quality || "2K"}
                   onChange={(e) => data.onUpdate?.({ quality: e.target.value })}
-                  className="h-7 rounded-md border border-white/[0.08] bg-[#141415] px-2 font-mono text-[11px] text-[#a1a1a6] outline-none"
+                  className="h-7 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-[11px] text-[var(--ink-2)] outline-none"
                 >
                   <option value="1K">1K</option>
                   <option value="2K">2K</option>
                   <option value="4K">4K</option>
                 </select>
               )}
-              <span className="ml-auto font-mono text-[11px] text-[#85858b]">
+              <span className="ml-auto font-mono text-[11px] text-[var(--ink-3)]">
                 {data.status === "done"
                   ? "就绪"
                   : data.status === "running"
@@ -300,21 +433,45 @@ export function StudioNodeCard({ data, selected }: StudioNodeCardProps) {
 
         {/* Output Preview */}
         {data.outputUrl && data.nodeType !== "upload" && (
-          <div className="overflow-hidden rounded-lg border border-white/[0.08] bg-[#0f0f10]">
+          <div className="group relative overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--page)]">
             {data.outputMediaType === "video" ? (
               <video src={data.outputUrl} controls className="max-h-48 w-full bg-black" />
             ) : (
-              <img src={data.outputUrl} alt={data.label} className="max-h-44 w-full object-cover" />
+              <>
+                <img
+                  src={data.outputUrl}
+                  alt={data.label}
+                  className="max-h-44 w-full cursor-zoom-in object-cover"
+                  onClick={() => data.onPreview?.(data.outputUrl!)}
+                />
+                <div className="absolute right-2 top-2 flex gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+                  <button
+                    onClick={() => data.onPreview?.(data.outputUrl!)}
+                    title="大图预览"
+                    className="flex h-6 w-6 items-center justify-center rounded bg-black/75 text-white"
+                  >
+                    <Maximize2 className="h-3 w-3" />
+                  </button>
+                  <a
+                    href={data.outputUrl}
+                    download={`${data.label}.png`}
+                    title="下载"
+                    className="flex h-6 w-6 items-center justify-center rounded bg-black/75 text-white"
+                  >
+                    <Download className="h-3 w-3" />
+                  </a>
+                </div>
+              </>
             )}
             {data.outputNote && (
-              <div className="border-t border-white/[0.06] px-2.5 py-1.5 text-[11px] text-[#85858b]">
+              <div className="border-t border-[var(--border)] px-2.5 py-1.5 text-[11px] text-[var(--ink-3)]">
                 {data.outputNote}
               </div>
             )}
           </div>
         )}
         {!data.outputUrl && data.outputNote && (
-          <div className="rounded-lg border border-white/[0.08] bg-[#141415] px-2.5 py-2 text-[11px] text-[#a1a1a6]">
+          <div className="rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 py-2 text-[11px] text-[var(--ink-2)]">
             {data.outputNote}
           </div>
         )}

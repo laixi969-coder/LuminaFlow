@@ -2,6 +2,8 @@ import type { Edge, Node } from "@xyflow/react";
 
 export type CreationMode = "agent" | "image" | "video";
 
+export type AppLocale = "zh-CN" | "zh-TW";
+
 export type ImageProviderProtocol =
   | "openai-compat"
   | "fal"
@@ -73,6 +75,7 @@ export interface LightSourceConfig {
   intensity: number;
   kelvin: number;
   color: string;
+  lightType?: "softbox" | "spot" | "rim";
 }
 
 export interface StudioNodeData extends Record<string, unknown> {
@@ -94,6 +97,7 @@ export interface StudioNodeData extends Record<string, unknown> {
   shots?: ScriptShot[];
   lights?: LightSourceConfig[];
   voiceTone?: string;
+  voiceSpeed?: string;
   editMode?: string;
 }
 
@@ -116,16 +120,73 @@ export interface AgentMessage {
   appliedActions?: string[];
 }
 
+export interface ChatSession {
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  messages: AgentMessage[];
+}
+
+export interface CanvasSnapshot {
+  id: string;
+  label: string;
+  createdAt: string;
+  nodes: StudioNode[];
+  edges: StudioEdge[];
+}
+
 export interface CanvasProject {
   id: string;
   name: string;
   description?: string;
+  teamId?: string;
   updatedAt: string;
   nodes: StudioNode[];
   edges: StudioEdge[];
   messages: AgentMessage[];
+  chatSessions?: ChatSession[];
+  activeChatSessionId?: string;
+  historySnapshots?: CanvasSnapshot[];
   brandKitId?: string | null;
   deleted?: boolean;
+}
+
+export interface TeamWorkspace {
+  id: string;
+  name: string;
+  plan: "免费版" | "专业团队版" | "企业定制版";
+  ownerName: string;
+  members: Array<{ id: string; name: string; role: "所有者" | "管理员" | "创作者" }>;
+  createdAt: string;
+}
+
+export interface NotificationItem {
+  id: string;
+  title: string;
+  body: string;
+  category: "task" | "system" | "team";
+  read: boolean;
+  createdAt: string;
+  linkHref?: string;
+}
+
+export interface CreditTransaction {
+  id: string;
+  title: string;
+  delta: number;
+  balanceAfter: number;
+  createdAt: string;
+}
+
+export interface EnterpriseInquiry {
+  id: string;
+  name: string;
+  contact: string;
+  company?: string;
+  email?: string;
+  needs?: string;
+  createdAt: string;
 }
 
 export interface ProductItem {
@@ -149,6 +210,7 @@ export interface BrandKit {
   accentColor: string;
   fontFamily: string;
   logoText: string;
+  logoImage?: string;
   fixedModelName?: string;
   fixedModelImage?: string;
   forbiddenRules: string;
@@ -203,8 +265,32 @@ export interface WorkflowTemplate {
   industry: string;
   accentGradient: string;
   tag: string;
+  defaultHeadline?: string;
+  defaultSellingPoint?: string;
   nodes: StudioNode[];
   edges: StudioEdge[];
+}
+
+export interface TutorialStep {
+  title: string;
+  detail: string;
+  promptExample?: string;
+}
+
+export interface TutorialItem {
+  id: string;
+  title: string;
+  subtitle: string;
+  category: "实战案例" | "提示词工程" | "电商视觉" | "短视频导演";
+  level: "入门" | "进阶" | "专家";
+  readMinutes: number;
+  featured?: boolean;
+  accentGradient: string;
+  tags: string[];
+  summary: string;
+  steps: TutorialStep[];
+  relatedAppSlug?: string;
+  workflowTemplateId?: string;
 }
 
 export interface ApiProviderConfig {
@@ -233,8 +319,28 @@ export interface ApiProviderConfig {
   comfyWorkflowJson: string;
 }
 
+export type AppWorkbenchType =
+  | "character"
+  | "director"
+  | "lighting"
+  | "image-generate"
+  | "video-generate"
+  | "camera"
+  | "video-edit"
+  | "region"
+  | "ecommerce-kit"
+  | "upscale"
+  | "face-swap"
+  | "subject-swap"
+  | "poster-remake"
+  | "video-expand"
+  | "color-grade"
+  | "lipsync"
+  | "video-upscale"
+  | "video-remake";
+
 export interface AIAppDefinition {
-  slug: string;
+  slug: AppWorkbenchType;
   name: string;
   category: "影片制作" | "影像处理";
   featured?: boolean;
@@ -245,5 +351,5 @@ export interface AIAppDefinition {
   iconName: string;
   supportsBatch?: boolean;
   supportsVideoInput?: boolean;
-  specialStage?: "lighting" | "director" | "character" | "region" | "timeline";
+  specialStage?: "lighting" | "director" | "character" | "region" | "timeline" | "color-grade" | "video-expand";
 }

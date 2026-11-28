@@ -45,11 +45,43 @@ function pickCompatibleModel(
   const req = (requestedModel || "").trim();
   if (!req) return configuredModel;
   const known = catalog.find((m) => m.id === req);
-  // Honor requested model if it matches the active protocol OR is a custom user-entered ID
   if (!known || !known.protocol || known.protocol === activeProtocol) {
     return req;
   }
   return configuredModel;
+}
+
+function enrichPromptWithMeta(basePrompt: string, extraMeta?: Record<string, unknown>): string {
+  if (!extraMeta) return basePrompt;
+  const parts: string[] = [basePrompt];
+  if (typeof extraMeta.cameraBody === "string" && extraMeta.cameraBody) {
+    parts.push(`摄影机：${extraMeta.cameraBody}`);
+  }
+  if (typeof extraMeta.lens === "string" && extraMeta.lens && extraMeta.lens !== "不指定") {
+    parts.push(`镜头：${extraMeta.lens}`);
+  }
+  if (typeof extraMeta.aperture === "string" && extraMeta.aperture && extraMeta.aperture !== "不指定") {
+    parts.push(`光圈：${extraMeta.aperture}`);
+  }
+  if (typeof extraMeta.lutPreset === "string" && extraMeta.lutPreset) {
+    parts.push(`电影调色：${extraMeta.lutPreset}`);
+  }
+  if (typeof extraMeta.regionMode === "string" && extraMeta.regionMode) {
+    parts.push(`局部编辑模式：${extraMeta.regionMode}`);
+  }
+  if (typeof extraMeta.platform === "string" && extraMeta.platform) {
+    parts.push(`平台规范：${extraMeta.platform}`);
+  }
+  if (typeof extraMeta.copyLanguage === "string" && extraMeta.copyLanguage) {
+    parts.push(`画面语言：${extraMeta.copyLanguage}`);
+  }
+  if (typeof extraMeta.cameraMotion === "string" && extraMeta.cameraMotion) {
+    parts.push(`运镜：${extraMeta.cameraMotion}`);
+  }
+  if (typeof extraMeta.voicePersona === "string" && extraMeta.voicePersona) {
+    parts.push(`音色：${extraMeta.voicePersona}`);
+  }
+  return parts.join(" · ").slice(0, 4000);
 }
 
 export async function POST(req: Request) {
@@ -62,14 +94,18 @@ export async function POST(req: Request) {
       prompt,
       aspectRatio = "3:4",
       duration = "5s",
-      accentHex = "#3b82f6",
+      accentHex = "#e5a03b",
       count = 1,
       referenceImageUrl,
+      extraMeta,
     } = body;
 
     const isVideoApp = VIDEO_APPS.has(appSlug);
-    const cleanPrompt = (prompt || `${appName} commercial studio visual`).trim().slice(0, 4000);
-    const safeCount = Math.min(Math.max(Number(count) || 1, 1), 4);
+    const cleanPrompt = enrichPromptWithMeta(
+      (prompt || `${appName} commercial studio visual`).trim(),
+      extraMeta
+    );
+    const safeCount = Math.min(Math.max(Number(count) || 1, 1), 9);
 
     // ===============================================================
     // IMAGE GENERATION ROUTING
@@ -82,6 +118,7 @@ export async function POST(req: Request) {
         protocol,
         LATEST_IMAGE_MODELS
       );
+      const liveCount = Math.min(safeCount, 4);
 
       if (protocol === "fal") {
         const result = await runFalAdapter({
@@ -92,7 +129,7 @@ export async function POST(req: Request) {
           prompt: cleanPrompt,
           aspectRatio,
           referenceImageUrl,
-          count: safeCount,
+          count: liveCount,
         });
         return NextResponse.json(result);
       }
@@ -120,7 +157,7 @@ export async function POST(req: Request) {
           prompt: cleanPrompt,
           aspectRatio,
           referenceImageUrl,
-          count: safeCount,
+          count: liveCount,
         });
         return NextResponse.json(result);
       }
@@ -136,7 +173,6 @@ export async function POST(req: Request) {
         return NextResponse.json(result);
       }
 
-      // OpenAI-compatible /images/generations
       assertSafeUrl(providers.image.baseUrl, { allowLocalhost: true });
       const size =
         aspectRatio === "16:9"
@@ -156,11 +192,12 @@ export async function POST(req: Request) {
           body: JSON.stringify({
             model: modelToUse || "gpt-image-1.5",
             prompt: cleanPrompt,
-            n: safeCount,
+            n: liveCount,
             size,
           }),
         },
-        60000
+        60000,
+        { allowLocalhost: true }
       );
 
       if (!res.ok) {
@@ -273,7 +310,8 @@ export async function POST(req: Request) {
             ...body.extraMeta,
           }),
         },
-        60000
+        60000,
+        { allowLocalhost: true }
       );
       if (!res.ok) {
         const errText = await res.text();
@@ -296,17 +334,33 @@ export async function POST(req: Request) {
     }
 
     // ===============================================================
-    // LOCAL DEMO MODE FALLBACK
+    // LOCAL DEMO MODE FALLBACK (Slot-aware for Ecommerce Kit & Character)
     // ===============================================================
-    const outputs = Array.from({ length: safeCount }).map((_, i) =>
-      buildDemoVisualDataUrl({
-        title: `${appName}${safeCount > 1 ? ` · #${i + 1}` : ""}`,
-        subtitle: cleanPrompt,
-        aspectRatio,
-        accentHex,
-        badge: isVideoApp ? "DEMO VIDEO FRAME" : "DEMO STUDIO FRAME",
-      })
-    );
+    const slotLabels = Array.isArray(extraMeta?.slotLabels)
+      ? (extraMeta.slotLabels as string[]).slice(0, 9)
+      : null;
+
+    const paletteCycle = [accentHex, "#e5a03b", "#2fd3c5", "#35c48b", "#d9822b", "#7c98b6"];
+
+    const outputs = slotLabels && slotLabels.length > 0
+      ? slotLabels.map((slot, i) =>
+          buildDemoVisualDataUrl({
+            title: `${appName} · ${slot}`,
+            subtitle: cleanPrompt,
+            aspectRatio,
+            accentHex: paletteCycle[i % paletteCycle.length],
+            badge: slot.toUpperCase(),
+          })
+        )
+      : Array.from({ length: safeCount }).map((_, i) =>
+          buildDemoVisualDataUrl({
+            title: `${appName}${safeCount > 1 ? ` · #${i + 1}` : ""}`,
+            subtitle: cleanPrompt,
+            aspectRatio,
+            accentHex: paletteCycle[i % paletteCycle.length],
+            badge: isVideoApp ? "DEMO VIDEO FRAME" : "DEMO STUDIO FRAME",
+          })
+        );
 
     return NextResponse.json({
       status: "succeeded",
@@ -314,6 +368,7 @@ export async function POST(req: Request) {
       providerLabel: "Local Demo",
       outputUrl: outputs[0],
       outputs,
+      outputLabels: slotLabels || undefined,
       outputMediaType: "image",
       note: isVideoApp
         ? "本地 Demo 帧已就绪 · 在「API 配置」接入可灵 / 即梦 / Fal / ComfyUI 后自动出 MP4"

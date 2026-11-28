@@ -116,25 +116,25 @@ export function ApiConfigModal() {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-[2px]">
-      <div className="flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-white/[0.1] bg-[#141415]">
+      <div className="flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--bg)]">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-white/[0.08] px-6 py-4">
+        <div className="flex items-center justify-between border-b border-[var(--border)] px-6 py-4">
           <div>
-            <h2 className="text-base font-medium text-[#ededed]">API 适配层配置</h2>
-            <p className="mt-0.5 text-xs text-[#85858b]">
+            <h2 className="text-base font-medium text-[var(--ink-1)]">API 适配层配置</h2>
+            <p className="mt-0.5 text-xs text-[var(--ink-3)]">
               已内置可灵 Kling、即梦火山方舟、Fal.ai、本地 ComfyUI 与 OpenAI 兼容协议，配置后即时生效
             </p>
           </div>
           <button
             onClick={() => setApiModalOpen(false)}
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-[#85858b] transition-colors duration-150 hover:bg-[#232325] hover:text-[#ededed]"
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ink-3)] transition-colors duration-150 hover:bg-[var(--panel-3)] hover:text-[var(--ink-1)]"
           >
             <X className="h-4 w-4" strokeWidth={1.5} />
           </button>
         </div>
 
         {/* Section Tabs */}
-        <div className="flex items-center gap-1 border-b border-white/[0.08] bg-[#0f0f10] px-6 py-2">
+        <div className="flex items-center gap-1 border-b border-[var(--border)] bg-[var(--page)] px-6 py-2">
           {(
             [
               { id: "llm", label: "1. LLM 编排", live: Boolean(apiConfig.llmApiKey) },
@@ -159,13 +159,13 @@ export function ApiConfigModal() {
               }}
               className={`flex h-8 items-center gap-2 rounded-lg px-3 text-xs font-medium transition-colors duration-150 ${
                 activeTab === t.id
-                  ? "bg-[#232325] text-[#ededed]"
-                  : "text-[#85858b] hover:text-[#ededed]"
+                  ? "bg-[var(--panel-3)] text-[var(--ink-1)]"
+                  : "text-[var(--ink-3)] hover:text-[var(--ink-1)]"
               }`}
             >
               <span
                 className={`h-1.5 w-1.5 rounded-full ${
-                  t.live ? "bg-[#4cc38a]" : "bg-[#85858b]/40"
+                  t.live ? "bg-[var(--up)]" : "bg-[var(--ink-3)]/40"
                 }`}
               />
               <span>{t.label}</span>
@@ -179,8 +179,8 @@ export function ApiConfigModal() {
             <div
               className={`rounded-lg border px-3.5 py-2.5 text-xs ${
                 testResult.ok
-                  ? "border-[#4cc38a]/30 bg-[#4cc38a]/10 text-[#4cc38a]"
-                  : "border-[#e5484d]/30 bg-[#e5484d]/10 text-[#e5484d]"
+                  ? "border-[var(--up)]/30 bg-[var(--up)]/10 text-[var(--up)]"
+                  : "border-[var(--down)]/30 bg-[var(--down)]/10 text-[var(--down)]"
               }`}
             >
               {testResult.message}
@@ -191,13 +191,13 @@ export function ApiConfigModal() {
           {activeTab === "llm" && (
             <div className="space-y-4">
               <div>
-                <div className="mb-2 text-xs text-[#85858b]">快速填入厂商端点</div>
+                <div className="mb-2 text-xs text-[var(--ink-3)]">快速填入厂商端点</div>
                 <div className="flex flex-wrap gap-1.5">
                   {LLM_PRESETS.map((p) => (
                     <button
                       key={p.name}
                       onClick={() => updateApiConfig(p)}
-                      className="rounded-lg border border-white/[0.08] bg-[#19191b] px-3 py-1.5 text-xs text-[#a1a1a6] transition-colors duration-150 hover:bg-[#232325] hover:text-[#ededed]"
+                      className="rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-3 py-1.5 text-xs text-[var(--ink-2)] transition-colors duration-150 hover:bg-[var(--panel-3)] hover:text-[var(--ink-1)]"
                     >
                       {p.name}
                     </button>
@@ -207,36 +207,36 @@ export function ApiConfigModal() {
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <label className="block space-y-1.5">
-                  <span className="text-xs text-[#a1a1a6]">Base URL</span>
+                  <span className="text-xs text-[var(--ink-2)]">Base URL</span>
                   <input
                     value={apiConfig.llmBaseUrl}
                     onChange={(e) => updateApiConfig({ llmBaseUrl: e.target.value })}
-                    className="h-9 w-full rounded-lg border border-white/[0.08] bg-[#19191b] px-3 font-mono text-xs text-[#ededed] outline-none focus:border-[#3b82f6]"
+                    className="h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-3 font-mono text-xs text-[var(--ink-1)] outline-none focus:border-[var(--accent)]"
                   />
                 </label>
                 <label className="block space-y-1.5">
-                  <span className="text-xs text-[#a1a1a6]">模型 ID（可手填或下方快捷选）</span>
+                  <span className="text-xs text-[var(--ink-2)]">模型 ID（可手填或下方快捷选）</span>
                   <input
                     value={apiConfig.llmModel}
                     onChange={(e) => updateApiConfig({ llmModel: e.target.value })}
-                    className="h-9 w-full rounded-lg border border-white/[0.08] bg-[#19191b] px-3 font-mono text-xs text-[#ededed] outline-none focus:border-[#3b82f6]"
+                    className="h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-3 font-mono text-xs text-[var(--ink-1)] outline-none focus:border-[var(--accent)]"
                   />
                 </label>
               </div>
 
               <label className="block space-y-1.5">
-                <span className="text-xs text-[#a1a1a6]">API Key（仅保存在本地浏览器）</span>
+                <span className="text-xs text-[var(--ink-2)]">API Key（仅保存在本地浏览器）</span>
                 <input
                   type="password"
                   value={apiConfig.llmApiKey}
                   onChange={(e) => updateApiConfig({ llmApiKey: e.target.value })}
                   placeholder="sk-... 或 AIza..."
-                  className="h-9 w-full rounded-lg border border-white/[0.08] bg-[#19191b] px-3 font-mono text-xs text-[#ededed] outline-none focus:border-[#3b82f6]"
+                  className="h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-3 font-mono text-xs text-[var(--ink-1)] outline-none focus:border-[var(--accent)]"
                 />
               </label>
 
               <div>
-                <div className="mb-2 text-xs text-[#85858b]">最新推荐 LLM 模型清单</div>
+                <div className="mb-2 text-xs text-[var(--ink-3)]">最新推荐 LLM 模型清单</div>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   {LATEST_LLM_MODELS.map((m) => (
                     <button
@@ -244,15 +244,15 @@ export function ApiConfigModal() {
                       onClick={() => updateApiConfig({ llmModel: m.id })}
                       className={`flex items-center justify-between rounded-lg border px-3 py-2 text-left transition-colors duration-150 ${
                         apiConfig.llmModel === m.id
-                          ? "border-[#3b82f6] bg-[#232325]"
-                          : "border-white/[0.08] bg-[#19191b] hover:bg-[#232325]"
+                          ? "border-[var(--accent)] bg-[var(--panel-3)]"
+                          : "border-[var(--border)] bg-[var(--panel-2)] hover:bg-[var(--panel-3)]"
                       }`}
                     >
                       <div>
-                        <div className="text-xs font-medium text-[#ededed]">{m.label}</div>
-                        <div className="text-[11px] text-[#85858b]">{m.note}</div>
+                        <div className="text-xs font-medium text-[var(--ink-1)]">{m.label}</div>
+                        <div className="text-[11px] text-[var(--ink-3)]">{m.note}</div>
                       </div>
-                      <span className="font-mono text-[11px] text-[#85858b]">{m.provider}</span>
+                      <span className="font-mono text-[11px] text-[var(--ink-3)]">{m.provider}</span>
                     </button>
                   ))}
                 </div>
@@ -264,7 +264,7 @@ export function ApiConfigModal() {
           {activeTab === "image" && (
             <div className="space-y-4">
               <div>
-                <div className="mb-2 text-xs text-[#85858b]">选择图像平台协议适配器</div>
+                <div className="mb-2 text-xs text-[var(--ink-3)]">选择图像平台协议适配器</div>
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
                   {IMAGE_PROTOCOLS.map((p) => (
                     <button
@@ -278,48 +278,48 @@ export function ApiConfigModal() {
                       }
                       className={`rounded-lg border p-2.5 text-left transition-colors duration-150 ${
                         apiConfig.imageProtocol === p.id
-                          ? "border-[#3b82f6] bg-[#232325]"
-                          : "border-white/[0.08] bg-[#19191b] hover:bg-[#232325]"
+                          ? "border-[var(--accent)] bg-[var(--panel-3)]"
+                          : "border-[var(--border)] bg-[var(--panel-2)] hover:bg-[var(--panel-3)]"
                       }`}
                     >
-                      <div className="text-xs font-medium text-[#ededed]">{p.label}</div>
-                      <div className="mt-0.5 text-[11px] text-[#85858b]">{p.desc}</div>
+                      <div className="text-xs font-medium text-[var(--ink-1)]">{p.label}</div>
+                      <div className="mt-0.5 text-[11px] text-[var(--ink-3)]">{p.desc}</div>
                     </button>
                   ))}
                 </div>
               </div>
 
               {apiConfig.imageProtocol === "comfyui" ? (
-                <div className="rounded-xl border border-white/[0.08] bg-[#19191b] p-4 text-xs text-[#a1a1a6]">
+                <div className="rounded-xl border border-[var(--border)] bg-[var(--panel-2)] p-4 text-xs text-[var(--ink-2)]">
                   已选择本地 ComfyUI 协议。请求将发往{" "}
-                  <code className="font-mono text-[#ededed]">{apiConfig.comfyBaseUrl}/prompt</code>
-                  ，并自动轮询 <code className="font-mono text-[#ededed]">/history</code> 与拉取{" "}
-                  <code className="font-mono text-[#ededed]">/view</code>。可在第 4 个标签页自定义工作流 JSON。
+                  <code className="font-mono text-[var(--ink-1)]">{apiConfig.comfyBaseUrl}/prompt</code>
+                  ，并自动轮询 <code className="font-mono text-[var(--ink-1)]">/history</code> 与拉取{" "}
+                  <code className="font-mono text-[var(--ink-1)]">/view</code>。可在第 4 个标签页自定义工作流 JSON。
                 </div>
               ) : (
                 <>
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <label className="block space-y-1.5">
-                      <span className="text-xs text-[#a1a1a6]">Endpoint Base URL</span>
+                      <span className="text-xs text-[var(--ink-2)]">Endpoint Base URL</span>
                       <input
                         value={apiConfig.imageBaseUrl}
                         onChange={(e) => updateApiConfig({ imageBaseUrl: e.target.value })}
-                        className="h-9 w-full rounded-lg border border-white/[0.08] bg-[#19191b] px-3 font-mono text-xs text-[#ededed] outline-none focus:border-[#3b82f6]"
+                        className="h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-3 font-mono text-xs text-[var(--ink-1)] outline-none focus:border-[var(--accent)]"
                       />
                     </label>
                     <label className="block space-y-1.5">
-                      <span className="text-xs text-[#a1a1a6]">模型 ID / Fal Endpoint</span>
+                      <span className="text-xs text-[var(--ink-2)]">模型 ID / Fal Endpoint</span>
                       <input
                         value={apiConfig.imageModel}
                         onChange={(e) => updateApiConfig({ imageModel: e.target.value })}
-                        className="h-9 w-full rounded-lg border border-white/[0.08] bg-[#19191b] px-3 font-mono text-xs text-[#ededed] outline-none focus:border-[#3b82f6]"
+                        className="h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-3 font-mono text-xs text-[var(--ink-1)] outline-none focus:border-[var(--accent)]"
                       />
                     </label>
                   </div>
 
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <label className="block space-y-1.5">
-                      <span className="text-xs text-[#a1a1a6]">
+                      <span className="text-xs text-[var(--ink-2)]">
                         {apiConfig.imageProtocol === "kling"
                           ? "Access Key (AK) 或 Bearer Token"
                           : apiConfig.imageProtocol === "fal"
@@ -333,13 +333,13 @@ export function ApiConfigModal() {
                         value={apiConfig.imageApiKey}
                         onChange={(e) => updateApiConfig({ imageApiKey: e.target.value })}
                         placeholder="粘贴密钥"
-                        className="h-9 w-full rounded-lg border border-white/[0.08] bg-[#19191b] px-3 font-mono text-xs text-[#ededed] outline-none focus:border-[#3b82f6]"
+                        className="h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-3 font-mono text-xs text-[var(--ink-1)] outline-none focus:border-[var(--accent)]"
                       />
                     </label>
 
                     {apiConfig.imageProtocol === "kling" && (
                       <label className="block space-y-1.5">
-                        <span className="text-xs text-[#a1a1a6]">
+                        <span className="text-xs text-[var(--ink-2)]">
                           Secret Key (SK · 留空则直接按 Bearer 使用)
                         </span>
                         <input
@@ -347,7 +347,7 @@ export function ApiConfigModal() {
                           value={apiConfig.imageSecretKey || ""}
                           onChange={(e) => updateApiConfig({ imageSecretKey: e.target.value })}
                           placeholder="自动本地签名 HS256 JWT"
-                          className="h-9 w-full rounded-lg border border-white/[0.08] bg-[#19191b] px-3 font-mono text-xs text-[#ededed] outline-none focus:border-[#3b82f6]"
+                          className="h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-3 font-mono text-xs text-[var(--ink-1)] outline-none focus:border-[var(--accent)]"
                         />
                       </label>
                     )}
@@ -356,7 +356,7 @@ export function ApiConfigModal() {
               )}
 
               <div>
-                <div className="mb-2 text-xs text-[#85858b]">当前协议推荐最新图像模型</div>
+                <div className="mb-2 text-xs text-[var(--ink-3)]">当前协议推荐最新图像模型</div>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   {filteredImageModels.map((m) => (
                     <button
@@ -364,15 +364,15 @@ export function ApiConfigModal() {
                       onClick={() => updateApiConfig({ imageModel: m.id })}
                       className={`flex items-center justify-between rounded-lg border px-3 py-2 text-left transition-colors duration-150 ${
                         apiConfig.imageModel === m.id
-                          ? "border-[#3b82f6] bg-[#232325]"
-                          : "border-white/[0.08] bg-[#19191b] hover:bg-[#232325]"
+                          ? "border-[var(--accent)] bg-[var(--panel-3)]"
+                          : "border-[var(--border)] bg-[var(--panel-2)] hover:bg-[var(--panel-3)]"
                       }`}
                     >
                       <div>
-                        <div className="text-xs font-medium text-[#ededed]">{m.label}</div>
-                        <div className="text-[11px] text-[#85858b]">{m.note}</div>
+                        <div className="text-xs font-medium text-[var(--ink-1)]">{m.label}</div>
+                        <div className="text-[11px] text-[var(--ink-3)]">{m.note}</div>
                       </div>
-                      <span className="font-mono text-[11px] text-[#85858b]">{m.provider}</span>
+                      <span className="font-mono text-[11px] text-[var(--ink-3)]">{m.provider}</span>
                     </button>
                   ))}
                 </div>
@@ -384,7 +384,7 @@ export function ApiConfigModal() {
           {activeTab === "video" && (
             <div className="space-y-4">
               <div>
-                <div className="mb-2 text-xs text-[#85858b]">选择视频平台协议适配器（内置异步轮询）</div>
+                <div className="mb-2 text-xs text-[var(--ink-3)]">选择视频平台协议适配器（内置异步轮询）</div>
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
                   {VIDEO_PROTOCOLS.map((p) => (
                     <button
@@ -398,45 +398,45 @@ export function ApiConfigModal() {
                       }
                       className={`rounded-lg border p-2.5 text-left transition-colors duration-150 ${
                         apiConfig.videoProtocol === p.id
-                          ? "border-[#3b82f6] bg-[#232325]"
-                          : "border-white/[0.08] bg-[#19191b] hover:bg-[#232325]"
+                          ? "border-[var(--accent)] bg-[var(--panel-3)]"
+                          : "border-[var(--border)] bg-[var(--panel-2)] hover:bg-[var(--panel-3)]"
                       }`}
                     >
-                      <div className="text-xs font-medium text-[#ededed]">{p.label}</div>
-                      <div className="mt-0.5 text-[11px] text-[#85858b]">{p.desc}</div>
+                      <div className="text-xs font-medium text-[var(--ink-1)]">{p.label}</div>
+                      <div className="mt-0.5 text-[11px] text-[var(--ink-3)]">{p.desc}</div>
                     </button>
                   ))}
                 </div>
               </div>
 
               {apiConfig.videoProtocol === "comfyui" ? (
-                <div className="rounded-xl border border-white/[0.08] bg-[#19191b] p-4 text-xs text-[#a1a1a6]">
+                <div className="rounded-xl border border-[var(--border)] bg-[var(--panel-2)] p-4 text-xs text-[var(--ink-2)]">
                   视频任务将提交至本地 ComfyUI（{apiConfig.comfyBaseUrl}），请在「4. ComfyUI 工作流」中粘贴导出的 Wan 2.2 / LTX / SVD API JSON。
                 </div>
               ) : (
                 <>
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <label className="block space-y-1.5">
-                      <span className="text-xs text-[#a1a1a6]">Endpoint Base URL</span>
+                      <span className="text-xs text-[var(--ink-2)]">Endpoint Base URL</span>
                       <input
                         value={apiConfig.videoBaseUrl}
                         onChange={(e) => updateApiConfig({ videoBaseUrl: e.target.value })}
-                        className="h-9 w-full rounded-lg border border-white/[0.08] bg-[#19191b] px-3 font-mono text-xs text-[#ededed] outline-none focus:border-[#3b82f6]"
+                        className="h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-3 font-mono text-xs text-[var(--ink-1)] outline-none focus:border-[var(--accent)]"
                       />
                     </label>
                     <label className="block space-y-1.5">
-                      <span className="text-xs text-[#a1a1a6]">模型 ID / 端点路径</span>
+                      <span className="text-xs text-[var(--ink-2)]">模型 ID / 端点路径</span>
                       <input
                         value={apiConfig.videoModel}
                         onChange={(e) => updateApiConfig({ videoModel: e.target.value })}
-                        className="h-9 w-full rounded-lg border border-white/[0.08] bg-[#19191b] px-3 font-mono text-xs text-[#ededed] outline-none focus:border-[#3b82f6]"
+                        className="h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-3 font-mono text-xs text-[var(--ink-1)] outline-none focus:border-[var(--accent)]"
                       />
                     </label>
                   </div>
 
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <label className="block space-y-1.5">
-                      <span className="text-xs text-[#a1a1a6]">
+                      <span className="text-xs text-[var(--ink-2)]">
                         {apiConfig.videoProtocol === "kling"
                           ? "Access Key (AK) 或中转 Bearer Token"
                           : apiConfig.videoProtocol === "fal"
@@ -450,13 +450,13 @@ export function ApiConfigModal() {
                         value={apiConfig.videoApiKey}
                         onChange={(e) => updateApiConfig({ videoApiKey: e.target.value })}
                         placeholder="粘贴密钥"
-                        className="h-9 w-full rounded-lg border border-white/[0.08] bg-[#19191b] px-3 font-mono text-xs text-[#ededed] outline-none focus:border-[#3b82f6]"
+                        className="h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-3 font-mono text-xs text-[var(--ink-1)] outline-none focus:border-[var(--accent)]"
                       />
                     </label>
 
                     {apiConfig.videoProtocol === "kling" && (
                       <label className="block space-y-1.5">
-                        <span className="text-xs text-[#a1a1a6]">
+                        <span className="text-xs text-[var(--ink-2)]">
                           Secret Key (SK · 官方直连自动签 HS256 JWT)
                         </span>
                         <input
@@ -464,14 +464,14 @@ export function ApiConfigModal() {
                           value={apiConfig.videoSecretKey || ""}
                           onChange={(e) => updateApiConfig({ videoSecretKey: e.target.value })}
                           placeholder="留空则直接以 Bearer Token 发送"
-                          className="h-9 w-full rounded-lg border border-white/[0.08] bg-[#19191b] px-3 font-mono text-xs text-[#ededed] outline-none focus:border-[#3b82f6]"
+                          className="h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-3 font-mono text-xs text-[var(--ink-1)] outline-none focus:border-[var(--accent)]"
                         />
                       </label>
                     )}
                   </div>
 
                   {apiConfig.videoProtocol === "kling" && (
-                    <div className="flex items-center gap-3 text-xs text-[#a1a1a6]">
+                    <div className="flex items-center gap-3 text-xs text-[var(--ink-2)]">
                       <span>可灵画质档位</span>
                       {(["std", "pro"] as const).map((m) => (
                         <button
@@ -479,8 +479,8 @@ export function ApiConfigModal() {
                           onClick={() => updateApiConfig({ videoQualityMode: m })}
                           className={`rounded-md border px-3 py-1 font-mono text-xs ${
                             (apiConfig.videoQualityMode || "std") === m
-                              ? "border-[#3b82f6] bg-[#232325] text-[#ededed]"
-                              : "border-white/[0.08] bg-[#19191b] text-[#85858b]"
+                              ? "border-[var(--accent)] bg-[var(--panel-3)] text-[var(--ink-1)]"
+                              : "border-[var(--border)] bg-[var(--panel-2)] text-[var(--ink-3)]"
                           }`}
                         >
                           {m === "std" ? "std 标准" : "pro 高品"}
@@ -492,7 +492,7 @@ export function ApiConfigModal() {
               )}
 
               <div>
-                <div className="mb-2 text-xs text-[#85858b]">当前协议推荐最新视频模型</div>
+                <div className="mb-2 text-xs text-[var(--ink-3)]">当前协议推荐最新视频模型</div>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   {filteredVideoModels.map((m) => (
                     <button
@@ -500,15 +500,15 @@ export function ApiConfigModal() {
                       onClick={() => updateApiConfig({ videoModel: m.id })}
                       className={`flex items-center justify-between rounded-lg border px-3 py-2 text-left transition-colors duration-150 ${
                         apiConfig.videoModel === m.id
-                          ? "border-[#3b82f6] bg-[#232325]"
-                          : "border-white/[0.08] bg-[#19191b] hover:bg-[#232325]"
+                          ? "border-[var(--accent)] bg-[var(--panel-3)]"
+                          : "border-[var(--border)] bg-[var(--panel-2)] hover:bg-[var(--panel-3)]"
                       }`}
                     >
                       <div>
-                        <div className="text-xs font-medium text-[#ededed]">{m.label}</div>
-                        <div className="text-[11px] text-[#85858b]">{m.note}</div>
+                        <div className="text-xs font-medium text-[var(--ink-1)]">{m.label}</div>
+                        <div className="text-[11px] text-[var(--ink-3)]">{m.note}</div>
                       </div>
-                      <span className="font-mono text-[11px] text-[#85858b]">{m.provider}</span>
+                      <span className="font-mono text-[11px] text-[var(--ink-3)]">{m.provider}</span>
                     </button>
                   ))}
                 </div>
@@ -520,23 +520,23 @@ export function ApiConfigModal() {
           {activeTab === "comfyui" && (
             <div className="space-y-4">
               <label className="block space-y-1.5">
-                <span className="text-xs text-[#a1a1a6]">本地 ComfyUI 服务地址</span>
+                <span className="text-xs text-[var(--ink-2)]">本地 ComfyUI 服务地址</span>
                 <input
                   value={apiConfig.comfyBaseUrl}
                   onChange={(e) => updateApiConfig({ comfyBaseUrl: e.target.value })}
                   placeholder="http://127.0.0.1:8188"
-                  className="h-9 w-full rounded-lg border border-white/[0.08] bg-[#19191b] px-3 font-mono text-xs text-[#ededed] outline-none focus:border-[#3b82f6]"
+                  className="h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-3 font-mono text-xs text-[var(--ink-1)] outline-none focus:border-[var(--accent)]"
                 />
               </label>
 
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs text-[#a1a1a6]">
+                  <span className="text-xs text-[var(--ink-2)]">
                     ComfyUI API 格式工作流 JSON（支持 {"{{PROMPT}}"} / {"{{SEED}}"} / {"{{WIDTH}}"} / {"{{HEIGHT}}"} 占位符，或直接粘贴导出 JSON 自动注入）
                   </span>
                   <button
                     onClick={() => updateApiConfig({ comfyWorkflowJson: DEFAULT_COMFYUI_WORKFLOW })}
-                    className="flex items-center gap-1 text-xs text-[#85858b] hover:text-[#ededed]"
+                    className="flex items-center gap-1 text-xs text-[var(--ink-3)] hover:text-[var(--ink-1)]"
                   >
                     <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.5} /> 恢复默认模板
                   </button>
@@ -545,7 +545,7 @@ export function ApiConfigModal() {
                   rows={12}
                   value={apiConfig.comfyWorkflowJson}
                   onChange={(e) => updateApiConfig({ comfyWorkflowJson: e.target.value })}
-                  className="w-full rounded-lg border border-white/[0.08] bg-[#0f0f10] p-3 font-mono text-xs leading-relaxed text-[#a1a1a6] outline-none focus:border-[#3b82f6]"
+                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--page)] p-3 font-mono text-xs leading-relaxed text-[var(--ink-2)] outline-none focus:border-[var(--accent)]"
                 />
               </div>
             </div>
@@ -553,23 +553,23 @@ export function ApiConfigModal() {
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between border-t border-white/[0.08] bg-[#0f0f10] px-6 py-3.5">
+        <div className="flex items-center justify-between border-t border-[var(--border)] bg-[var(--page)] px-6 py-3.5">
           <button
             onClick={() => handleTest(activeTab)}
             disabled={testing}
-            className="flex h-9 items-center gap-2 rounded-lg border border-white/[0.08] bg-[#19191b] px-3.5 text-xs font-medium text-[#ededed] transition-colors duration-150 hover:bg-[#232325] disabled:opacity-50"
+            className="flex h-9 items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-3.5 text-xs font-medium text-[var(--ink-1)] transition-colors duration-150 hover:bg-[var(--panel-3)] disabled:opacity-50"
           >
             {testing ? (
-              <Loader2 className="h-4 w-4 animate-spin text-[#85858b]" strokeWidth={1.5} />
+              <Loader2 className="h-4 w-4 animate-spin text-[var(--ink-3)]" strokeWidth={1.5} />
             ) : (
-              <PlugZap className="h-4 w-4 text-[#85858b]" strokeWidth={1.5} />
+              <PlugZap className="h-4 w-4 text-[var(--ink-3)]" strokeWidth={1.5} />
             )}
             <span>测试当前通道</span>
           </button>
 
           <button
             onClick={handleSave}
-            className="flex h-9 items-center gap-1.5 rounded-lg bg-[#ededed] px-4 text-xs font-medium text-[#111112] shadow-[inset_0_1px_0_rgba(255,255,255,0.4)] transition-colors duration-150 hover:bg-white active:scale-[0.98]"
+            className="flex h-9 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 text-xs font-medium text-[var(--on-accent)] shadow-[inset_0_1px_0_rgba(255,255,255,0.4)] transition-colors duration-150 hover:bg-white active:scale-[0.98]"
           >
             {savedFlash ? <Check className="h-4 w-4" strokeWidth={1.75} /> : null}
             <span>{savedFlash ? "已保存" : "保存并生效"}</span>

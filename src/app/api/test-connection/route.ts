@@ -34,7 +34,8 @@ export async function POST(req: Request) {
             messages: [{ role: "user", content: "Reply OK" }],
           }),
         },
-        15000
+        15000,
+        { allowLocalhost: true }
       );
       if (!res.ok) {
         const text = await res.text();
@@ -51,7 +52,12 @@ export async function POST(req: Request) {
 
     if (body.target === "comfyui") {
       assertSafeUrl(providers.comfy.baseUrl, { allowLocalhost: true });
-      const res = await fetchWithTimeout(`${providers.comfy.baseUrl}/system_stats`, {}, 8000);
+      const res = await fetchWithTimeout(
+        `${providers.comfy.baseUrl}/system_stats`,
+        {},
+        8000,
+        { allowLocalhost: true }
+      );
       if (!res.ok) {
         return NextResponse.json(
           { ok: false, message: `无法连接本地 ComfyUI (${providers.comfy.baseUrl})` },
@@ -69,7 +75,12 @@ export async function POST(req: Request) {
     if (body.target === "image") {
       if (providers.image.protocol === "comfyui") {
         assertSafeUrl(providers.comfy.baseUrl, { allowLocalhost: true });
-        const res = await fetchWithTimeout(`${providers.comfy.baseUrl}/system_stats`, {}, 8000);
+        const res = await fetchWithTimeout(
+          `${providers.comfy.baseUrl}/system_stats`,
+          {},
+          8000,
+          { allowLocalhost: true }
+        );
         return res.ok
           ? NextResponse.json({ ok: true, message: "ComfyUI 本地生图服务已连通" })
           : NextResponse.json({ ok: false, message: "无法访问 ComfyUI 本地服务" }, { status: 502 });
@@ -78,6 +89,7 @@ export async function POST(req: Request) {
         return NextResponse.json({ ok: false, message: "请先填入图像 API Key" }, { status: 400 });
       }
       if (providers.image.protocol === "kling") {
+        assertSafeUrl(providers.image.baseUrl, { allowLocalhost: false });
         const token = buildKlingBearerToken(providers.image.apiKey, providers.image.secretKey);
         return NextResponse.json({
           ok: true,
@@ -94,7 +106,12 @@ export async function POST(req: Request) {
     if (body.target === "video") {
       if (providers.video.protocol === "comfyui") {
         assertSafeUrl(providers.comfy.baseUrl, { allowLocalhost: true });
-        const res = await fetchWithTimeout(`${providers.comfy.baseUrl}/system_stats`, {}, 8000);
+        const res = await fetchWithTimeout(
+          `${providers.comfy.baseUrl}/system_stats`,
+          {},
+          8000,
+          { allowLocalhost: true }
+        );
         return res.ok
           ? NextResponse.json({ ok: true, message: "ComfyUI 本地视频工作流服务已连通" })
           : NextResponse.json({ ok: false, message: "无法访问 ComfyUI 本地服务" }, { status: 502 });
@@ -103,6 +120,7 @@ export async function POST(req: Request) {
         return NextResponse.json({ ok: false, message: "请先填入视频 API Key" }, { status: 400 });
       }
       if (providers.video.protocol === "kling") {
+        assertSafeUrl(providers.video.baseUrl, { allowLocalhost: false });
         buildKlingBearerToken(providers.video.apiKey, providers.video.secretKey);
         return NextResponse.json({
           ok: true,

@@ -1,0 +1,27 @@
+{
+  "entries": [
+    {
+      "date": "2026-11-28",
+      "project": "LuminaFlow",
+      "mode": "redesign+product+ai-console",
+      "axes": {
+        "E": "darkroom-cinema",
+        "C": "obsidian-amber-teal",
+        "T": "geometric-sans-mono",
+        "L": "sidebar-bento-canvas",
+        "A": "feedback-liveness"
+      },
+      "palette": {
+        "page": "#0a0b0e",
+        "rail": "#0d0f14",
+        "bg": "#12151c",
+        "panel2": "#191d26",
+        "panel3": "#222734",
+        "accent": "#e5a03b",
+        "auto": "#2fd3c5",
+        "up": "#35c48b",
+        "down": "#e55b5b"
+      }
+    }
+  ]
+}

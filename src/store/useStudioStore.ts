@@ -5,15 +5,22 @@ import { persist } from "zustand/middleware";
 import type {
   AgentMessage,
   ApiProviderConfig,
+  AppLocale,
   AssetItem,
   BrandKit,
   CanvasNodeType,
   CanvasProject,
+  CanvasSnapshot,
+  ChatSession,
+  CreditTransaction,
+  EnterpriseInquiry,
   GenerationTask,
+  NotificationItem,
   ProductItem,
   SkillDefinition,
   StudioEdge,
   StudioNode,
+  TeamWorkspace,
   WorkflowTemplate,
 } from "@/types/studio";
 import { OFFICIAL_SKILLS } from "@/data/skills";
@@ -24,10 +31,24 @@ function uid(prefix: string) {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
+const DEFAULT_TEAM: TeamWorkspace = {
+  id: "team-personal",
+  name: "Lumina 视觉创作团队",
+  plan: "专业团队版",
+  ownerName: "本地创作者",
+  members: [
+    { id: "mem-1", name: "本地创作者（你）", role: "所有者" },
+    { id: "mem-2", name: "视觉策划 Agent", role: "管理员" },
+    { id: "mem-3", name: "分镜导演 Agent", role: "创作者" },
+  ],
+  createdAt: new Date().toISOString(),
+};
+
 const DEFAULT_PROJECT: CanvasProject = {
   id: "proj-starter",
   name: "My First Project",
   description: "默认 AI 视觉创作画布",
+  teamId: "team-personal",
   updatedAt: new Date().toISOString(),
   brandKitId: null,
   nodes: [
@@ -68,15 +89,17 @@ const DEFAULT_PROJECT: CanvasProject = {
     },
   ],
   messages: [],
+  chatSessions: [],
+  historySnapshots: [],
 };
 
 const DEFAULT_BRAND_KIT: BrandKit = {
   id: "bk-default",
   name: "Lumina 极简科技示范套件",
   scope: "team",
-  primaryColor: "#161616",
-  secondaryColor: "#2b7fff",
-  accentColor: "#0dcbf7",
+  primaryColor: "#12151c",
+  secondaryColor: "#e5a03b",
+  accentColor: "#2fd3c5",
   fontFamily: "HarmonyOS Sans SC",
   logoText: "LUMINA",
   fixedModelName: "数字模特 · 林汐（清冷高级）",
@@ -104,16 +127,54 @@ const DEFAULT_API_CONFIG: ApiProviderConfig = {
   comfyWorkflowJson: DEFAULT_COMFYUI_WORKFLOW,
 };
 
+const INITIAL_NOTIFICATIONS: NotificationItem[] = [
+  {
+    id: "notif-welcome",
+    title: "欢迎使用 LuminaFlow 视觉创作平台",
+    body: "当前默认开启本地 Demo 预览模式，可在顶部「API 配置」接入可灵、即梦、Fal.ai 或本地 ComfyUI 切换真实渲染。",
+    category: "system",
+    read: false,
+    createdAt: new Date().toISOString(),
+    linkHref: "/learn",
+  },
+];
+
+const INITIAL_CREDIT_HISTORY: CreditTransaction[] = [
+  {
+    id: "tx-init",
+    title: "初始本地模拟算力配额",
+    delta: 1000,
+    balanceAfter: 1000,
+    createdAt: new Date().toISOString(),
+  },
+];
+
 export interface StudioState {
   sidebarCollapsed: boolean;
+  locale: AppLocale;
   credits: number;
+  creditHistory: CreditTransaction[];
   manualConfirm: boolean;
   activeBrandKitId: string | null;
   selectedSkillId: string | null;
+
+  // Global Modals & Drawers
   apiModalOpen: boolean;
   tasksDrawerOpen: boolean;
   skillModalOpen: boolean;
+  dashboardModalOpen: boolean;
+  notificationsOpen: boolean;
+  accountModalOpen: boolean;
+  commandPaletteOpen: boolean;
+  toasts: Array<{ id: string; message: string; tone?: "info" | "success" | "warn" | "error" }>;
 
+  // Teams & Notifications & Inquiries
+  teams: TeamWorkspace[];
+  activeTeamId: string;
+  notifications: NotificationItem[];
+  inquiries: EnterpriseInquiry[];
+
+  // Core Entities
   projects: CanvasProject[];
   customSkills: SkillDefinition[];
   skillUsageOverrides: Record<string, number>;
@@ -125,29 +186,63 @@ export interface StudioState {
   apiConfig: ApiProviderConfig;
 
   setSidebarCollapsed: (v: boolean) => void;
+  setLocale: (locale: AppLocale) => void;
   setManualConfirm: (v: boolean) => void;
   setActiveBrandKitId: (id: string | null) => void;
   setSelectedSkillId: (id: string | null) => void;
   setApiModalOpen: (v: boolean) => void;
   setTasksDrawerOpen: (v: boolean) => void;
   setSkillModalOpen: (v: boolean) => void;
+  setDashboardModalOpen: (v: boolean) => void;
+  setNotificationsOpen: (v: boolean) => void;
+  setAccountModalOpen: (v: boolean) => void;
+  setCommandPaletteOpen: (v: boolean) => void;
+  pushToast: (message: string, tone?: "info" | "success" | "warn" | "error") => void;
+  dismissToast: (id: string) => void;
   updateApiConfig: (patch: Partial<ApiProviderConfig>) => void;
-  deductCredits: (amount: number) => void;
+  deductCredits: (amount: number, reason?: string) => void;
+  topUpDemoCredits: (amount: number) => void;
+
+  // Teams
+  switchTeam: (teamId: string) => void;
+  addTeam: (name: string, plan?: TeamWorkspace["plan"]) => TeamWorkspace;
+  addTeamMember: (teamId: string, name: string, role: "管理员" | "创作者") => void;
+
+  // Notifications & Inquiries
+  addNotification: (n: Omit<NotificationItem, "id" | "read" | "createdAt">) => void;
+  markAllNotificationsRead: () => void;
+  clearNotifications: () => void;
+  addInquiry: (inq: Omit<EnterpriseInquiry, "id" | "createdAt">) => void;
 
   // Projects & Canvas
   createProject: (name?: string, initialNodes?: StudioNode[], initialEdges?: StudioEdge[]) => CanvasProject;
   createProjectFromTemplate: (template: WorkflowTemplate) => CanvasProject;
+  duplicateProject: (projectId: string) => CanvasProject | null;
+  importProjectJson: (raw: { name?: string; nodes?: StudioNode[]; edges?: StudioEdge[] }) => CanvasProject;
   renameProject: (id: string, name: string) => void;
   deleteProject: (id: string) => void;
   restoreProject: (id: string) => void;
   permanentlyDeleteProject: (id: string) => void;
   setProjectGraph: (projectId: string, nodes: StudioNode[], edges: StudioEdge[]) => void;
-  addNodeToProject: (projectId: string, nodeType: CanvasNodeType, position?: { x: number; y: number }, partialData?: Partial<StudioNode["data"]>) => StudioNode;
+  saveCanvasSnapshot: (projectId: string, label: string) => void;
+  restoreCanvasSnapshot: (projectId: string, snapshotId: string) => void;
+  addNodeToProject: (
+    projectId: string,
+    nodeType: CanvasNodeType,
+    position?: { x: number; y: number },
+    partialData?: Partial<StudioNode["data"]>
+  ) => StudioNode;
+  duplicateNodeInProject: (projectId: string, nodeId: string) => StudioNode | null;
   updateNodeData: (projectId: string, nodeId: string, patch: Partial<StudioNode["data"]>) => void;
   removeNodeFromProject: (projectId: string, nodeId: string) => void;
+
+  // Canvas Multi-Session Chat
   appendMessage: (projectId: string, msg: AgentMessage) => void;
   markMessageConfirmed: (projectId: string, msgId: string) => void;
   clearMessages: (projectId: string) => void;
+  createChatSession: (projectId: string, title?: string) => ChatSession | null;
+  switchChatSession: (projectId: string, sessionId: string) => void;
+  deleteChatSession: (projectId: string, sessionId: string) => void;
 
   // Skills
   getAllSkills: () => SkillDefinition[];
@@ -157,16 +252,23 @@ export interface StudioState {
 
   // Workspace entities
   addProduct: (product: Omit<ProductItem, "id" | "createdAt">) => ProductItem;
+  updateProduct: (id: string, patch: Partial<ProductItem>) => void;
   deleteProduct: (id: string) => void;
   restoreProduct: (id: string) => void;
+  permanentlyDeleteProduct: (id: string) => void;
   addBrandKit: (kit: Omit<BrandKit, "id" | "updatedAt">) => BrandKit;
+  updateBrandKit: (id: string, patch: Partial<BrandKit>) => void;
   deleteBrandKit: (id: string) => void;
   addAsset: (asset: Omit<AssetItem, "id" | "createdAt">) => AssetItem;
   deleteAsset: (id: string) => void;
   restoreAsset: (id: string) => void;
+  permanentlyDeleteAsset: (id: string) => void;
+  emptyRecycleBin: () => void;
   addTask: (task: GenerationTask) => void;
   updateTask: (id: string, patch: Partial<GenerationTask>) => void;
   saveProjectAsWorkflow: (projectId: string, name: string, description: string) => void;
+  deleteWorkflow: (id: string) => void;
+  importWorkflow: (wf: WorkflowTemplate) => void;
 }
 
 export function createDefaultNodeData(nodeType: CanvasNodeType): StudioNode["data"] {
@@ -203,6 +305,7 @@ export function createDefaultNodeData(nodeType: CanvasNodeType): StudioNode["dat
         label: "音频 / 配音节点",
         nodeType: "audio",
         voiceTone: "专业广告解说 · 中性清晰",
+        voiceSpeed: "1.0x",
         content: "输入口播台词或配乐氛围描述...",
         status: "idle",
       };
@@ -220,7 +323,7 @@ export function createDefaultNodeData(nodeType: CanvasNodeType): StudioNode["dat
             voiceover: "开场一句话痛点钩子",
           },
           {
-            id: "shot-2",
+            id: uid("shot"),
             shot: "镜头 2 · 场景展示",
             duration: "3-8s",
             visual: "自然环境使用演示，突出核心卖点",
@@ -242,7 +345,7 @@ export function createDefaultNodeData(nodeType: CanvasNodeType): StudioNode["dat
       return {
         label: "图片编辑台",
         nodeType: "image-editor",
-        editMode: "局部替换填充 / 抠图换背景",
+        editMode: "局部替换填充",
         prompt: "描述局部修改指令或图层合成规则...",
         status: "idle",
       };
@@ -269,13 +372,26 @@ export const useStudioStore = create<StudioState>()(
   persist(
     (set, get) => ({
       sidebarCollapsed: false,
+      locale: "zh-CN",
       credits: 1000,
+      creditHistory: INITIAL_CREDIT_HISTORY,
       manualConfirm: true,
       activeBrandKitId: null,
       selectedSkillId: null,
+
       apiModalOpen: false,
       tasksDrawerOpen: false,
       skillModalOpen: false,
+      dashboardModalOpen: false,
+      notificationsOpen: false,
+      accountModalOpen: false,
+      commandPaletteOpen: false,
+      toasts: [],
+
+      teams: [DEFAULT_TEAM],
+      activeTeamId: DEFAULT_TEAM.id,
+      notifications: INITIAL_NOTIFICATIONS,
+      inquiries: [],
 
       projects: [DEFAULT_PROJECT],
       customSkills: [],
@@ -290,33 +406,138 @@ export const useStudioStore = create<StudioState>()(
           sellingPoints: "48dB 深度降噪、液态阳极铝机身、42小时续航、空间音频",
           createdAt: new Date().toISOString(),
         },
+        {
+          id: "prod-demo-2",
+          name: "晨露清透氨基酸洁面乳",
+          spu: "SPU-2026-002",
+          sku: "SKU-GRN-120ML",
+          category: "美妆个护",
+          sellingPoints: "三重氨基酸表活、绵密微米泡沫、敏肌安心洗净不紧绷",
+          createdAt: new Date().toISOString(),
+        },
       ],
       brandKits: [DEFAULT_BRAND_KIT],
       assets: [],
       tasks: [],
-      savedWorkflows: TEMPLATES.slice(0, 2),
+      savedWorkflows: TEMPLATES.slice(0, 3),
       apiConfig: DEFAULT_API_CONFIG,
 
       setSidebarCollapsed: (v) => set({ sidebarCollapsed: v }),
+      setLocale: (locale) => set({ locale }),
       setManualConfirm: (v) => set({ manualConfirm: v }),
       setActiveBrandKitId: (id) => set({ activeBrandKitId: id }),
       setSelectedSkillId: (id) => set({ selectedSkillId: id }),
       setApiModalOpen: (v) => set({ apiModalOpen: v }),
       setTasksDrawerOpen: (v) => set({ tasksDrawerOpen: v }),
       setSkillModalOpen: (v) => set({ skillModalOpen: v }),
+      setDashboardModalOpen: (v) => set({ dashboardModalOpen: v }),
+      setNotificationsOpen: (v) => set({ notificationsOpen: v }),
+      setAccountModalOpen: (v) => set({ accountModalOpen: v }),
+      setCommandPaletteOpen: (v) => set({ commandPaletteOpen: v }),
+      pushToast: (message, tone = "info") => {
+        const id = uid("toast");
+        set((s) => ({ toasts: [...s.toasts, { id, message, tone }].slice(-4) }));
+        if (typeof window !== "undefined") {
+          window.setTimeout(() => {
+            set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
+          }, 3600);
+        }
+      },
+      dismissToast: (id) =>
+        set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
       updateApiConfig: (patch) =>
         set((s) => ({ apiConfig: { ...s.apiConfig, ...patch } })),
-      deductCredits: (amount) =>
-        set((s) => ({ credits: Math.max(0, s.credits - amount) })),
+
+      deductCredits: (amount, reason) =>
+        set((s) => {
+          const next = Math.max(0, s.credits - amount);
+          const tx: CreditTransaction = {
+            id: uid("tx"),
+            title: reason || "生成任务算力消耗",
+            delta: -amount,
+            balanceAfter: next,
+            createdAt: new Date().toISOString(),
+          };
+          return {
+            credits: next,
+            creditHistory: [tx, ...s.creditHistory].slice(0, 100),
+          };
+        }),
+
+      topUpDemoCredits: (amount) =>
+        set((s) => {
+          const next = s.credits + amount;
+          const tx: CreditTransaction = {
+            id: uid("tx"),
+            title: "本地模拟算力额度补充",
+            delta: amount,
+            balanceAfter: next,
+            createdAt: new Date().toISOString(),
+          };
+          return {
+            credits: next,
+            creditHistory: [tx, ...s.creditHistory].slice(0, 100),
+          };
+        }),
+
+      switchTeam: (teamId) => set({ activeTeamId: teamId }),
+      addTeam: (name, plan = "专业团队版") => {
+        const team: TeamWorkspace = {
+          id: uid("team"),
+          name,
+          plan,
+          ownerName: "本地创作者",
+          members: [{ id: uid("mem"), name: "本地创作者（你）", role: "所有者" }],
+          createdAt: new Date().toISOString(),
+        };
+        set((s) => ({ teams: [team, ...s.teams], activeTeamId: team.id }));
+        return team;
+      },
+      addTeamMember: (teamId, name, role) =>
+        set((s) => ({
+          teams: s.teams.map((t) =>
+            t.id === teamId
+              ? { ...t, members: [...t.members, { id: uid("mem"), name, role }] }
+              : t
+          ),
+        })),
+
+      addNotification: (n) =>
+        set((s) => ({
+          notifications: [
+            {
+              ...n,
+              id: uid("notif"),
+              read: false,
+              createdAt: new Date().toISOString(),
+            },
+            ...s.notifications,
+          ].slice(0, 60),
+        })),
+      markAllNotificationsRead: () =>
+        set((s) => ({
+          notifications: s.notifications.map((n) => ({ ...n, read: true })),
+        })),
+      clearNotifications: () => set({ notifications: [] }),
+      addInquiry: (inq) =>
+        set((s) => ({
+          inquiries: [
+            { ...inq, id: uid("inq"), createdAt: new Date().toISOString() },
+            ...s.inquiries,
+          ],
+        })),
 
       createProject: (name, initialNodes = [], initialEdges = []) => {
         const proj: CanvasProject = {
           id: uid("proj"),
           name: name || `未命名画布 ${get().projects.length + 1}`,
+          teamId: get().activeTeamId,
           updatedAt: new Date().toISOString(),
           nodes: initialNodes,
           edges: initialEdges,
           messages: [],
+          chatSessions: [],
+          historySnapshots: [],
           brandKitId: get().activeBrandKitId,
         };
         set((s) => ({ projects: [proj, ...s.projects] }));
@@ -338,6 +559,31 @@ export const useStudioStore = create<StudioState>()(
           target: idMap.get(e.target) || e.target,
         }));
         return get().createProject(`${template.name}（同款）`, clonedNodes, clonedEdges);
+      },
+
+      duplicateProject: (projectId) => {
+        const src = get().projects.find((p) => p.id === projectId);
+        if (!src) return null;
+        const clonedNodes = src.nodes.map((n) => ({
+          ...n,
+          id: `${n.id}-cp-${Date.now().toString(36)}`,
+          data: { ...n.data },
+        }));
+        const idMap = new Map<string, string>();
+        src.nodes.forEach((n, idx) => idMap.set(n.id, clonedNodes[idx].id));
+        const clonedEdges = src.edges.map((e) => ({
+          ...e,
+          id: uid("edge"),
+          source: idMap.get(e.source) || e.source,
+          target: idMap.get(e.target) || e.target,
+        }));
+        return get().createProject(`${src.name} (副本)`, clonedNodes, clonedEdges);
+      },
+
+      importProjectJson: (raw) => {
+        const safeNodes = Array.isArray(raw.nodes) ? raw.nodes : [];
+        const safeEdges = Array.isArray(raw.edges) ? raw.edges : [];
+        return get().createProject(raw.name || "导入画布项目", safeNodes, safeEdges);
       },
 
       renameProject: (id, name) =>
@@ -373,13 +619,49 @@ export const useStudioStore = create<StudioState>()(
           ),
         })),
 
+      saveCanvasSnapshot: (projectId, label) =>
+        set((s) => ({
+          projects: s.projects.map((p) => {
+            if (p.id !== projectId) return p;
+            const snap: CanvasSnapshot = {
+              id: uid("snap"),
+              label,
+              createdAt: new Date().toISOString(),
+              nodes: p.nodes.map((n) => ({ ...n, data: { ...n.data } })),
+              edges: p.edges.map((e) => ({ ...e })),
+            };
+            return {
+              ...p,
+              historySnapshots: [snap, ...(p.historySnapshots || [])].slice(0, 20),
+            };
+          }),
+        })),
+
+      restoreCanvasSnapshot: (projectId, snapshotId) =>
+        set((s) => ({
+          projects: s.projects.map((p) => {
+            if (p.id !== projectId) return p;
+            const snap = (p.historySnapshots || []).find((x) => x.id === snapshotId);
+            if (!snap) return p;
+            return {
+              ...p,
+              nodes: snap.nodes.map((n) => ({ ...n, data: { ...n.data } })),
+              edges: snap.edges.map((e) => ({ ...e })),
+              updatedAt: new Date().toISOString(),
+            };
+          }),
+        })),
+
       addNodeToProject: (projectId, nodeType, position, partialData) => {
         const proj = get().projects.find((p) => p.id === projectId);
         const count = proj?.nodes.length ?? 0;
         const newNode: StudioNode = {
           id: uid(`node-${nodeType}`),
           type: "studioNode",
-          position: position || { x: 120 + (count % 3) * 340, y: 100 + Math.floor(count / 3) * 260 },
+          position: position || {
+            x: 120 + (count % 3) * 340,
+            y: 100 + Math.floor(count / 3) * 260,
+          },
           data: {
             ...createDefaultNodeData(nodeType),
             ...partialData,
@@ -393,6 +675,26 @@ export const useStudioStore = create<StudioState>()(
           ),
         }));
         return newNode;
+      },
+
+      duplicateNodeInProject: (projectId, nodeId) => {
+        const proj = get().projects.find((p) => p.id === projectId);
+        const src = proj?.nodes.find((n) => n.id === nodeId);
+        if (!src) return null;
+        const copy: StudioNode = {
+          ...src,
+          id: uid(`node-${src.data.nodeType}`),
+          position: { x: src.position.x + 48, y: src.position.y + 48 },
+          data: { ...src.data, label: `${src.data.label} (副本)` },
+        };
+        set((s) => ({
+          projects: s.projects.map((p) =>
+            p.id === projectId
+              ? { ...p, nodes: [...p.nodes, copy], updatedAt: new Date().toISOString() }
+              : p
+          ),
+        }));
+        return copy;
       },
 
       updateNodeData: (projectId, nodeId, patch) =>
@@ -426,34 +728,126 @@ export const useStudioStore = create<StudioState>()(
 
       appendMessage: (projectId, msg) =>
         set((s) => ({
-          projects: s.projects.map((p) =>
-            p.id === projectId
-              ? { ...p, messages: [...p.messages, msg], updatedAt: new Date().toISOString() }
-              : p
-          ),
+          projects: s.projects.map((p) => {
+            if (p.id !== projectId) return p;
+            const nextMsgs = [...p.messages, msg];
+            const activeSid = p.activeChatSessionId;
+            const sessions = p.chatSessions || [];
+            let nextSessions = sessions;
+            let nextActiveSid = activeSid;
+            if (activeSid && sessions.some((cs) => cs.id === activeSid)) {
+              nextSessions = sessions.map((cs) =>
+                cs.id === activeSid
+                  ? {
+                      ...cs,
+                      title:
+                        cs.title === "新对话" && msg.role === "user"
+                          ? msg.content.slice(0, 18)
+                          : cs.title,
+                      messages: nextMsgs,
+                      updatedAt: new Date().toISOString(),
+                    }
+                  : cs
+              );
+            } else {
+              const newSession: ChatSession = {
+                id: uid("sess"),
+                title: msg.role === "user" ? msg.content.slice(0, 18) : "画布对话",
+                createdAt: new Date().toISOString(),
+                updatedAt: new Date().toISOString(),
+                messages: nextMsgs,
+              };
+              nextSessions = [newSession, ...sessions].slice(0, 20);
+              nextActiveSid = newSession.id;
+            }
+            return {
+              ...p,
+              messages: nextMsgs,
+              chatSessions: nextSessions,
+              activeChatSessionId: nextActiveSid,
+              updatedAt: new Date().toISOString(),
+            };
+          }),
         })),
 
       markMessageConfirmed: (projectId, msgId) =>
         set((s) => ({
-          projects: s.projects.map((p) =>
-            p.id === projectId
-              ? {
-                  ...p,
-                  messages: p.messages.map((m) =>
-                    m.id === msgId && m.pendingConfirmation
-                      ? { ...m, pendingConfirmation: { ...m.pendingConfirmation, confirmed: true } }
-                      : m
-                  ),
-                }
-              : p
-          ),
+          projects: s.projects.map((p) => {
+            if (p.id !== projectId) return p;
+            const updateList = (list: AgentMessage[]) =>
+              list.map((m) =>
+                m.id === msgId && m.pendingConfirmation
+                  ? { ...m, pendingConfirmation: { ...m.pendingConfirmation, confirmed: true } }
+                  : m
+              );
+            return {
+              ...p,
+              messages: updateList(p.messages),
+              chatSessions: (p.chatSessions || []).map((cs) => ({
+                ...cs,
+                messages: updateList(cs.messages),
+              })),
+            };
+          }),
         })),
 
       clearMessages: (projectId) =>
         set((s) => ({
           projects: s.projects.map((p) =>
-            p.id === projectId ? { ...p, messages: [] } : p
+            p.id === projectId ? { ...p, messages: [], activeChatSessionId: undefined } : p
           ),
+        })),
+
+      createChatSession: (projectId, title = "新对话") => {
+        const sess: ChatSession = {
+          id: uid("sess"),
+          title,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          messages: [],
+        };
+        set((s) => ({
+          projects: s.projects.map((p) =>
+            p.id === projectId
+              ? {
+                  ...p,
+                  messages: [],
+                  activeChatSessionId: sess.id,
+                  chatSessions: [sess, ...(p.chatSessions || [])].slice(0, 20),
+                }
+              : p
+          ),
+        }));
+        return sess;
+      },
+
+      switchChatSession: (projectId, sessionId) =>
+        set((s) => ({
+          projects: s.projects.map((p) => {
+            if (p.id !== projectId) return p;
+            const target = (p.chatSessions || []).find((cs) => cs.id === sessionId);
+            if (!target) return p;
+            return {
+              ...p,
+              activeChatSessionId: target.id,
+              messages: target.messages,
+            };
+          }),
+        })),
+
+      deleteChatSession: (projectId, sessionId) =>
+        set((s) => ({
+          projects: s.projects.map((p) => {
+            if (p.id !== projectId) return p;
+            const remaining = (p.chatSessions || []).filter((cs) => cs.id !== sessionId);
+            const wasActive = p.activeChatSessionId === sessionId;
+            return {
+              ...p,
+              chatSessions: remaining,
+              activeChatSessionId: wasActive ? remaining[0]?.id : p.activeChatSessionId,
+              messages: wasActive ? remaining[0]?.messages || [] : p.messages,
+            };
+          }),
         })),
 
       getAllSkills: () => {
@@ -499,6 +893,11 @@ export const useStudioStore = create<StudioState>()(
         return item;
       },
 
+      updateProduct: (id, patch) =>
+        set((s) => ({
+          products: s.products.map((p) => (p.id === id ? { ...p, ...patch } : p)),
+        })),
+
       deleteProduct: (id) =>
         set((s) => ({
           products: s.products.map((p) => (p.id === id ? { ...p, deleted: true } : p)),
@@ -507,6 +906,11 @@ export const useStudioStore = create<StudioState>()(
       restoreProduct: (id) =>
         set((s) => ({
           products: s.products.map((p) => (p.id === id ? { ...p, deleted: false } : p)),
+        })),
+
+      permanentlyDeleteProduct: (id) =>
+        set((s) => ({
+          products: s.products.filter((p) => p.id !== id),
         })),
 
       addBrandKit: (kit) => {
@@ -518,6 +922,13 @@ export const useStudioStore = create<StudioState>()(
         set((s) => ({ brandKits: [item, ...s.brandKits] }));
         return item;
       },
+
+      updateBrandKit: (id, patch) =>
+        set((s) => ({
+          brandKits: s.brandKits.map((b) =>
+            b.id === id ? { ...b, ...patch, updatedAt: new Date().toISOString() } : b
+          ),
+        })),
 
       deleteBrandKit: (id) =>
         set((s) => ({
@@ -545,8 +956,37 @@ export const useStudioStore = create<StudioState>()(
           assets: s.assets.map((a) => (a.id === id ? { ...a, deleted: false } : a)),
         })),
 
+      permanentlyDeleteAsset: (id) =>
+        set((s) => ({
+          assets: s.assets.filter((a) => a.id !== id),
+        })),
+
+      emptyRecycleBin: () =>
+        set((s) => ({
+          projects: s.projects.filter((p) => !p.deleted),
+          products: s.products.filter((p) => !p.deleted),
+          assets: s.assets.filter((a) => !a.deleted),
+        })),
+
       addTask: (task) =>
-        set((s) => ({ tasks: [task, ...s.tasks].slice(0, 100) })),
+        set((s) => {
+          const notif: NotificationItem | null =
+            task.status === "succeeded"
+              ? {
+                  id: uid("notif"),
+                  title: `${task.appName} 已完成`,
+                  body: task.prompt.slice(0, 80),
+                  category: "task",
+                  read: false,
+                  createdAt: new Date().toISOString(),
+                  linkHref: `/apps/${task.appSlug}`,
+                }
+              : null;
+          return {
+            tasks: [task, ...s.tasks].slice(0, 100),
+            notifications: notif ? [notif, ...s.notifications].slice(0, 60) : s.notifications,
+          };
+        }),
 
       updateTask: (id, patch) =>
         set((s) => ({
@@ -570,25 +1010,95 @@ export const useStudioStore = create<StudioState>()(
         };
         set((s) => ({ savedWorkflows: [wf, ...s.savedWorkflows] }));
       },
+
+      deleteWorkflow: (id) =>
+        set((s) => ({
+          savedWorkflows: s.savedWorkflows.filter((w) => w.id !== id),
+        })),
+
+      importWorkflow: (wf) =>
+        set((s) => ({
+          savedWorkflows: [{ ...wf, id: uid("wf") }, ...s.savedWorkflows],
+        })),
     }),
     {
       name: "luminaflow-studio-v1",
-      version: 2,
+      version: 3,
+      migrate: (persistedState) => {
+        const persisted = (persistedState || {}) as Partial<StudioState>;
+        const rawApi = (persisted.apiConfig || {}) as Record<string, unknown>;
+        const cleanApi = Object.fromEntries(
+          Object.entries(rawApi).filter(([, v]) => v !== undefined)
+        ) as Partial<ApiProviderConfig>;
+        const migratedProjects = Array.isArray(persisted.projects)
+          ? persisted.projects.map((proj) => ({
+              ...proj,
+              chatSessions: Array.isArray(proj.chatSessions) ? proj.chatSessions : [],
+              historySnapshots: Array.isArray(proj.historySnapshots) ? proj.historySnapshots : [],
+              nodes: Array.isArray(proj.nodes)
+                ? proj.nodes.map((node) => {
+                    if (node?.data?.model === "Lumina-Pro-v2") {
+                      return {
+                        ...node,
+                        data: {
+                          ...node.data,
+                          model:
+                            node.data.nodeType === "video"
+                              ? "kling-v2-6"
+                              : "fal-ai/flux-2-pro",
+                        },
+                      };
+                    }
+                    return node;
+                  })
+                : [],
+            }))
+          : persisted.projects;
+        return {
+          ...persisted,
+          ...(migratedProjects ? { projects: migratedProjects } : {}),
+          teams: Array.isArray(persisted.teams) && persisted.teams.length > 0 ? persisted.teams : [DEFAULT_TEAM],
+          activeTeamId: persisted.activeTeamId || DEFAULT_TEAM.id,
+          notifications: Array.isArray(persisted.notifications) ? persisted.notifications : INITIAL_NOTIFICATIONS,
+          creditHistory: Array.isArray(persisted.creditHistory) ? persisted.creditHistory : INITIAL_CREDIT_HISTORY,
+          inquiries: Array.isArray(persisted.inquiries) ? persisted.inquiries : [],
+          locale: persisted.locale || "zh-CN",
+          apiConfig: {
+            ...DEFAULT_API_CONFIG,
+            ...cleanApi,
+          },
+        } as StudioState;
+      },
       merge: (persistedState, currentState) => {
         const persisted = (persistedState || {}) as Partial<StudioState>;
+        const rawApi = (persisted.apiConfig || {}) as Record<string, unknown>;
+        const cleanApi = Object.fromEntries(
+          Object.entries(rawApi).filter(([, v]) => v !== undefined)
+        ) as Partial<ApiProviderConfig>;
         return {
           ...currentState,
           ...persisted,
+          teams: Array.isArray(persisted.teams) && persisted.teams.length > 0 ? persisted.teams : currentState.teams,
+          activeTeamId: persisted.activeTeamId || currentState.activeTeamId,
+          notifications: Array.isArray(persisted.notifications) ? persisted.notifications : currentState.notifications,
+          creditHistory: Array.isArray(persisted.creditHistory) ? persisted.creditHistory : currentState.creditHistory,
+          inquiries: Array.isArray(persisted.inquiries) ? persisted.inquiries : currentState.inquiries,
           apiConfig: {
             ...DEFAULT_API_CONFIG,
-            ...(persisted.apiConfig || {}),
+            ...cleanApi,
           },
         };
       },
       partialize: (state) => ({
+        locale: state.locale,
         credits: state.credits,
+        creditHistory: state.creditHistory,
         manualConfirm: state.manualConfirm,
         activeBrandKitId: state.activeBrandKitId,
+        teams: state.teams,
+        activeTeamId: state.activeTeamId,
+        notifications: state.notifications,
+        inquiries: state.inquiries,
         projects: state.projects,
         customSkills: state.customSkills,
         skillUsageOverrides: state.skillUsageOverrides,

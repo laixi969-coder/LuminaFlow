@@ -1,14 +1,14 @@
 import { NextResponse } from "next/server";
 import { resolveProviders } from "@/lib/providers";
 import { assertSafeUrl, fetchWithTimeout } from "@/lib/providers/mediaAdapters";
-import type { ApiProviderConfig, BrandKit, CanvasNodeType, SkillDefinition } from "@/types/studio";
+import type { ApiProviderConfig, BrandKit, CanvasNodeType, ScriptShot, SkillDefinition } from "@/types/studio";
 
 interface AgentRequestBody {
   prompt: string;
   skill?: SkillDefinition | null;
   brandKit?: BrandKit | null;
   manualConfirm?: boolean;
-  existingNodes?: Array<{ id: string; label: string; nodeType: CanvasNodeType }>;
+  existingNodes?: Array<{ id: string; label: string; nodeType: CanvasNodeType; content?: string }>;
   apiConfig?: Partial<ApiProviderConfig>;
 }
 
@@ -17,35 +17,62 @@ interface PlannedNodeAction {
   label: string;
   content?: string;
   prompt?: string;
+  shots?: ScriptShot[];
   connectToPrev?: boolean;
+}
+
+function buildLlmRequestBody(model: string, system: string, user: string) {
+  const lower = model.toLowerCase();
+  const isReasoning =
+    lower.includes("reasoner") || /^o[134](-|$)/.test(lower) || lower.includes("/o1") || lower.includes("/o3");
+  const payload: Record<string, unknown> = {
+    model,
+    messages: [
+      { role: "system", content: system },
+      { role: "user", content: user },
+    ],
+  };
+  if (!isReasoning) {
+    payload.temperature = lower.includes("kimi-k2.5") ? 1 : 0.7;
+  }
+  return payload;
 }
 
 export async function POST(req: Request) {
   try {
     const body = (await req.json()) as AgentRequestBody;
     const providers = resolveProviders(body.apiConfig);
-    const { skill, brandKit, manualConfirm = true } = body;
+    const { skill, brandKit, manualConfirm = true, existingNodes = [] } = body;
     const prompt = (body.prompt || "").trim().slice(0, 6000);
 
     if (!prompt) {
       return NextResponse.json({ error: "请输入创作需求" }, { status: 400 });
     }
 
+    const existingSummary =
+      existingNodes.length > 0
+        ? `当前画布已有节点：${existingNodes
+            .map((n) => `[${n.label} (${n.nodeType})]`)
+            .join("、")}`
+        : "";
+
     if (providers.llm.isLive) {
       assertSafeUrl(providers.llm.baseUrl, { allowLocalhost: true });
       const systemLines = [
         "你是 LuminaFlow AI 视觉画布编排助手。你的任务是把用户的创作需求拆解为清晰的视觉执行方案，并返回 JSON 结构。",
+        existingSummary,
         skill
           ? `【激活技能：${skill.name}】\n规则：${skill.systemPrompt}\n成本护栏：${skill.costGuardrail || "无"}`
           : "",
         brandKit
-          ? `【品牌套件：${brandKit.name}】主色 ${brandKit.primaryColor}/${brandKit.secondaryColor}，调性：${brandKit.toneOfVoice}，禁忌：${brandKit.forbiddenRules}`
+          ? `【品牌套件：${brandKit.name}】主色 ${brandKit.primaryColor}/${brandKit.secondaryColor}，调性：${brandKit.toneOfVoice}，固定模特：${brandKit.fixedModelName || "无"}，禁忌：${brandKit.forbiddenRules}`
           : "",
         `请严格输出 JSON（不要用 markdown 代码块包裹）：
 {
   "reply": "给用户的中文回复说明（简洁、专业、列明已执行步骤）",
+  "shouldAutoLayout": false,
   "plannedNodes": [
-    { "nodeType": "text|script|image|video|audio|director", "label": "节点名称", "content": "文案内容", "prompt": "生图/视频提示词", "connectToPrev": true }
+    { "nodeType": "text|script|image|video|audio|director|image-editor|video-compose", "label": "节点名称", "content": "文案内容", "prompt": "生图/视频提示词", "connectToPrev": true }
   ],
   "estimatedCredits": 11
 }`,
@@ -61,16 +88,10 @@ export async function POST(req: Request) {
             "Content-Type": "application/json",
             Authorization: `Bearer ${providers.llm.apiKey}`,
           },
-          body: JSON.stringify({
-            model: providers.llm.model,
-            temperature: 0.7,
-            messages: [
-              { role: "system", content: systemLines },
-              { role: "user", content: prompt },
-            ],
-          }),
+          body: JSON.stringify(buildLlmRequestBody(providers.llm.model, systemLines, prompt)),
         },
-        60000
+        60000,
+        { allowLocalhost: true }
       );
 
       if (!res.ok) {
@@ -82,7 +103,8 @@ export async function POST(req: Request) {
       }
 
       const data = await res.json();
-      const rawContent: string = data?.choices?.[0]?.message?.content || "";
+      const msgObj = data?.choices?.[0]?.message;
+      const rawContent: string = msgObj?.content || msgObj?.reasoning_content || "";
       try {
         const cleaned = rawContent.replace(/^```json\s*/i, "").replace(/```\s*$/, "").trim();
         const parsed = JSON.parse(cleaned);
@@ -90,6 +112,7 @@ export async function POST(req: Request) {
           providerMode: "live",
           model: providers.llm.model,
           reply: parsed.reply || rawContent,
+          shouldAutoLayout: Boolean(parsed.shouldAutoLayout),
           plannedNodes: Array.isArray(parsed.plannedNodes) ? parsed.plannedNodes : [],
           needsConfirmation: manualConfirm && (parsed.estimatedCredits || 0) > 0,
           estimatedCredits: parsed.estimatedCredits || 11,
@@ -99,6 +122,7 @@ export async function POST(req: Request) {
           providerMode: "live",
           model: providers.llm.model,
           reply: rawContent,
+          shouldAutoLayout: false,
           plannedNodes: [
             {
               nodeType: "text",
@@ -117,6 +141,20 @@ export async function POST(req: Request) {
       ? `已注入品牌套件「${brandKit.name}」（主色 ${brandKit.primaryColor}/${brandKit.secondaryColor}，禁忌：${brandKit.forbiddenRules}）。`
       : "";
 
+    const isOrganize = /理顺|整理|连线|排版/.test(prompt) && existingNodes.length > 0;
+    if (isOrganize) {
+      return NextResponse.json({
+        providerMode: "demo",
+        model: "local-demo-orchestrator",
+        reply: `已按上下游依赖为您重新整理画布版面，并按「文案/素材 → 首帧出图 → 动态视频」顺序完成拓扑排版。`,
+        shouldAutoLayout: true,
+        plannedNodes: [],
+        needsConfirmation: false,
+        estimatedCredits: 0,
+      });
+    }
+
+    const isTextOnly = /写一段|文案|放进文字节点/.test(prompt) && !/视频节点|生成视频|出图/.test(prompt);
     const isVideo =
       /视频|影片|分镜|运镜|短片|带货/.test(prompt) ||
       skill?.category === "影视短片" ||
@@ -135,12 +173,47 @@ export async function POST(req: Request) {
         },
       ];
       estimatedCredits = 0;
+    } else if (isTextOnly) {
+      plannedNodes = [
+        {
+          nodeType: "text",
+          label: "产品短片口播文案",
+          content: `【0-3s 钩子】还在为千篇一律的质感买单？\n【3-10s 核心卖点】针对「${prompt}」，实测细节材质与高级光影表现，一步到位。\n【10-15s 转化收尾】点击下方同款，即刻升级你的日常体验。\n${brandNote}`,
+        },
+      ];
+      estimatedCredits = 0;
     } else if (isVideo) {
       plannedNodes = [
         {
           nodeType: "script",
           label: skill ? `${skill.name} · 分镜表` : "短视频分镜脚本",
           content: `围绕「${prompt}」拆解的 3 镜带货结构`,
+          shots: [
+            {
+              id: `sh-${Date.now()}-1`,
+              shot: "镜头 1 · 3秒黄金钩子",
+              duration: "0-3s",
+              visual: `${prompt.slice(0, 30)} 核心材质微距特写，侧逆光勾勒高光轮廓`,
+              camera: "微距缓推 Dolly In",
+              voiceover: "一眼心动的高级质感，细节经得起放大。",
+            },
+            {
+              id: `sh-${Date.now()}-2`,
+              shot: "镜头 2 · 场景沉浸演示",
+              duration: "3-10s",
+              visual: "真实使用场景平滑环绕展示核心卖点与材质光影",
+              camera: "30° 弧线环绕",
+              voiceover: "核心工艺升级，兼顾美学与实用体验。",
+            },
+            {
+              id: `sh-${Date.now()}-3`,
+              shot: "镜头 3 · 品牌定版收尾",
+              duration: "10-15s",
+              visual: "干净留白英雄机位定格，预留品牌标语与行动号召区域",
+              camera: "稳态缓拉 Pull Out",
+              voiceover: "即刻探索，重塑你的日常体验。",
+            },
+          ],
         },
         {
           nodeType: "image",
@@ -187,6 +260,7 @@ export async function POST(req: Request) {
       providerMode: "demo",
       model: "local-demo-orchestrator",
       reply: `${skillTag}${brandNote}\n已根据「${prompt}」规划画布节点与上下游连线（当前为本地预览模式，在「API 配置」填入 LLM Key 后即切换真实模型）。${confirmNote}`,
+      shouldAutoLayout: false,
       plannedNodes,
       needsConfirmation: manualConfirm && estimatedCredits > 0,
       estimatedCredits,

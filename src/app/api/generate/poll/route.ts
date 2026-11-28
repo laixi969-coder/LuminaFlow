@@ -5,6 +5,7 @@ import {
   pollFalTask,
   pollJimengTask,
   pollKlingTask,
+  sanitizeSafeId,
 } from "@/lib/providers/mediaAdapters";
 import type { ApiProviderConfig, ExternalPollRef } from "@/types/studio";
 
@@ -23,15 +24,17 @@ export async function POST(req: Request) {
 
     if (ref.protocol === "kling") {
       const creds = ref.kind === "video" ? providers.video : providers.image;
-      const expectedOrigin = creds.baseUrl || "https://api-singapore.klingai.com";
+      const expectedOrigin = (creds.baseUrl || "https://api-singapore.klingai.com").replace(/\/+$/, "");
+      const safeTaskId = sanitizeSafeId(ref.taskId, "Kling task_id");
+      const safeVideoMode = ref.videoMode === "image2video" ? "image2video" : "text2video";
       const result = await pollKlingTask({
         pollUrl:
           ref.statusUrl ||
           `${expectedOrigin}/v1/${
             ref.kind === "image"
               ? "images/generations"
-              : `videos/${ref.videoMode || "text2video"}`
-          }/${encodeURIComponent(ref.taskId)}`,
+              : `videos/${safeVideoMode}`
+          }/${safeTaskId}`,
         expectedOrigin,
         accessKey: creds.apiKey,
         secretKey: creds.secretKey,
@@ -42,11 +45,12 @@ export async function POST(req: Request) {
 
     if (ref.protocol === "jimeng") {
       const creds = ref.kind === "video" ? providers.video : providers.image;
-      const expectedOrigin = creds.baseUrl || "https://ark.cn-beijing.volces.com/api/v3";
+      const expectedOrigin = (creds.baseUrl || "https://ark.cn-beijing.volces.com/api/v3").replace(/\/+$/, "");
+      const safeTaskId = sanitizeSafeId(ref.taskId, "Jimeng task_id");
       const result = await pollJimengTask({
         pollUrl:
           ref.statusUrl ||
-          `${expectedOrigin}/contents/generations/tasks/${encodeURIComponent(ref.taskId)}`,
+          `${expectedOrigin}/contents/generations/tasks/${safeTaskId}`,
         expectedOrigin,
         apiKey: creds.apiKey,
       });

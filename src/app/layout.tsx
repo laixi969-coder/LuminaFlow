@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "LuminaFlow — AI 视觉画布 · Skill 创作平台",
+  title: "LuminaFlow · AI 视觉画布与商业创作工作台",
   description:
-    "本地可运行的 AI 节点画布、16 合一视觉应用市场、品牌套件与渐进式 Skill Agent 创作平台",
+    "面向电商视觉与商业短片团队的本地优先 AI 节点画布、18 个垂直视觉应用、品牌套件与渐进式 Skill 创作平台",
 };
 
 export default function RootLayout({
@@ -14,7 +14,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="zh-CN" className="dark">
-      <body className="antialiased selection:bg-[#2b7fff]/30 selection:text-white">
+      <body className="antialiased selection:bg-[var(--accent-soft)] selection:text-[var(--ink-1)]">
         {children}
       </body>
     </html>

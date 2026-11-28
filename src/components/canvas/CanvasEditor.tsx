@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   addEdge,
   applyEdgeChanges,
@@ -17,28 +18,47 @@ import {
 } from "@xyflow/react";
 import {
   ArrowLeft,
+  Bell,
   BookmarkPlus,
   Bot,
   Check,
+  ChevronDown,
+  Copy,
+  Download,
+  Flame,
   FolderOpen,
   Grid,
   History,
+  Image as ImageIcon,
   Keyboard,
   LayoutGrid,
   Map as MapIcon,
+  Menu,
+  MessageSquare,
   MessageSquarePlus,
+  PanelBottom,
+  PanelLeftClose,
+  PanelLeftOpen,
   Play,
   Plus,
+  Redo2,
   Send,
   Settings2,
+  Share2,
   ShieldCheck,
   SlidersHorizontal,
+  Square,
+  Trash2,
+  Undo2,
+  Upload,
   UserCheck,
+  Users,
   Workflow,
   X,
 } from "lucide-react";
 import { useStudioStore } from "@/store/useStudioStore";
 import { NODE_META, StudioNodeCard } from "./StudioNodeCard";
+import { MediaPickerModal } from "@/components/modals/MediaPickerModal";
 import { TEMPLATES } from "@/data/templates";
 import type {
   CanvasNodeType,
@@ -65,10 +85,16 @@ interface CanvasEditorProps {
 }
 
 export function CanvasEditor({ projectId }: CanvasEditorProps) {
+  const router = useRouter();
   const { zoomTo, fitView } = useReactFlow();
+  const importJsonRef = useRef<HTMLInputElement>(null);
+
   const {
     projects,
+    teams,
+    activeTeamId,
     credits,
+    notifications,
     manualConfirm,
     setManualConfirm,
     activeBrandKitId,
@@ -78,14 +104,22 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
     apiConfig,
     getAllSkills,
     incrementSkillUsage,
+    createProject,
+    duplicateProject,
+    importProjectJson,
     renameProject,
     setProjectGraph,
+    saveCanvasSnapshot,
+    restoreCanvasSnapshot,
     addNodeToProject,
+    duplicateNodeInProject,
     updateNodeData,
     removeNodeFromProject,
     appendMessage,
     markMessageConfirmed,
-    clearMessages,
+    createChatSession,
+    switchChatSession,
+    deleteChatSession,
     addAsset,
     addTask,
     updateTask,
@@ -93,33 +127,97 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
     saveProjectAsWorkflow,
     setApiModalOpen,
     setSkillModalOpen,
+    setDashboardModalOpen,
+    setNotificationsOpen,
   } = useStudioStore();
 
   const project = projects.find((p) => p.id === projectId);
+  const activeProjects = projects.filter((p) => !p.deleted);
+  const activeTeam = teams.find((t) => t.id === activeTeamId) || teams[0];
+  const unreadNotifs = notifications.filter((n) => !n.read).length;
 
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState(project?.name || "");
+  const [projectMenuOpen, setProjectMenuOpen] = useState(false);
+  const [collabOpen, setCollabOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [leftRailCollapsed, setLeftRailCollapsed] = useState(false);
   const [leftPopover, setLeftPopover] = useState<
     null | "add" | "assets" | "templates" | "workflows" | "characters" | "history"
   >(null);
+  const [assetDockOpen, setAssetDockOpen] = useState(false);
   const [showMinimap, setShowMinimap] = useState(false);
   const [snapToGrid, setSnapToGrid] = useState(true);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [zoomPercent, setZoomPercent] = useState(100);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const [pickingNodeId, setPickingNodeId] = useState<string | null>(null);
 
+  // Undo / Redo Stacks (In-memory per canvas session)
+  const undoStackRef = useRef<Array<{ nodes: StudioNode[]; edges: StudioEdge[] }>>([]);
+  const redoStackRef = useRef<Array<{ nodes: StudioNode[]; edges: StudioEdge[] }>>([]);
+  const [canUndo, setCanUndo] = useState(false);
+  const [canRedo, setCanRedo] = useState(false);
+
+  const pushUndoState = useCallback(() => {
+    const curr = useStudioStore.getState().projects.find((p) => p.id === projectId);
+    if (!curr) return;
+    undoStackRef.current.push({
+      nodes: curr.nodes.map((n) => ({ ...n, data: { ...n.data } })),
+      edges: curr.edges.map((e) => ({ ...e })),
+    });
+    if (undoStackRef.current.length > 30) undoStackRef.current.shift();
+    redoStackRef.current = [];
+    setCanUndo(true);
+    setCanRedo(false);
+  }, [projectId]);
+
+  const handleUndo = useCallback(() => {
+    const prev = undoStackRef.current.pop();
+    const curr = useStudioStore.getState().projects.find((p) => p.id === projectId);
+    if (!prev || !curr) return;
+    redoStackRef.current.push({
+      nodes: curr.nodes.map((n) => ({ ...n, data: { ...n.data } })),
+      edges: curr.edges.map((e) => ({ ...e })),
+    });
+    setProjectGraph(projectId, prev.nodes, prev.edges);
+    setCanUndo(undoStackRef.current.length > 0);
+    setCanRedo(true);
+  }, [projectId, setProjectGraph]);
+
+  const handleRedo = useCallback(() => {
+    const next = redoStackRef.current.pop();
+    const curr = useStudioStore.getState().projects.find((p) => p.id === projectId);
+    if (!next || !curr) return;
+    undoStackRef.current.push({
+      nodes: curr.nodes.map((n) => ({ ...n, data: { ...n.data } })),
+      edges: curr.edges.map((e) => ({ ...e })),
+    });
+    setProjectGraph(projectId, next.nodes, next.edges);
+    setCanUndo(true);
+    setCanRedo(redoStackRef.current.length > 0);
+  }, [projectId, setProjectGraph]);
+
+  // AI Assistant State
   const [aiOpen, setAiOpen] = useState(true);
-  const [aiTab, setAiTab] = useState<"chat" | "skills">("chat");
-  const [drawerWidth, setDrawerWidth] = useState(368);
+  const [aiTab, setAiTab] = useState<"chat" | "sessions" | "skills">("chat");
+  const [drawerWidth, setDrawerWidth] = useState(372);
   const [chatInput, setChatInput] = useState("");
   const [mentionOpen, setMentionOpen] = useState(false);
+  const [slashChatOpen, setSlashChatOpen] = useState(false);
   const [aiLoading, setAiLoading] = useState(false);
+  const [aiRunElapsed, setAiRunElapsed] = useState(0);
+  const aiAbortRef = useRef<AbortController | null>(null);
   const draggingRef = useRef(false);
+  const mountedRef = useRef(true);
   const pollTimersRef = useRef<Set<ReturnType<typeof setInterval>>>(new Set());
 
   useEffect(() => {
+    mountedRef.current = true;
     const timers = pollTimersRef.current;
     return () => {
+      mountedRef.current = false;
       timers.forEach((t) => clearInterval(t));
       timers.clear();
     };
@@ -132,16 +230,32 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
   const setActiveSkill = (sk: SkillDefinition | null) => setSelectedSkillId(sk?.id || null);
   const activeBrandKit = brandKits.find((b) => b.id === activeBrandKitId) || null;
 
+  const flashNotice = (msg: string) => {
+    setSavedNotice(msg);
+    setTimeout(() => setSavedNotice(null), 2200);
+  };
+
   const startAsyncPoll = useCallback(
     (nodeId: string, taskId: string, externalPoll: ExternalPollRef, label: string) => {
       let tries = 0;
+      let inFlight = false;
       const timer = setInterval(async () => {
-        tries += 1;
-        if (tries > 45) {
+        if (!mountedRef.current) {
           clearInterval(timer);
           pollTimersRef.current.delete(timer);
           return;
         }
+        if (inFlight) return;
+        tries += 1;
+        if (tries > 45) {
+          clearInterval(timer);
+          pollTimersRef.current.delete(timer);
+          const timeoutNote = "自动轮询已超时，请在「生成任务」手动刷新进度";
+          updateNodeData(projectId, nodeId, { status: "error", outputNote: timeoutNote });
+          updateTask(taskId, { outputText: timeoutNote });
+          return;
+        }
+        inFlight = true;
         try {
           const res = await fetch("/api/generate/poll", {
             method: "POST",
@@ -151,6 +265,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
               apiConfig: useStudioStore.getState().apiConfig,
             }),
           });
+          if (!mountedRef.current) return;
           const data = await res.json();
           if (!res.ok) {
             clearInterval(timer);
@@ -187,6 +302,8 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
           }
         } catch {
           // Keep polling on transient error
+        } finally {
+          inFlight = false;
         }
       }, 4000);
       pollTimersRef.current.add(timer);
@@ -206,7 +323,9 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
         .map((e) => e.source);
       const upstreamNodes = currentProj.nodes.filter((n) => upstreamIds.includes(n.id));
       const upstreamText = upstreamNodes
-        .map((n) => n.data.content || n.data.prompt || `${n.data.label} (${n.data.focalLength || ""})`)
+        .map(
+          (n) => n.data.content || n.data.prompt || `${n.data.label} (${n.data.focalLength || ""})`
+        )
         .filter(Boolean)
         .join(" | ");
       const upstreamImage = upstreamNodes.find(
@@ -259,7 +378,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
             quality: targetNode.data.quality || "2K",
             duration: targetNode.data.duration || "5s",
             referenceImageUrl: upstreamImage,
-            accentHex: activeBrandKit?.secondaryColor || "#3b82f6",
+            accentHex: activeBrandKit?.secondaryColor || "#e5a03b",
             apiConfig,
           }),
         });
@@ -268,7 +387,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
 
         const cost = nt === "video" ? 28 : 11;
         const taskId = `task-${Date.now()}`;
-        deductCredits(cost);
+        deductCredits(cost, `画布节点：${targetNode.data.label}`);
 
         addTask({
           id: taskId,
@@ -335,11 +454,28 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
       data: {
         ...n.data,
         onUpdate: (patch: Partial<StudioNode["data"]>) => updateNodeData(projectId, n.id, patch),
-        onDelete: () => removeNodeFromProject(projectId, n.id),
+        onDelete: () => {
+          pushUndoState();
+          removeNodeFromProject(projectId, n.id);
+        },
+        onDuplicate: () => {
+          pushUndoState();
+          duplicateNodeInProject(projectId, n.id);
+        },
         onRun: () => runSingleNode(n.id),
+        onPreview: (url: string) => setLightboxUrl(url),
+        onPickMedia: () => setPickingNodeId(n.id),
       },
     }));
-  }, [project, projectId, removeNodeFromProject, runSingleNode, updateNodeData]);
+  }, [
+    duplicateNodeInProject,
+    project,
+    projectId,
+    pushUndoState,
+    removeNodeFromProject,
+    runSingleNode,
+    updateNodeData,
+  ]);
 
   const nodeTypes = useMemo(() => ({ studioNode: StudioNodeCard }), []);
 
@@ -364,55 +500,52 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
   const onConnect = useCallback(
     (connection: Connection) => {
       if (!project) return;
+      pushUndoState();
       const nextEdges = addEdge({ ...connection, animated: true }, project.edges);
       setProjectGraph(projectId, project.nodes, nextEdges);
     },
-    [project, projectId, setProjectGraph]
+    [project, projectId, pushUndoState, setProjectGraph]
   );
 
-  const handleAutoLayout = () => {
-    if (!project || project.nodes.length === 0) return;
-    // Cycle-safe Kahn topological sort with strict step cap to prevent freezes on cyclic graphs
+  const handleAutoLayout = useCallback(() => {
+    const currProj = useStudioStore.getState().projects.find((p) => p.id === projectId);
+    if (!currProj || currProj.nodes.length === 0) return;
+    pushUndoState();
     const inDegree = new Map<string, number>();
-    project.nodes.forEach((n) => inDegree.set(n.id, 0));
-    project.edges.forEach((e) => {
-      if (e.source !== e.target && inDegree.has(e.target)) {
+    currProj.nodes.forEach((n) => inDegree.set(n.id, 0));
+    currProj.edges.forEach((e) => {
+      if (e.source !== e.target && inDegree.has(e.source) && inDegree.has(e.target)) {
         inDegree.set(e.target, (inDegree.get(e.target) || 0) + 1);
       }
     });
 
     const layers = new Map<string, number>();
-    const queue = project.nodes.filter((n) => (inDegree.get(n.id) || 0) === 0).map((n) => n.id);
+    const queue = currProj.nodes.filter((n) => (inDegree.get(n.id) || 0) === 0).map((n) => n.id);
     queue.forEach((id) => layers.set(id, 0));
 
     let visitedCount = 0;
-    const maxSteps = project.nodes.length * (project.edges.length + 2);
+    const maxSteps = currProj.nodes.length * (currProj.edges.length + 2);
     while (queue.length > 0 && visitedCount < maxSteps) {
       visitedCount += 1;
       const curr = queue.shift()!;
       const currLayer = layers.get(curr) || 0;
-      project.edges
+      currProj.edges
         .filter((e) => e.source === curr && e.target !== curr)
         .forEach((e) => {
           const deg = (inDegree.get(e.target) || 1) - 1;
           inDegree.set(e.target, deg);
           const nextLayer = Math.max(layers.get(e.target) || 0, currLayer + 1);
           layers.set(e.target, nextLayer);
-          if (deg === 0) {
-            queue.push(e.target);
-          }
+          if (deg === 0) queue.push(e.target);
         });
     }
 
-    // Assign remaining nodes participating in cycles cleanly without infinite loop
-    project.nodes.forEach((n, idx) => {
-      if (!layers.has(n.id)) {
-        layers.set(n.id, idx % 3);
-      }
+    currProj.nodes.forEach((n, idx) => {
+      if (!layers.has(n.id)) layers.set(n.id, idx % 3);
     });
 
     const colCounts = new Map<number, number>();
-    const arranged = project.nodes.map((n) => {
+    const arranged = currProj.nodes.map((n) => {
       const col = layers.get(n.id) ?? 0;
       const row = colCounts.get(col) || 0;
       colCounts.set(col, row + 1);
@@ -422,9 +555,27 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
       };
     });
 
-    setProjectGraph(projectId, arranged, project.edges);
+    setProjectGraph(projectId, arranged, currProj.edges);
     setTimeout(() => fitView({ padding: 0.2, duration: 280 }), 40);
-  };
+  }, [fitView, projectId, pushUndoState, setProjectGraph]);
+
+  // Global Keyboard Shortcuts (Undo / Redo / Auto Layout)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+      } else if (e.shiftKey && e.key.toLowerCase() === "l") {
+        e.preventDefault();
+        handleAutoLayout();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [handleAutoLayout, handleRedo, handleUndo]);
 
   const handleSaveAsWorkflow = () => {
     if (!project) return;
@@ -433,18 +584,75 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
       `${project.name} · 工作流`,
       `包含 ${project.nodes.length} 个节点的团队可复用工作流`
     );
-    setSavedNotice("已存入工作台");
-    setTimeout(() => setSavedNotice(null), 2000);
+    flashNotice("已存入工作台工作流");
+  };
+
+  const handleExportProjectJson = () => {
+    if (!project) return;
+    const payload = {
+      name: project.name,
+      exportedAt: new Date().toISOString(),
+      nodes: project.nodes,
+      edges: project.edges,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${project.name}.luminaflow.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    flashNotice("已导出画布 JSON");
+  };
+
+  const handleImportProjectJson = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result));
+        const created = importProjectJson(parsed);
+        setProjectMenuOpen(false);
+        router.push(`/canvas/${created.id}`);
+      } catch {
+        flashNotice("导入 JSON 格式错误");
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  const handleStopAgent = () => {
+    if (aiAbortRef.current) {
+      aiAbortRef.current.abort();
+      aiAbortRef.current = null;
+    }
+    setAiLoading(false);
+    appendMessage(projectId, {
+      id: `stop-${Date.now()}`,
+      role: "assistant",
+      content: `已由你在第 ${aiRunElapsed.toFixed(1)}s 手动停止本次编排。画布已有节点未受影响，可随时继续或重新发起。`,
+      createdAt: new Date().toISOString(),
+    });
   };
 
   const handleSendAgent = async (presetPrompt?: string) => {
     const text = (presetPrompt ?? chatInput).trim();
     if (!text || !project || aiLoading) return;
 
+    const controller = new AbortController();
+    aiAbortRef.current = controller;
+    const startedAt = Date.now();
+    setAiRunElapsed(0);
     setAiLoading(true);
     setChatInput("");
     setMentionOpen(false);
+    setSlashChatOpen(false);
     if (activeSkill) incrementSkillUsage(activeSkill.id);
+
+    const tick = setInterval(() => {
+      setAiRunElapsed((Date.now() - startedAt) / 1000);
+    }, 200);
 
     appendMessage(projectId, {
       id: `u-${Date.now()}`,
@@ -458,6 +666,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
       const res = await fetch("/api/agent", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
           prompt: text,
           skill: activeSkill,
@@ -467,6 +676,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
             id: n.id,
             label: n.data.label,
             nodeType: n.data.nodeType,
+            content: n.data.content || n.data.prompt,
           })),
           apiConfig,
         }),
@@ -482,6 +692,8 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
       const newEdges = [...baseEdges];
 
       const planned = Array.isArray(data.plannedNodes) ? data.plannedNodes : [];
+      if (planned.length > 0) pushUndoState();
+
       planned.forEach(
         (
           p: {
@@ -489,6 +701,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
             label: string;
             content?: string;
             prompt?: string;
+            shots?: StudioNode["data"]["shots"];
             connectToPrev?: boolean;
           },
           idx: number
@@ -504,6 +717,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
               label: p.label,
               content: p.content,
               prompt: p.prompt,
+              ...(p.shots ? { shots: p.shots } : {}),
               status: p.nodeType === "text" || p.nodeType === "script" ? "done" : "idle",
             }
           );
@@ -524,6 +738,10 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
         const latestNodes =
           useStudioStore.getState().projects.find((p) => p.id === projectId)?.nodes || [];
         setProjectGraph(projectId, latestNodes, newEdges);
+      }
+
+      if (data.shouldAutoLayout) {
+        handleAutoLayout();
       }
 
       const mediaNodeIds = (
@@ -558,6 +776,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
         }
       }
     } catch (err) {
+      if ((err as Error)?.name === "AbortError") return;
       appendMessage(projectId, {
         id: `e-${Date.now()}`,
         role: "assistant",
@@ -565,6 +784,8 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
         createdAt: new Date().toISOString(),
       });
     } finally {
+      clearInterval(tick);
+      aiAbortRef.current = null;
       setAiLoading(false);
     }
   };
@@ -588,11 +809,11 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
 
   if (!project) {
     return (
-      <div className="flex h-screen flex-col items-center justify-center bg-[#0f0f10] text-[#ededed]">
-        <p className="text-sm text-[#85858b]">未找到该画布项目</p>
+      <div className="flex h-screen flex-col items-center justify-center bg-[var(--page)] text-[var(--ink-1)]">
+        <p className="text-sm text-[var(--ink-3)]">未找到该画布项目</p>
         <Link
           href="/"
-          className="mt-3 rounded-lg bg-[#ededed] px-4 py-2 text-xs font-medium text-[#111112]"
+          className="mt-3 rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-medium text-[var(--on-accent)]"
         >
           返回主页
         </Link>
@@ -600,427 +821,801 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
     );
   }
 
-  return (
-    <div className="relative flex h-screen w-screen overflow-hidden bg-[#0f0f10] text-[#ededed]">
-      {/* Canvas Viewport */}
-      <div className="relative flex-1">
-        <ReactFlow
-          nodes={enrichedNodes}
-          edges={project.edges}
-          nodeTypes={nodeTypes}
-          onNodesChange={onNodesChange}
-          onEdgesChange={onEdgesChange}
-          onConnect={onConnect}
-          snapToGrid={snapToGrid}
-          snapGrid={[16, 16]}
-          minZoom={0.2}
-          maxZoom={1.8}
-          onMoveEnd={(_, vp) => setZoomPercent(Math.round(vp.zoom * 100))}
-          onDoubleClick={(e) => {
-            if ((e.target as HTMLElement).classList.contains("react-flow__pane")) {
-              setLeftPopover("add");
-            }
-          }}
-          fitView
-        >
-          <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="#26262a" />
-          {showMinimap && <MiniMap nodeColor="#3b82f6" maskColor="rgba(0,0,0,0.65)" />}
-        </ReactFlow>
+  const canvasGeneratedAssets = project.nodes.filter((n) => n.data.outputUrl);
+  const chatSessions = project.chatSessions || [];
+  const snapshots = project.historySnapshots || [];
 
-        {/* Top Floating Bar */}
-        <div className="pointer-events-none absolute left-4 right-4 top-4 z-20 flex items-center justify-between gap-3">
-          <div className="pointer-events-auto flex h-10 items-center gap-2 rounded-xl border border-white/[0.08] bg-[#141415]/95 px-2.5 backdrop-blur">
-            <Link
-              href="/"
-              className="flex h-7 w-7 items-center justify-center rounded-lg text-[#85858b] transition-colors duration-150 hover:bg-[#232325] hover:text-[#ededed]"
-              title="返回主页"
-            >
-              <ArrowLeft className="h-4 w-4" strokeWidth={1.5} />
-            </Link>
-            <div className="h-4 w-px bg-white/[0.08]" />
-            {editingTitle ? (
-              <input
-                autoFocus
-                value={titleDraft}
-                onChange={(e) => setTitleDraft(e.target.value)}
-                onBlur={() => {
-                  if (titleDraft.trim()) renameProject(project.id, titleDraft.trim());
-                  setEditingTitle(false);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
+  return (
+    <div className="relative flex h-screen w-screen overflow-hidden bg-[var(--page)] text-[var(--ink-1)]">
+      {/* Canvas Viewport */}
+      <div className="relative flex flex-1 flex-col overflow-hidden">
+        <div className="relative flex-1">
+          <ReactFlow
+            nodes={enrichedNodes}
+            edges={project.edges}
+            nodeTypes={nodeTypes}
+            onNodesChange={onNodesChange}
+            onEdgesChange={onEdgesChange}
+            onConnect={onConnect}
+            snapToGrid={snapToGrid}
+            snapGrid={[16, 16]}
+            minZoom={0.2}
+            maxZoom={1.8}
+            onMoveEnd={(_, vp) => setZoomPercent(Math.round(vp.zoom * 100))}
+            onDoubleClick={(e) => {
+              if ((e.target as HTMLElement).classList.contains("react-flow__pane")) {
+                setLeftPopover("add");
+              }
+            }}
+            fitView
+          >
+            <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="#26262a" />
+            {showMinimap && <MiniMap nodeColor="#e5a03b" maskColor="rgba(0,0,0,0.65)" />}
+          </ReactFlow>
+
+          {/* Top Floating Bar */}
+          <div className="pointer-events-none absolute left-4 right-4 top-4 z-20 flex items-center justify-between gap-3">
+            {/* Top Left: Project Switcher Menu + Editable Title */}
+            <div className="pointer-events-auto relative flex h-10 items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--bg)]/95 px-2.5 backdrop-blur">
+              <button
+                onClick={() => setProjectMenuOpen(!projectMenuOpen)}
+                title="打开项目菜单"
+                className="flex h-7 items-center gap-1 rounded-lg px-1.5 text-[var(--ink-3)] transition-colors hover:bg-[var(--panel-3)] hover:text-[var(--ink-1)]"
+              >
+                <Menu className="h-4 w-4" strokeWidth={1.5} />
+                <ChevronDown className="h-3 w-3" />
+              </button>
+              <div className="h-4 w-px bg-white/[0.08]" />
+              {editingTitle ? (
+                <input
+                  autoFocus
+                  value={titleDraft}
+                  onChange={(e) => setTitleDraft(e.target.value)}
+                  onBlur={() => {
                     if (titleDraft.trim()) renameProject(project.id, titleDraft.trim());
                     setEditingTitle(false);
-                  }
-                }}
-                className="h-7 w-44 rounded border border-[#3b82f6] bg-[#19191b] px-2 text-xs text-[#ededed] outline-none"
-              />
-            ) : (
-              <button
-                onDoubleClick={() => {
-                  setTitleDraft(project.name);
-                  setEditingTitle(true);
-                }}
-                title="双击编辑名称"
-                className="max-w-[200px] truncate text-xs font-medium text-[#ededed] hover:text-white"
-              >
-                {project.name}
-              </button>
-            )}
-            <span className="font-mono text-[11px] text-[#85858b]">本地持久化</span>
-          </div>
-
-          <div className="pointer-events-auto flex h-10 items-center gap-1.5 rounded-xl border border-white/[0.08] bg-[#141415]/95 px-2 backdrop-blur">
-            {savedNotice && (
-              <span className="flex items-center gap-1 px-2 text-xs text-[#4cc38a]">
-                <Check className="h-3.5 w-3.5" strokeWidth={1.5} /> {savedNotice}
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      if (titleDraft.trim()) renameProject(project.id, titleDraft.trim());
+                      setEditingTitle(false);
+                    }
+                  }}
+                  className="h-7 w-44 rounded border border-[var(--accent)] bg-[var(--panel-2)] px-2 text-xs text-[var(--ink-1)] outline-none"
+                />
+              ) : (
+                <button
+                  onDoubleClick={() => {
+                    setTitleDraft(project.name);
+                    setEditingTitle(true);
+                  }}
+                  title="双击可编辑项目名称"
+                  className="max-w-[180px] truncate text-xs font-medium text-[var(--ink-1)] hover:text-white"
+                >
+                  {project.name}
+                </button>
+              )}
+              <span className="hidden rounded bg-[var(--panel-3)] px-1.5 py-0.5 text-[10px] text-[var(--ink-2)] sm:inline">
+                团队画布
               </span>
-            )}
-            <button
-              onClick={handleSaveAsWorkflow}
-              className="flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs text-[#a1a1a6] transition-colors duration-150 hover:bg-[#232325] hover:text-[#ededed]"
-            >
-              <BookmarkPlus className="h-4 w-4 text-[#85858b]" strokeWidth={1.5} />
-              <span>存为工作流</span>
-            </button>
-            <button
-              onClick={() => setApiModalOpen(true)}
-              className="flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs text-[#a1a1a6] transition-colors duration-150 hover:bg-[#232325] hover:text-[#ededed]"
-            >
-              <Settings2 className="h-4 w-4 text-[#85858b]" strokeWidth={1.5} />
-              <span>API</span>
-            </button>
-            <span className="px-2 font-mono text-xs text-[#85858b] tabular-nums">{credits}</span>
-            {!aiOpen && (
-              <button
-                onClick={() => setAiOpen(true)}
-                className="flex h-7 items-center gap-1.5 rounded-lg bg-[#ededed] px-3 text-xs font-medium text-[#111112] hover:bg-white"
+              <span
+                suppressHydrationWarning
+                className="hidden font-mono text-[11px] text-[var(--ink-3)] tabular-nums md:inline"
               >
-                <Bot className="h-3.5 w-3.5" strokeWidth={1.5} />
-                <span>AI 助手</span>
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Left Tool Rail */}
-        <div className="absolute left-4 top-1/2 z-20 flex -translate-y-1/2 flex-col gap-1 rounded-xl border border-white/[0.08] bg-[#141415]/95 p-1.5 backdrop-blur">
-          {[
-            { id: "add", label: "新建节点", icon: Plus, primary: true },
-            { id: "assets", label: "素材库", icon: FolderOpen },
-            { id: "templates", label: "模板库", icon: LayoutGrid },
-            { id: "workflows", label: "工作流", icon: Workflow },
-            { id: "characters", label: "角色库", icon: UserCheck },
-            { id: "history", label: "状态", icon: History },
-          ].map((tool) => {
-            const Icon = tool.icon;
-            const active = leftPopover === tool.id;
-            return (
-              <button
-                key={tool.id}
-                onClick={() => setLeftPopover(active ? null : (tool.id as typeof leftPopover))}
-                title={tool.label}
-                className={`flex h-9 w-9 items-center justify-center rounded-lg transition-colors duration-150 ${
-                  tool.primary
-                    ? "bg-[#ededed] text-[#111112] hover:bg-white"
-                    : active
-                      ? "bg-[#232325] text-[#ededed]"
-                      : "text-[#85858b] hover:bg-[#19191b] hover:text-[#ededed]"
-                }`}
-              >
-                <Icon className="h-4 w-4" strokeWidth={1.5} />
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Left Popover */}
-        {leftPopover && (
-          <div className="absolute left-16 top-1/2 z-30 max-h-[70vh] w-72 -translate-y-1/2 overflow-y-auto rounded-xl border border-white/[0.1] bg-[#141415] p-3">
-            <div className="mb-2 flex items-center justify-between px-1">
-              <span className="text-xs font-medium text-[#ededed]">
-                {leftPopover === "add"
-                  ? "新建节点"
-                  : leftPopover === "assets"
-                    ? "素材库"
-                    : leftPopover === "templates"
-                      ? "插入模板节点"
-                      : leftPopover === "workflows"
-                        ? "团队工作流"
-                        : leftPopover === "characters"
-                          ? "专属模特"
-                          : "画布状态"}
+                {project.updatedAt.slice(11, 16)} 已本地保存
               </span>
-              <button
-                onClick={() => setLeftPopover(null)}
-                className="text-[#85858b] hover:text-[#ededed]"
-              >
-                <X className="h-4 w-4" strokeWidth={1.5} />
-              </button>
+
+              {projectMenuOpen && (
+                <div className="absolute left-0 top-12 z-40 w-64 rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] p-1.5 shadow-2xl">
+                  <Link
+                    href="/"
+                    className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs text-[var(--ink-1)] hover:bg-[var(--panel-3)]"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5 text-[var(--ink-3)]" />
+                    <span>返回主页</span>
+                  </Link>
+                  <button
+                    onClick={() => {
+                      const p = createProject();
+                      setProjectMenuOpen(false);
+                      router.push(`/canvas/${p.id}`);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-[var(--ink-1)] hover:bg-[var(--panel-3)]"
+                  >
+                    <Plus className="h-3.5 w-3.5 text-[var(--ink-3)]" />
+                    <span>新建空白画布</span>
+                  </button>
+                  <button
+                    onClick={() => {
+                      const cp = duplicateProject(project.id);
+                      setProjectMenuOpen(false);
+                      if (cp) router.push(`/canvas/${cp.id}`);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-[var(--ink-1)] hover:bg-[var(--panel-3)]"
+                  >
+                    <Copy className="h-3.5 w-3.5 text-[var(--ink-3)]" />
+                    <span>创建画布副本</span>
+                  </button>
+                  <button
+                    onClick={() => {
+                      setProjectMenuOpen(false);
+                      handleExportProjectJson();
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-[var(--ink-1)] hover:bg-[var(--panel-3)]"
+                  >
+                    <Download className="h-3.5 w-3.5 text-[var(--ink-3)]" />
+                    <span>导出画布 JSON</span>
+                  </button>
+                  <input
+                    ref={importJsonRef}
+                    type="file"
+                    accept="application/json"
+                    onChange={handleImportProjectJson}
+                    className="hidden"
+                  />
+                  <button
+                    onClick={() => importJsonRef.current?.click()}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-[var(--ink-1)] hover:bg-[var(--panel-3)]"
+                  >
+                    <Upload className="h-3.5 w-3.5 text-[var(--ink-3)]" />
+                    <span>导入画布 JSON</span>
+                  </button>
+                  <div className="my-1.5 border-t border-[var(--border)]" />
+                  <div className="px-2.5 py-1 text-[10px] text-[var(--ink-3)]">切换最近画布</div>
+                  <div className="max-h-40 space-y-0.5 overflow-y-auto">
+                    {activeProjects.slice(0, 6).map((p) => (
+                      <Link
+                        key={p.id}
+                        href={`/canvas/${p.id}`}
+                        onClick={() => setProjectMenuOpen(false)}
+                        className={`flex items-center justify-between rounded-lg px-2.5 py-1.5 text-xs ${
+                          p.id === project.id
+                            ? "bg-[var(--panel-3)] text-[var(--ink-1)]"
+                            : "text-[var(--ink-2)] hover:bg-[var(--panel-2)] hover:text-[var(--ink-1)]"
+                        }`}
+                      >
+                        <span className="truncate">{p.name}</span>
+                        {p.id === project.id && <Check className="h-3 w-3 text-[var(--accent)]" />}
+                      </Link>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
 
-            {leftPopover === "add" && (
-              <div className="space-y-0.5">
-                {ALL_NODE_TYPES.map((nt) => {
-                  const meta = NODE_META[nt];
-                  const Icon = meta.icon;
+            {/* Top Right: Collaborators + Share + Save Workflow + Notif + Credits + AI */}
+            <div className="pointer-events-auto relative flex h-10 items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--bg)]/95 px-2 backdrop-blur">
+              {savedNotice && (
+                <span className="flex items-center gap-1 px-2 text-xs text-[var(--up)]">
+                  <Check className="h-3.5 w-3.5" strokeWidth={1.5} /> {savedNotice}
+                </span>
+              )}
+              <button
+                onClick={() => {
+                  setCollabOpen(!collabOpen);
+                  setShareOpen(false);
+                }}
+                title="画布协作成员"
+                className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--ink-2)] hover:bg-[var(--panel-3)] hover:text-[var(--ink-1)]"
+              >
+                <Users className="h-4 w-4" strokeWidth={1.5} />
+              </button>
+              <button
+                onClick={() => {
+                  setShareOpen(!shareOpen);
+                  setCollabOpen(false);
+                }}
+                title="分享与导出项目"
+                className="flex h-7 items-center gap-1 rounded-lg px-2 text-xs text-[var(--ink-2)] hover:bg-[var(--panel-3)] hover:text-[var(--ink-1)]"
+              >
+                <Share2 className="h-3.5 w-3.5" strokeWidth={1.5} />
+                <span className="hidden md:inline">分享</span>
+              </button>
+              <button
+                onClick={handleSaveAsWorkflow}
+                className="flex h-7 items-center gap-1.5 rounded-lg px-2 text-xs text-[var(--ink-2)] hover:bg-[var(--panel-3)] hover:text-[var(--ink-1)]"
+              >
+                <BookmarkPlus className="h-3.5 w-3.5 text-[var(--ink-3)]" strokeWidth={1.5} />
+                <span className="hidden lg:inline">存为工作流</span>
+              </button>
+              <button
+                onClick={() => setNotificationsOpen(true)}
+                title="通知"
+                className="relative flex h-7 w-7 items-center justify-center rounded-lg text-[var(--ink-2)] hover:bg-[var(--panel-3)] hover:text-[var(--ink-1)]"
+              >
+                <Bell className="h-4 w-4" strokeWidth={1.5} />
+                {unreadNotifs > 0 && (
+                  <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />
+                )}
+              </button>
+              <button
+                onClick={() => setApiModalOpen(true)}
+                className="flex h-7 items-center gap-1 rounded-lg px-2 text-xs text-[var(--ink-2)] hover:bg-[var(--panel-3)] hover:text-[var(--ink-1)]"
+              >
+                <Settings2 className="h-3.5 w-3.5 text-[var(--ink-3)]" strokeWidth={1.5} />
+                <span>API</span>
+              </button>
+              <button
+                onClick={() => setDashboardModalOpen(true)}
+                title="算力明细"
+                className="flex h-7 items-center gap-1 rounded-lg px-2 font-mono text-xs text-[var(--ink-2)] tabular-nums hover:bg-[var(--panel-3)] hover:text-[var(--ink-1)]"
+              >
+                <Flame className="h-3.5 w-3.5 text-[var(--accent)]" />
+                <span>{credits}</span>
+              </button>
+              {!aiOpen && (
+                <button
+                  onClick={() => setAiOpen(true)}
+                  className="flex h-7 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-2.5 text-xs font-medium text-[var(--on-accent)] hover:bg-white"
+                >
+                  <Bot className="h-3.5 w-3.5" strokeWidth={1.5} />
+                  <span>AI 助手</span>
+                </button>
+              )}
+
+              {/* Collaborators Popover */}
+              {collabOpen && activeTeam && (
+                <div className="absolute right-20 top-12 z-40 w-60 rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] p-3 shadow-2xl">
+                  <div className="mb-2 text-xs font-medium text-[var(--ink-1)]">
+                    团队画布协作成员 ({activeTeam.members.length})
+                  </div>
+                  <div className="space-y-1.5">
+                    {activeTeam.members.map((m) => (
+                      <div
+                        key={m.id}
+                        className="flex items-center justify-between rounded-lg bg-[var(--panel-2)] px-2.5 py-1.5 text-xs"
+                      >
+                        <span className="flex items-center gap-1.5 text-[var(--ink-1)]">
+                          <span className="h-1.5 w-1.5 rounded-full bg-[var(--up)]" />
+                          {m.name}
+                        </span>
+                        <span className="text-[10px] text-[var(--ink-3)]">{m.role}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Share Popover */}
+              {shareOpen && (
+                <div className="absolute right-4 top-12 z-40 w-64 space-y-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] p-3.5 shadow-2xl text-xs">
+                  <div className="font-medium text-[var(--ink-1)]">分享与归档画布</div>
+                  <button
+                    onClick={() => {
+                      navigator.clipboard?.writeText(window.location.href);
+                      flashNotice("已复制本地画布链接");
+                      setShareOpen(false);
+                    }}
+                    className="flex h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--panel-3)] text-[var(--ink-1)] hover:bg-[var(--panel-3)]"
+                  >
+                    <Copy className="h-3.5 w-3.5" /> 复制画布链接
+                  </button>
+                  <button
+                    onClick={() => {
+                      handleExportProjectJson();
+                      setShareOpen(false);
+                    }}
+                    className="flex h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--accent)] font-medium text-[var(--on-accent)] hover:bg-white"
+                  >
+                    <Download className="h-3.5 w-3.5" /> 导出可分享 JSON
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Left Tool Rail */}
+          <div className="absolute left-4 top-1/2 z-20 flex -translate-y-1/2 flex-col gap-1 rounded-xl border border-[var(--border)] bg-[var(--bg)]/95 p-1.5 backdrop-blur">
+            <button
+              onClick={() => {
+                setLeftRailCollapsed(!leftRailCollapsed);
+                if (!leftRailCollapsed) setLeftPopover(null);
+              }}
+              title={leftRailCollapsed ? "展开侧栏" : "收起侧栏"}
+              className="flex h-8 w-9 items-center justify-center rounded-lg text-[var(--ink-3)] hover:bg-[var(--panel-2)] hover:text-[var(--ink-1)]"
+            >
+              {leftRailCollapsed ? (
+                <PanelLeftOpen className="h-4 w-4" />
+              ) : (
+                <PanelLeftClose className="h-4 w-4" />
+              )}
+            </button>
+
+            {!leftRailCollapsed && (
+              <>
+                {[
+                  { id: "add", label: "建立节点", icon: Plus, primary: true },
+                  { id: "assets", label: "团队素材", icon: FolderOpen },
+                  { id: "templates", label: "模板库", icon: LayoutGrid },
+                  { id: "workflows", label: "工作流", icon: Workflow },
+                  { id: "characters", label: "AI 角色库", icon: UserCheck },
+                  { id: "history", label: "历史记录与快照", icon: History },
+                ].map((tool) => {
+                  const Icon = tool.icon;
+                  const active = leftPopover === tool.id;
                   return (
                     <button
-                      key={nt}
-                      onClick={() => {
-                        addNodeToProject(projectId, nt);
-                        setLeftPopover(null);
-                      }}
-                      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors duration-150 hover:bg-[#232325]"
+                      key={tool.id}
+                      onClick={() => setLeftPopover(active ? null : (tool.id as typeof leftPopover))}
+                      title={tool.label}
+                      className={`flex h-9 w-9 items-center justify-center rounded-lg transition-colors ${
+                        tool.primary
+                          ? "bg-[var(--accent)] text-[var(--on-accent)] hover:bg-[var(--accent-hover)]"
+                          : active
+                            ? "bg-[var(--panel-3)] text-[var(--ink-1)]"
+                            : "text-[var(--ink-3)] hover:bg-[var(--panel-2)] hover:text-[var(--ink-1)]"
+                      }`}
                     >
-                      <Icon className="h-4 w-4 shrink-0 text-[#85858b]" strokeWidth={1.5} />
-                      <div>
-                        <div className="text-xs font-medium text-[#ededed]">{meta.label}</div>
-                        <div className="text-[11px] text-[#85858b]">{meta.desc}</div>
-                      </div>
+                      <Icon className="h-4 w-4" strokeWidth={1.5} />
                     </button>
                   );
                 })}
-              </div>
+                <div className="my-0.5 h-px bg-white/[0.08]" />
+                <button
+                  onClick={() => setAssetDockOpen(!assetDockOpen)}
+                  title="开启或收起画布资产面板"
+                  className={`flex h-9 w-9 items-center justify-center rounded-lg transition-colors ${
+                    assetDockOpen
+                      ? "bg-[var(--panel-3)] text-[var(--accent)]"
+                      : "text-[var(--ink-3)] hover:bg-[var(--panel-2)] hover:text-[var(--ink-1)]"
+                  }`}
+                >
+                  <PanelBottom className="h-4 w-4" strokeWidth={1.5} />
+                </button>
+              </>
             )}
+          </div>
 
-            {leftPopover === "assets" && (
-              <div className="space-y-2">
-                {assets.filter((a) => !a.deleted).length === 0 ? (
-                  <p className="py-6 text-center text-xs text-[#85858b]">暂无已保存素材</p>
-                ) : (
-                  assets
-                    .filter((a) => !a.deleted)
-                    .map((asset) => (
+          {/* Left Popover */}
+          {leftPopover && (
+            <div className="absolute left-16 top-1/2 z-30 max-h-[72vh] w-72 -translate-y-1/2 overflow-y-auto rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] p-3 shadow-2xl">
+              <div className="mb-2 flex items-center justify-between px-1">
+                <span className="text-xs font-medium text-[var(--ink-1)]">
+                  {leftPopover === "add"
+                    ? "建立节点"
+                    : leftPopover === "assets"
+                      ? "团队素材"
+                      : leftPopover === "templates"
+                        ? "插入模板节点"
+                        : leftPopover === "workflows"
+                          ? "团队工作流"
+                          : leftPopover === "characters"
+                            ? "AI 角色库"
+                            : "历史记录与快照"}
+                </span>
+                <button
+                  onClick={() => setLeftPopover(null)}
+                  className="text-[var(--ink-3)] hover:text-[var(--ink-1)]"
+                >
+                  <X className="h-4 w-4" strokeWidth={1.5} />
+                </button>
+              </div>
+
+              {leftPopover === "add" && (
+                <div className="space-y-0.5">
+                  {ALL_NODE_TYPES.map((nt) => {
+                    const meta = NODE_META[nt];
+                    const Icon = meta.icon;
+                    return (
                       <button
-                        key={asset.id}
+                        key={nt}
                         onClick={() => {
-                          addNodeToProject(projectId, "upload", undefined, {
-                            label: asset.name,
-                            outputUrl: asset.url,
-                            outputMediaType: asset.type === "video" ? "video" : "image",
-                            status: "done",
-                          });
+                          pushUndoState();
+                          addNodeToProject(projectId, nt);
                           setLeftPopover(null);
                         }}
-                        className="flex w-full items-center gap-2.5 rounded-lg border border-white/[0.08] bg-[#19191b] p-2 text-left hover:border-white/[0.18]"
+                        className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-[var(--panel-3)]"
                       >
-                        <img
-                          src={asset.url}
-                          alt={asset.name}
-                          className="h-10 w-10 rounded object-cover"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate text-xs text-[#ededed]">{asset.name}</div>
-                          <div className="text-[11px] text-[#85858b]">插入节点</div>
+                        <Icon className="h-4 w-4 shrink-0 text-[var(--ink-3)]" strokeWidth={1.5} />
+                        <div>
+                          <div className="text-xs font-medium text-[var(--ink-1)]">{meta.label}</div>
+                          <div className="text-[11px] text-[var(--ink-3)]">{meta.desc}</div>
                         </div>
                       </button>
-                    ))
-                )}
-              </div>
-            )}
+                    );
+                  })}
+                </div>
+              )}
 
-            {(leftPopover === "templates" || leftPopover === "workflows") && (
-              <div className="space-y-2">
-                {(leftPopover === "templates" ? TEMPLATES : savedWorkflows).map((wf) => (
-                  <button
-                    key={wf.id}
-                    onClick={() => {
-                      const offset = project.nodes.length * 40;
-                      const clonedNodes = wf.nodes.map((n) => ({
-                        ...n,
-                        id: `${n.id}-${Date.now().toString(36)}`,
-                        position: { x: n.position.x + offset, y: n.position.y + offset },
-                        data: { ...n.data },
-                      }));
-                      const map = new Map<string, string>();
-                      wf.nodes.forEach((n, i) => map.set(n.id, clonedNodes[i].id));
-                      const clonedEdges = wf.edges.map((e) => ({
-                        ...e,
-                        id: `e-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-                        source: map.get(e.source) || e.source,
-                        target: map.get(e.target) || e.target,
-                      }));
-                      setProjectGraph(
-                        projectId,
-                        [...project.nodes, ...clonedNodes],
-                        [...project.edges, ...clonedEdges]
-                      );
-                      setLeftPopover(null);
-                    }}
-                    className="w-full rounded-lg border border-white/[0.08] bg-[#19191b] p-3 text-left transition-colors duration-150 hover:border-white/[0.18]"
-                  >
-                    <div className="text-xs font-medium text-[#ededed]">{wf.name}</div>
-                    <div className="mt-1 text-[11px] text-[#85858b]">{wf.description}</div>
-                  </button>
-                ))}
-              </div>
-            )}
+              {leftPopover === "assets" && (
+                <div className="space-y-2">
+                  {assets.filter((a) => !a.deleted).length === 0 ? (
+                    <p className="py-6 text-center text-xs text-[var(--ink-3)]">暂无已保存素材</p>
+                  ) : (
+                    assets
+                      .filter((a) => !a.deleted)
+                      .map((asset) => (
+                        <button
+                          key={asset.id}
+                          onClick={() => {
+                            pushUndoState();
+                            addNodeToProject(projectId, "upload", undefined, {
+                              label: asset.name,
+                              outputUrl: asset.url,
+                              outputMediaType: asset.type === "video" ? "video" : "image",
+                              status: "done",
+                            });
+                            setLeftPopover(null);
+                          }}
+                          className="flex w-full items-center gap-2.5 rounded-lg border border-[var(--border)] bg-[var(--panel-2)] p-2 text-left hover:border-[var(--border-strong)]"
+                        >
+                          <img
+                            src={asset.url}
+                            alt={asset.name}
+                            className="h-10 w-10 rounded object-cover"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-xs text-[var(--ink-1)]">{asset.name}</div>
+                            <div className="text-[11px] text-[var(--ink-3)]">点击插入节点</div>
+                          </div>
+                        </button>
+                      ))
+                  )}
+                </div>
+              )}
 
-            {leftPopover === "characters" && (
-              <div className="space-y-2">
-                {brandKits.map((bk) => (
-                  <div
-                    key={bk.id}
-                    className="rounded-lg border border-white/[0.08] bg-[#19191b] p-3 text-xs"
-                  >
-                    <div className="font-medium text-[#ededed]">
-                      {bk.fixedModelName || "未绑定专属模特"}
-                    </div>
-                    <div className="mt-1 text-[11px] text-[#85858b]">{bk.name}</div>
-                    <Link
-                      href="/apps/character"
-                      className="mt-2 inline-block text-[11px] text-[#3b82f6] hover:underline"
+              {(leftPopover === "templates" || leftPopover === "workflows") && (
+                <div className="space-y-2">
+                  {(leftPopover === "templates" ? TEMPLATES : savedWorkflows).map((wf) => (
+                    <button
+                      key={wf.id}
+                      onClick={() => {
+                        pushUndoState();
+                        const offset = project.nodes.length * 40;
+                        const clonedNodes = wf.nodes.map((n) => ({
+                          ...n,
+                          id: `${n.id}-${Date.now().toString(36)}`,
+                          position: { x: n.position.x + offset, y: n.position.y + offset },
+                          data: { ...n.data },
+                        }));
+                        const map = new Map<string, string>();
+                        wf.nodes.forEach((n, i) => map.set(n.id, clonedNodes[i].id));
+                        const clonedEdges = wf.edges.map((e) => ({
+                          ...e,
+                          id: `e-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                          source: map.get(e.source) || e.source,
+                          target: map.get(e.target) || e.target,
+                        }));
+                        setProjectGraph(
+                          projectId,
+                          [...project.nodes, ...clonedNodes],
+                          [...project.edges, ...clonedEdges]
+                        );
+                        setLeftPopover(null);
+                      }}
+                      className="w-full rounded-lg border border-[var(--border)] bg-[var(--panel-2)] p-3 text-left transition-colors hover:border-[var(--border-strong)]"
                     >
-                      前往专属模特工具
-                    </Link>
+                      <div className="text-xs font-medium text-[var(--ink-1)]">{wf.name}</div>
+                      <div className="mt-1 line-clamp-2 text-[11px] text-[var(--ink-3)]">
+                        {wf.description}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {leftPopover === "characters" && (
+                <div className="space-y-2">
+                  {brandKits.map((bk) => (
+                    <div
+                      key={bk.id}
+                      className="rounded-lg border border-[var(--border)] bg-[var(--panel-2)] p-3 text-xs"
+                    >
+                      <div className="font-medium text-[var(--ink-1)]">
+                        {bk.fixedModelName || "未绑定专属模特"}
+                      </div>
+                      <div className="mt-1 text-[11px] text-[var(--ink-3)]">{bk.name}</div>
+                      <div className="mt-2 flex items-center justify-between">
+                        <Link
+                          href="/apps/character"
+                          className="text-[11px] text-[var(--accent)] hover:underline"
+                        >
+                          前往专属模特工具
+                        </Link>
+                        {bk.fixedModelImage && (
+                          <button
+                            onClick={() => {
+                              pushUndoState();
+                              addNodeToProject(projectId, "upload", undefined, {
+                                label: bk.fixedModelName || bk.name,
+                                outputUrl: bk.fixedModelImage,
+                                outputMediaType: "image",
+                                status: "done",
+                              });
+                              setLeftPopover(null);
+                            }}
+                            className="text-[11px] text-[var(--ink-1)] hover:underline"
+                          >
+                            插入画布
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {leftPopover === "history" && (
+                <div className="space-y-3 text-xs">
+                  <div className="flex gap-2">
+                    <button
+                      disabled={!canUndo}
+                      onClick={handleUndo}
+                      className="flex h-8 flex-1 items-center justify-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--panel-2)] text-[var(--ink-1)] disabled:opacity-40"
+                    >
+                      <Undo2 className="h-3.5 w-3.5" /> 撤销
+                    </button>
+                    <button
+                      disabled={!canRedo}
+                      onClick={handleRedo}
+                      className="flex h-8 flex-1 items-center justify-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--panel-2)] text-[var(--ink-1)] disabled:opacity-40"
+                    >
+                      <Redo2 className="h-3.5 w-3.5" /> 重做
+                    </button>
                   </div>
-                ))}
-              </div>
-            )}
-
-            {leftPopover === "history" && (
-              <div className="space-y-1.5 font-mono text-xs text-[#85858b] tabular-nums">
-                <div>节点：{project.nodes.length}</div>
-                <div>连线：{project.edges.length}</div>
-                <div>更新：{new Date(project.updatedAt).toLocaleTimeString()}</div>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Empty Canvas Starters */}
-        {project.nodes.length === 0 && (
-          <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
-            <div className="pointer-events-auto rounded-xl border border-white/[0.08] bg-[#141415] p-5 text-center">
-              <div className="text-sm font-medium text-[#ededed]">空白画布</div>
-              <p className="mt-1 text-xs text-[#85858b]">双击画布新建节点，或从预设组合开始</p>
-              <div className="mt-4 flex flex-wrap justify-center gap-2">
-                {[
-                  { label: "文字生视频", types: ["text", "video"] as CanvasNodeType[] },
-                  { label: "图片换背景", types: ["upload", "image-editor"] as CanvasNodeType[] },
-                  { label: "首帧生视频", types: ["image", "video"] as CanvasNodeType[] },
-                  { label: "分镜成片流", types: ["script", "image", "video"] as CanvasNodeType[] },
-                ].map((starter) => (
                   <button
-                    key={starter.label}
                     onClick={() => {
-                      const created: StudioNode[] = [];
-                      const edges: StudioEdge[] = [];
-                      starter.types.forEach((t, idx) => {
-                        const node = addNodeToProject(projectId, t, { x: 100 + idx * 360, y: 160 });
-                        created.push(node);
-                        if (idx > 0) {
-                          edges.push({
-                            id: `e-start-${idx}-${Date.now()}`,
-                            source: created[idx - 1].id,
-                            target: node.id,
-                            animated: true,
-                          });
-                        }
-                      });
-                      setProjectGraph(projectId, created, edges);
+                      saveCanvasSnapshot(
+                        projectId,
+                        `手动快照 · ${project.nodes.length} 节点`
+                      );
+                      flashNotice("已保存画布版本快照");
                     }}
-                    className="h-8 rounded-lg border border-white/[0.08] bg-[#19191b] px-3 text-xs text-[#a1a1a6] transition-colors duration-150 hover:bg-[#232325] hover:text-[#ededed]"
+                    className="h-8 w-full rounded-lg bg-[var(--accent)] text-xs font-medium text-[var(--on-accent)] hover:bg-white"
                   >
-                    {starter.label}
+                    + 保存当前版本快照
                   </button>
-                ))}
+                  <div className="space-y-1.5">
+                    {snapshots.length === 0 ? (
+                      <div className="py-4 text-center text-[11px] text-[var(--ink-3)]">
+                        暂无已保存版本快照
+                      </div>
+                    ) : (
+                      snapshots.map((snap) => (
+                        <div
+                          key={snap.id}
+                          className="flex items-center justify-between rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-2.5 py-2"
+                        >
+                          <div>
+                            <div className="text-[var(--ink-1)]">{snap.label}</div>
+                            <div className="font-mono text-[10px] text-[var(--ink-3)] tabular-nums">
+                              {new Date(snap.createdAt).toLocaleTimeString()}
+                            </div>
+                          </div>
+                          <button
+                            onClick={() => {
+                              pushUndoState();
+                              restoreCanvasSnapshot(projectId, snap.id);
+                              flashNotice("已回滚至所选快照");
+                            }}
+                            className="text-[11px] text-[var(--accent)] hover:underline"
+                          >
+                            恢复
+                          </button>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Empty Canvas Quick Starters */}
+          {project.nodes.length === 0 && (
+            <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
+              <div className="pointer-events-auto rounded-2xl border border-[var(--border)] bg-[var(--bg)]/95 p-6 text-center shadow-2xl backdrop-blur">
+                <div className="text-sm font-medium text-[var(--ink-1)]">画布自由生成，或查看模板</div>
+                <p className="mt-1 text-xs text-[var(--ink-3)]">
+                  双击画布空白处新建节点，或从以下 5 种常用组合快速起步
+                </p>
+                <div className="mt-4 flex flex-wrap justify-center gap-2">
+                  {[
+                    { label: "文字生视频", types: ["text", "video"] as CanvasNodeType[] },
+                    { label: "图片换背景", types: ["upload", "image-editor"] as CanvasNodeType[] },
+                    { label: "首帧生成视频", types: ["image", "video"] as CanvasNodeType[] },
+                    {
+                      label: "图文生视频",
+                      types: ["upload", "text", "video"] as CanvasNodeType[],
+                    },
+                  ].map((starter) => (
+                    <button
+                      key={starter.label}
+                      onClick={() => {
+                        pushUndoState();
+                        const created: StudioNode[] = [];
+                        const edges: StudioEdge[] = [];
+                        starter.types.forEach((t, idx) => {
+                          const node = addNodeToProject(projectId, t, {
+                            x: 100 + idx * 360,
+                            y: 160,
+                          });
+                          created.push(node);
+                          if (idx > 0) {
+                            edges.push({
+                              id: `e-start-${idx}-${Date.now()}`,
+                              source: created[idx - 1].id,
+                              target: node.id,
+                              animated: true,
+                            });
+                          }
+                        });
+                        setProjectGraph(projectId, created, edges);
+                      }}
+                      className="h-8 rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-3 text-xs text-[var(--ink-2)] transition-colors hover:bg-[var(--panel-3)] hover:text-[var(--ink-1)]"
+                    >
+                      {starter.label}
+                    </button>
+                  ))}
+                  <button
+                    onClick={() => setLeftPopover("templates")}
+                    className="h-8 rounded-lg bg-[var(--accent)] px-3 text-xs font-medium text-[var(--on-accent)] hover:bg-white"
+                  >
+                    模板库
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
-        )}
+          )}
 
-        {/* Bottom Viewport Bar */}
-        <div className="absolute bottom-4 left-1/2 z-20 flex h-10 -translate-x-1/2 items-center gap-1.5 rounded-xl border border-white/[0.08] bg-[#141415]/95 px-2.5 backdrop-blur">
-          <button
-            onClick={() => setShowShortcuts(!showShortcuts)}
-            title="快捷键"
-            className="flex h-7 w-7 items-center justify-center rounded-lg text-[#85858b] hover:bg-[#232325] hover:text-[#ededed]"
-          >
-            <Keyboard className="h-4 w-4" strokeWidth={1.5} />
-          </button>
-          <button
-            onClick={() => setShowMinimap(!showMinimap)}
-            title="小地图"
-            className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors duration-150 ${
-              showMinimap ? "bg-[#232325] text-[#ededed]" : "text-[#85858b] hover:bg-[#232325]"
-            }`}
-          >
-            <MapIcon className="h-4 w-4" strokeWidth={1.5} />
-          </button>
-          <button
-            onClick={handleAutoLayout}
-            className="flex h-7 items-center gap-1.5 rounded-lg px-2 text-xs text-[#a1a1a6] hover:bg-[#232325] hover:text-[#ededed]"
-          >
-            <LayoutGrid className="h-4 w-4 text-[#85858b]" strokeWidth={1.5} />
-            <span>整理版面</span>
-          </button>
-          <button
-            onClick={() => setSnapToGrid(!snapToGrid)}
-            title="网格吸附"
-            className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors duration-150 ${
-              snapToGrid ? "bg-[#232325] text-[#ededed]" : "text-[#85858b] hover:bg-[#232325]"
-            }`}
-          >
-            <Grid className="h-4 w-4" strokeWidth={1.5} />
-          </button>
-          <div className="h-4 w-px bg-white/[0.08]" />
-          <div className="flex items-center gap-2 px-1">
-            <input
-              type="range"
-              min={20}
-              max={180}
-              value={zoomPercent}
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                setZoomPercent(v);
-                zoomTo(v / 100, { duration: 150 });
-              }}
-              className="w-24 accent-[#ededed]"
-            />
-            <span className="w-9 text-right font-mono text-[11px] text-[#85858b] tabular-nums">
-              {zoomPercent}%
-            </span>
-          </div>
-          <div className="h-4 w-px bg-white/[0.08]" />
-          <button
-            onClick={async () => {
-              for (const n of project.nodes) {
-                if (n.data.nodeType !== "upload") {
-                  await runSingleNode(n.id);
+          {/* Bottom Viewport Bar */}
+          <div className="absolute bottom-4 left-1/2 z-20 flex h-10 -translate-x-1/2 items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--bg)]/95 px-2.5 backdrop-blur">
+            <button
+              onClick={() => setShowShortcuts(!showShortcuts)}
+              title="查看快捷键"
+              className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--ink-3)] hover:bg-[var(--panel-3)] hover:text-[var(--ink-1)]"
+            >
+              <Keyboard className="h-4 w-4" strokeWidth={1.5} />
+            </button>
+            <button
+              disabled={!canUndo}
+              onClick={handleUndo}
+              title="撤销 (Cmd/Ctrl+Z)"
+              className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--ink-3)] hover:bg-[var(--panel-3)] hover:text-[var(--ink-1)] disabled:opacity-35"
+            >
+              <Undo2 className="h-3.5 w-3.5" />
+            </button>
+            <button
+              disabled={!canRedo}
+              onClick={handleRedo}
+              title="重做 (Cmd/Ctrl+Shift+Z)"
+              className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--ink-3)] hover:bg-[var(--panel-3)] hover:text-[var(--ink-1)] disabled:opacity-35"
+            >
+              <Redo2 className="h-3.5 w-3.5" />
+            </button>
+            <div className="h-4 w-px bg-white/[0.08]" />
+            <button
+              onClick={() => setShowMinimap(!showMinimap)}
+              title="小地图"
+              className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors ${
+                showMinimap ? "bg-[var(--panel-3)] text-[var(--ink-1)]" : "text-[var(--ink-3)] hover:bg-[var(--panel-3)]"
+              }`}
+            >
+              <MapIcon className="h-4 w-4" strokeWidth={1.5} />
+            </button>
+            <button
+              onClick={handleAutoLayout}
+              className="flex h-7 items-center gap-1.5 rounded-lg px-2 text-xs text-[var(--ink-2)] hover:bg-[var(--panel-3)] hover:text-[var(--ink-1)]"
+            >
+              <LayoutGrid className="h-4 w-4 text-[var(--ink-3)]" strokeWidth={1.5} />
+              <span className="hidden sm:inline">整理版面</span>
+            </button>
+            <button
+              onClick={() => setSnapToGrid(!snapToGrid)}
+              title="网格吸附"
+              className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors ${
+                snapToGrid ? "bg-[var(--panel-3)] text-[var(--ink-1)]" : "text-[var(--ink-3)] hover:bg-[var(--panel-3)]"
+              }`}
+            >
+              <Grid className="h-4 w-4" strokeWidth={1.5} />
+            </button>
+            <div className="h-4 w-px bg-white/[0.08]" />
+            <div className="flex items-center gap-1.5 px-1">
+              <input
+                type="range"
+                min={20}
+                max={180}
+                value={zoomPercent}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setZoomPercent(v);
+                  zoomTo(v / 100, { duration: 150 });
+                }}
+                className="w-20 accent-[var(--accent)]"
+              />
+              <span className="w-9 text-right font-mono text-[11px] text-[var(--ink-3)] tabular-nums">
+                {zoomPercent}%
+              </span>
+            </div>
+            <div className="h-4 w-px bg-white/[0.08]" />
+            <button
+              onClick={async () => {
+                for (const n of project.nodes) {
+                  if (n.data.nodeType !== "upload") {
+                    await runSingleNode(n.id);
+                  }
                 }
-              }
-            }}
-            className="flex h-7 items-center gap-1 rounded-lg bg-[#ededed] px-2.5 text-xs font-medium text-[#111112] hover:bg-white"
-          >
-            <Play className="h-3 w-3" strokeWidth={1.75} />
-            <span>全流运行</span>
-          </button>
+              }}
+              className="flex h-7 items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 text-xs font-medium text-[var(--on-accent)] hover:bg-white"
+            >
+              <Play className="h-3 w-3" strokeWidth={1.75} />
+              <span>全流运行</span>
+            </button>
+          </div>
+
+          {/* Shortcuts Popover */}
+          {showShortcuts && (
+            <div className="absolute bottom-16 left-1/2 z-30 w-72 -translate-x-1/2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] p-4 text-xs shadow-2xl">
+              <div className="mb-2.5 flex items-center justify-between font-medium text-[var(--ink-1)]">
+                <span>画布快捷键</span>
+                <button onClick={() => setShowShortcuts(false)}>
+                  <X className="h-4 w-4 text-[var(--ink-3)]" strokeWidth={1.5} />
+                </button>
+              </div>
+              <div className="space-y-2 text-[var(--ink-2)]">
+                <div className="flex items-center justify-between">
+                  <span>新建节点</span>
+                  <span className="lf-kbd">双击空白</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span>撤销 / 重做</span>
+                  <span className="lf-kbd">⌘Z / ⌘⇧Z</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span>自动整理版面</span>
+                  <span className="lf-kbd">⇧L</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span>删除选中节点</span>
+                  <span className="lf-kbd">Delete</span>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
-        {/* Shortcuts */}
-        {showShortcuts && (
-          <div className="absolute bottom-16 left-1/2 z-30 w-72 -translate-x-1/2 rounded-xl border border-white/[0.1] bg-[#141415] p-4 text-xs">
-            <div className="mb-2.5 flex items-center justify-between font-medium text-[#ededed]">
-              <span>画布操作</span>
-              <button onClick={() => setShowShortcuts(false)}>
-                <X className="h-4 w-4 text-[#85858b]" strokeWidth={1.5} />
+        {/* Bottom Collapsible Canvas Asset Dock */}
+        {assetDockOpen && (
+          <div className="flex h-36 shrink-0 flex-col border-t border-[var(--border)] bg-[var(--bg)]">
+            <div className="flex items-center justify-between border-b border-[var(--border)] px-4 py-2 text-xs">
+              <span className="flex items-center gap-1.5 font-medium text-[var(--ink-1)]">
+                <ImageIcon className="h-3.5 w-3.5 text-[var(--ink-3)]" />
+                当前画布产出资产 ({canvasGeneratedAssets.length})
+              </span>
+              <button
+                onClick={() => setAssetDockOpen(false)}
+                className="text-[var(--ink-3)] hover:text-[var(--ink-1)]"
+              >
+                <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="space-y-2 text-[#a1a1a6]">
-              <div className="flex items-center justify-between">
-                <span>新建节点</span>
-                <span className="lf-kbd">双击空白</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span>连接上下游</span>
-                <span className="lf-kbd">拖拽端口</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span>删除选中</span>
-                <span className="lf-kbd">Delete</span>
-              </div>
+            <div className="flex flex-1 items-center gap-3 overflow-x-auto px-4 py-2.5">
+              {canvasGeneratedAssets.length === 0 ? (
+                <div className="text-xs text-[var(--ink-3)]">
+                  运行画布中的图片 / 视频节点或上传素材后，所有成片将集中陈列在此资产轨中
+                </div>
+              ) : (
+                canvasGeneratedAssets.map((node) => (
+                  <button
+                    key={node.id}
+                    onClick={() => node.data.outputUrl && setLightboxUrl(node.data.outputUrl)}
+                    className="group relative h-20 w-28 shrink-0 overflow-hidden rounded-lg border border-[var(--border-strong)] bg-[var(--panel-2)]"
+                  >
+                    {node.data.outputMediaType === "video" ? (
+                      <video src={node.data.outputUrl} className="h-full w-full object-cover" />
+                    ) : (
+                      <img
+                        src={node.data.outputUrl}
+                        alt={node.data.label}
+                        className="h-full w-full object-cover"
+                      />
+                    )}
+                    <div className="absolute inset-x-0 bottom-0 truncate bg-black/70 px-1.5 py-0.5 text-[10px] text-white">
+                      {node.data.label}
+                    </div>
+                  </button>
+                ))
+              )}
             </div>
           </div>
         )}
@@ -1031,62 +1626,119 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
         <>
           <div
             onMouseDown={startResize}
-            title="拖拽调整宽度"
-            className="w-1 shrink-0 cursor-col-resize bg-white/[0.06] transition-colors duration-150 hover:bg-[#3b82f6]"
+            title="拖拽调整面板宽度"
+            className="w-1 shrink-0 cursor-col-resize bg-white/[0.06] transition-colors hover:bg-[var(--accent)]"
           />
-          <aside
-            style={{ width: drawerWidth }}
-            className="flex shrink-0 flex-col bg-[#141415]"
-          >
-            <div className="flex h-12 items-center justify-between border-b border-white/[0.08] px-3.5">
+          <aside style={{ width: drawerWidth }} className="flex shrink-0 flex-col bg-[var(--bg)]">
+            <div className="flex h-12 items-center justify-between border-b border-[var(--border)] px-3">
               <div className="flex items-center gap-1">
                 <button
                   onClick={() => setAiTab("chat")}
-                  className={`h-7 rounded-md px-2.5 text-xs font-medium transition-colors duration-150 ${
+                  className={`h-7 rounded-md px-2.5 text-xs font-medium transition-colors ${
                     aiTab === "chat"
-                      ? "bg-[#232325] text-[#ededed]"
-                      : "text-[#85858b] hover:text-[#ededed]"
+                      ? "bg-[var(--panel-3)] text-[var(--ink-1)]"
+                      : "text-[var(--ink-3)] hover:text-[var(--ink-1)]"
                   }`}
                 >
                   画布助手
                 </button>
                 <button
-                  onClick={() => setAiTab("skills")}
-                  className={`flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors duration-150 ${
-                    aiTab === "skills"
-                      ? "bg-[#232325] text-[#ededed]"
-                      : "text-[#85858b] hover:text-[#ededed]"
+                  onClick={() => setAiTab("sessions")}
+                  className={`flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors ${
+                    aiTab === "sessions"
+                      ? "bg-[var(--panel-3)] text-[var(--ink-1)]"
+                      : "text-[var(--ink-3)] hover:text-[var(--ink-1)]"
                   }`}
                 >
-                  <SlidersHorizontal className="h-3.5 w-3.5 text-[#85858b]" strokeWidth={1.5} />
+                  <MessageSquare className="h-3.5 w-3.5 text-[var(--ink-3)]" />
+                  <span>历史会话</span>
+                </button>
+                <button
+                  onClick={() => setAiTab("skills")}
+                  className={`flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors ${
+                    aiTab === "skills"
+                      ? "bg-[var(--panel-3)] text-[var(--ink-1)]"
+                      : "text-[var(--ink-3)] hover:text-[var(--ink-1)]"
+                  }`}
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--ink-3)]" />
                   <span>技能</span>
                 </button>
               </div>
               <div className="flex items-center gap-1">
                 <button
-                  onClick={() => clearMessages(projectId)}
-                  title="清空对话"
-                  className="flex h-7 w-7 items-center justify-center rounded-md text-[#85858b] hover:bg-[#232325] hover:text-[#ededed]"
+                  onClick={() => {
+                    createChatSession(projectId, "新对话");
+                    setAiTab("chat");
+                  }}
+                  title="新建对话"
+                  className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--ink-3)] hover:bg-[var(--panel-3)] hover:text-[var(--ink-1)]"
                 >
                   <MessageSquarePlus className="h-4 w-4" strokeWidth={1.5} />
                 </button>
                 <button
                   onClick={() => setAiOpen(false)}
                   title="关闭"
-                  className="flex h-7 w-7 items-center justify-center rounded-md text-[#85858b] hover:bg-[#232325] hover:text-[#ededed]"
+                  className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--ink-3)] hover:bg-[var(--panel-3)] hover:text-[var(--ink-1)]"
                 >
                   <X className="h-4 w-4" strokeWidth={1.5} />
                 </button>
               </div>
             </div>
 
-            {aiTab === "skills" ? (
+            {aiTab === "sessions" ? (
+              <div className="flex-1 space-y-2 overflow-y-auto p-3.5">
+                <button
+                  onClick={() => {
+                    createChatSession(projectId, "新对话");
+                    setAiTab("chat");
+                  }}
+                  className="flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--accent)] text-xs font-medium text-[var(--on-accent)] hover:bg-white"
+                >
+                  <Plus className="h-3.5 w-3.5" /> 开启新对话
+                </button>
+                {chatSessions.length === 0 ? (
+                  <div className="py-10 text-center text-xs text-[var(--ink-3)]">暂无历史会话</div>
+                ) : (
+                  chatSessions.map((cs) => (
+                    <div
+                      key={cs.id}
+                      className={`flex items-center justify-between rounded-lg border p-3 text-xs ${
+                        project.activeChatSessionId === cs.id
+                          ? "border-[var(--accent)] bg-[var(--panel-3)]"
+                          : "border-[var(--border)] bg-[var(--panel-2)]"
+                      }`}
+                    >
+                      <button
+                        onClick={() => {
+                          switchChatSession(projectId, cs.id);
+                          setAiTab("chat");
+                        }}
+                        className="min-w-0 flex-1 text-left"
+                      >
+                        <div className="truncate font-medium text-[var(--ink-1)]">{cs.title}</div>
+                        <div className="mt-0.5 font-mono text-[10px] text-[var(--ink-3)] tabular-nums">
+                          {cs.messages.length} 条消息 ·{" "}
+                          {new Date(cs.updatedAt).toLocaleTimeString()}
+                        </div>
+                      </button>
+                      <button
+                        onClick={() => deleteChatSession(projectId, cs.id)}
+                        className="ml-2 text-[var(--ink-3)] hover:text-[var(--down)]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            ) : aiTab === "skills" ? (
               <div className="flex flex-1 flex-col overflow-hidden">
-                <div className="flex items-center justify-between border-b border-white/[0.08] px-3.5 py-2.5">
-                  <span className="text-xs text-[#85858b]">选择要挂载的技能</span>
+                <div className="flex items-center justify-between border-b border-[var(--border)] px-3.5 py-2.5">
+                  <span className="text-xs text-[var(--ink-3)]">选择要挂载的技能</span>
                   <button
                     onClick={() => setSkillModalOpen(true)}
-                    className="flex h-7 items-center gap-1 rounded-md bg-[#ededed] px-2.5 text-xs font-medium text-[#111112]"
+                    className="flex h-7 items-center gap-1 rounded-md bg-[var(--accent)] px-2.5 text-xs font-medium text-[var(--on-accent)]"
                   >
                     <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
                     <span>管理 / 新建</span>
@@ -1100,19 +1752,19 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                         setActiveSkill(sk);
                         setAiTab("chat");
                       }}
-                      className={`w-full rounded-lg border p-3 text-left transition-colors duration-150 ${
+                      className={`w-full rounded-lg border p-3 text-left transition-colors ${
                         activeSkill?.id === sk.id
-                          ? "border-[#3b82f6] bg-[#232325]"
-                          : "border-white/[0.08] bg-[#19191b] hover:border-white/[0.16]"
+                          ? "border-[var(--accent)] bg-[var(--panel-3)]"
+                          : "border-[var(--border)] bg-[var(--panel-2)] hover:border-[var(--border-strong)]"
                       }`}
                     >
                       <div className="flex items-center justify-between">
-                        <span className="text-xs font-medium text-[#ededed]">{sk.name}</span>
-                        <span className="font-mono text-[11px] text-[#85858b] tabular-nums">
+                        <span className="text-xs font-medium text-[var(--ink-1)]">{sk.name}</span>
+                        <span className="font-mono text-[11px] text-[var(--ink-3)] tabular-nums">
                           {sk.usageCount} 次
                         </span>
                       </div>
-                      <p className="mt-1 text-xs text-[#85858b]">{sk.description}</p>
+                      <p className="mt-1 text-xs text-[var(--ink-3)]">{sk.description}</p>
                     </button>
                   ))}
                 </div>
@@ -1123,22 +1775,23 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                   {project.messages.length === 0 ? (
                     <div className="space-y-4 py-4">
                       <div>
-                        <h3 className="text-sm font-medium text-[#ededed]">画布编排指令</h3>
-                        <p className="mt-1 text-xs leading-relaxed text-[#85858b]">
-                          直接指令助手新建节点、写入分镜文案、建立上下游连线并触发渲染。输入{" "}
-                          <span className="lf-kbd">@</span> 引用当前画布中的节点。
+                        <h3 className="text-sm font-medium text-[var(--ink-1)]">今天一起创作点什么？</h3>
+                        <p className="mt-1 text-xs leading-relaxed text-[var(--ink-3)]">
+                          我可以在这块画布上建节点、写文案、连线并发起生成。输入{" "}
+                          <span className="lf-kbd">@</span> 引用画布上的节点，输入{" "}
+                          <span className="lf-kbd">/</span> 调用技能。
                         </p>
                       </div>
                       <div className="space-y-2">
                         {[
-                          "拆解 15 秒无线耳机带货分镜，并串联首帧与视频节点",
-                          "为冷萃咖啡设计 3:4 电商主图与卖点对比节点",
-                          "新建 3D 导演台节点并连线至图像节点",
+                          "写一段产品短片文案，放进文字节点",
+                          "新建一个视频节点，用上面的文案生成",
+                          "把画布上的节点按流程理顺并连线",
                         ].map((s) => (
                           <button
                             key={s}
                             onClick={() => handleSendAgent(s)}
-                            className="w-full rounded-lg border border-white/[0.08] bg-[#19191b] p-3 text-left text-xs text-[#a1a1a6] transition-colors duration-150 hover:bg-[#232325] hover:text-[#ededed]"
+                            className="w-full rounded-lg border border-[var(--border)] bg-[var(--panel-2)] p-3 text-left text-xs text-[var(--ink-2)] transition-colors hover:bg-[var(--panel-3)] hover:text-[var(--ink-1)]"
                           >
                             {s}
                           </button>
@@ -1151,57 +1804,124 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                         key={msg.id}
                         className={`rounded-xl p-3 text-xs leading-relaxed ${
                           msg.role === "user"
-                            ? "ml-6 bg-[#232325] text-[#ededed]"
-                            : "mr-3 border border-white/[0.08] bg-[#19191b] text-[#a1a1a6]"
+                            ? "ml-6 border border-[var(--border)] bg-[var(--panel-2)] text-[var(--ink-1)]"
+                            : "mr-2 border border-[var(--border)] bg-[var(--bg)] text-[var(--ink-2)]"
                         }`}
                       >
+                        {msg.role === "assistant" && (
+                          <div className="mb-1.5 flex items-center justify-between text-[10px] text-[var(--ink-3)]">
+                            <span className="flex items-center gap-1.5">
+                              <span
+                                className={`h-1.5 w-1.5 rounded-full ${
+                                  msg.pendingConfirmation && !msg.pendingConfirmation.confirmed
+                                    ? "bg-[var(--needs)]"
+                                    : "bg-[var(--auto)]"
+                                }`}
+                              />
+                              <span>
+                                {msg.pendingConfirmation && !msg.pendingConfirmation.confirmed
+                                  ? "等待你的确认"
+                                  : "Agent 已自动完成"}
+                              </span>
+                            </span>
+                            <span suppressHydrationWarning className="font-mono tabular-nums">
+                              {msg.createdAt.slice(11, 19)}
+                            </span>
+                          </div>
+                        )}
                         <div className="whitespace-pre-wrap">{msg.content}</div>
                         {msg.appliedActions && msg.appliedActions.length > 0 && (
-                          <div className="mt-2 flex flex-wrap gap-1.5">
+                          <div className="mt-2.5 space-y-1 border-l border-[var(--border-strong)] pl-2.5">
                             {msg.appliedActions.map((act, i) => (
-                              <span
+                              <div
                                 key={i}
-                                className="rounded border border-white/[0.08] bg-[#141415] px-2 py-0.5 font-mono text-[11px] text-[#ededed]"
+                                className="flex items-center gap-1.5 font-mono text-[11px] text-[var(--ink-1)]"
                               >
-                                + {act}
-                              </span>
+                                <span className="h-1.5 w-1.5 rounded-full bg-[var(--auto)]" />
+                                <span>已创建节点 · {act}</span>
+                              </div>
                             ))}
                           </div>
                         )}
                         {msg.pendingConfirmation && (
-                          <div className="mt-3 rounded-lg border border-white/[0.1] bg-[#141415] p-3">
-                            <div className="flex items-center justify-between text-[11px] text-[#a1a1a6]">
-                              <span>算力执行确认</span>
-                              <span className="font-mono tabular-nums">
+                          <div className="mt-3 space-y-2 rounded-xl border border-[var(--needs)]/40 bg-[var(--needs-soft)] p-3">
+                            <div className="flex items-center justify-between text-[11px]">
+                              <span className="font-semibold text-[var(--needs)]">
+                                待批准 · 消耗算力操作
+                              </span>
+                              <span className="font-mono text-sm font-semibold text-[var(--needs)] tabular-nums">
                                 预估 {msg.pendingConfirmation.estimatedCredits} 额度
                               </span>
                             </div>
+                            <div className="space-y-1 text-[11px] text-[var(--ink-2)]">
+                              <div>
+                                <span className="text-[var(--ink-3)]">要做什么：</span>
+                                触发 {msg.pendingConfirmation.targetNodeIds.length} 个媒体生成节点
+                              </div>
+                              <div>
+                                <span className="text-[var(--ink-3)]">影响什么：</span>
+                                调用当前配置的图像/视频通道，超时不自动执行
+                              </div>
+                              <div>
+                                <span className="text-[var(--ink-3)]">凭什么：</span>
+                                已按你的指令在画布建立并连接上游节点
+                              </div>
+                            </div>
                             {msg.pendingConfirmation.confirmed ? (
-                              <div className="mt-2 text-xs text-[#4cc38a]">已触发执行</div>
+                              <div className="flex items-center gap-1.5 pt-1 text-xs font-medium text-[var(--up)]">
+                                <Check className="h-3.5 w-3.5" /> 已批准并触发执行
+                              </div>
                             ) : (
-                              <button
-                                onClick={async () => {
-                                  markMessageConfirmed(projectId, msg.id);
-                                  for (const nid of msg.pendingConfirmation!.targetNodeIds) {
-                                    await runSingleNode(nid);
-                                  }
-                                }}
-                                className="mt-2 h-8 w-full rounded-lg bg-[#ededed] text-xs font-medium text-[#111112] hover:bg-white"
-                              >
-                                {msg.pendingConfirmation.actionLabel}
-                              </button>
+                              <div className="flex items-center gap-1.5 pt-1">
+                                <button
+                                  onClick={async () => {
+                                    markMessageConfirmed(projectId, msg.id);
+                                    for (const nid of msg.pendingConfirmation!.targetNodeIds) {
+                                      await runSingleNode(nid);
+                                    }
+                                  }}
+                                  className="lf-btn-primary h-8 flex-1 rounded-lg text-xs"
+                                >
+                                  批准并执行
+                                </button>
+                                <button
+                                  onClick={() => {
+                                    setChatInput("请调整刚刚创建的节点提示词：");
+                                  }}
+                                  className="h-8 rounded-lg border border-[var(--border-strong)] bg-[var(--bg)] px-2.5 text-xs text-[var(--ink-1)] hover:bg-[var(--panel-2)]"
+                                >
+                                  改一下
+                                </button>
+                              </div>
                             )}
+                          </div>
+                        )}
+                        {msg.role === "assistant" && (
+                          <div className="mt-2 border-t border-[var(--border)] pt-1.5 font-mono text-[10px] text-[var(--ink-3)] tabular-nums">
+                            {msg.appliedActions?.length || 0} 步编排 ·{" "}
+                            {apiConfig.llmApiKey ? apiConfig.llmModel : "Local Demo"}
                           </div>
                         )}
                       </div>
                     ))
                   )}
+                  {aiLoading && (
+                    <div className="flex items-center justify-between rounded-xl border border-[var(--accent)]/35 bg-[var(--accent-soft)] px-3 py-2.5 text-xs">
+                      <span className="flex items-center gap-2 text-[var(--ink-1)]">
+                        <span className="lf-live-dot h-2 w-2 rounded-full bg-[var(--accent)]" />
+                        <span>Agent 正在规划节点与连线...</span>
+                      </span>
+                      <span className="font-mono text-[11px] text-[var(--accent)] tabular-nums">
+                        {aiRunElapsed.toFixed(1)}s
+                      </span>
+                    </div>
+                  )}
                 </div>
 
-                <div className="relative border-t border-white/[0.08] bg-[#0f0f10] p-3">
+                <div className="relative border-t border-[var(--border)] bg-[var(--rail)] p-3">
                   {mentionOpen && project.nodes.length > 0 && (
-                    <div className="absolute bottom-28 left-3 right-3 z-30 max-h-40 overflow-y-auto rounded-xl border border-white/[0.1] bg-[#19191b] p-1.5">
-                      <div className="px-2 py-1 text-[11px] text-[#85858b]">引用画布节点</div>
+                    <div className="absolute bottom-28 left-3 right-3 z-30 max-h-40 overflow-y-auto rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] p-1.5 shadow-[var(--shadow-lg)]">
+                      <div className="px-2 py-1 text-[11px] text-[var(--ink-3)]">引用画布节点</div>
                       {project.nodes.map((n) => (
                         <button
                           key={n.id}
@@ -1209,10 +1929,10 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                             setChatInput((prev) => `${prev.replace(/@$/, "")}@[${n.data.label}] `);
                             setMentionOpen(false);
                           }}
-                          className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs text-[#ededed] hover:bg-[#232325]"
+                          className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs text-[var(--ink-1)] hover:bg-[var(--panel-2)]"
                         >
                           <span>{n.data.label}</span>
-                          <span className="text-[11px] text-[#85858b]">
+                          <span className="text-[11px] text-[var(--ink-3)]">
                             {NODE_META[n.data.nodeType]?.label}
                           </span>
                         </button>
@@ -1220,10 +1940,34 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                     </div>
                   )}
 
+                  {slashChatOpen && (
+                    <div className="absolute bottom-28 left-3 right-3 z-30 max-h-44 overflow-y-auto rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] p-1.5 shadow-[var(--shadow-lg)]">
+                      <div className="px-2 py-1 text-[11px] text-[var(--ink-3)]">调用专业技能</div>
+                      {allSkills.slice(0, 10).map((sk) => (
+                        <button
+                          key={sk.id}
+                          onClick={() => {
+                            setActiveSkill(sk);
+                            setChatInput((prev) => prev.replace(/\/$/, ""));
+                            setSlashChatOpen(false);
+                          }}
+                          className="flex w-full flex-col rounded-lg px-2.5 py-1.5 text-left text-xs hover:bg-[var(--panel-2)]"
+                        >
+                          <span className="font-medium text-[var(--ink-1)]">
+                            <span className="text-[var(--accent)]">/</span> {sk.name}
+                          </span>
+                          <span className="line-clamp-1 text-[11px] text-[var(--ink-3)]">
+                            {sk.description}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
                   {activeSkill && (
-                    <div className="mb-2 flex items-center justify-between rounded-lg border border-white/[0.08] bg-[#19191b] px-2.5 py-1 text-xs text-[#ededed]">
+                    <div className="mb-2 flex items-center justify-between rounded-lg border border-[var(--accent)]/35 bg-[var(--accent-soft)] px-2.5 py-1 text-xs text-[var(--ink-1)]">
                       <span>/ {activeSkill.name}</span>
-                      <button onClick={() => setActiveSkill(null)} className="text-[#85858b]">
+                      <button onClick={() => setActiveSkill(null)} className="text-[var(--ink-3)]">
                         <X className="h-3.5 w-3.5" strokeWidth={1.5} />
                       </button>
                     </div>
@@ -1236,34 +1980,51 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                       const v = e.target.value;
                       setChatInput(v);
                       setMentionOpen(v.endsWith("@"));
+                      setSlashChatOpen(v.endsWith("/"));
                     }}
                     onKeyDown={(e) => {
                       if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
                         handleSendAgent();
                       }
                     }}
-                    placeholder="输入画布指令，输入 @ 引用节点"
-                    className="w-full resize-none rounded-lg border border-white/[0.08] bg-[#19191b] p-2.5 text-xs text-[#ededed] placeholder-[#85858b] outline-none focus:border-[#3b82f6]"
+                    placeholder="告诉我您想在画布上做什么…（输入 @ 引用节点，/ 调用技能）"
+                    className="w-full resize-none rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5 text-xs text-[var(--ink-1)] placeholder-[var(--ink-3)] outline-none focus:border-[var(--accent)]"
                   />
 
-                  <div className="mt-2 flex items-center justify-between">
+                  <div className="mt-2 flex items-center justify-between gap-2">
                     <button
                       onClick={() => setManualConfirm(!manualConfirm)}
-                      className={`flex items-center gap-1.5 text-xs ${
-                        manualConfirm ? "text-[#4cc38a]" : "text-[#85858b]"
+                      className={`flex items-center gap-1.5 whitespace-nowrap text-xs ${
+                        manualConfirm ? "text-[var(--auto)]" : "text-[var(--ink-3)]"
                       }`}
                     >
                       <ShieldCheck className="h-4 w-4" strokeWidth={1.5} />
                       <span>手动确认</span>
                     </button>
-                    <button
-                      disabled={!chatInput.trim() || aiLoading}
-                      onClick={() => handleSendAgent()}
-                      className="flex h-8 items-center gap-1.5 rounded-lg bg-[#ededed] px-3 text-xs font-medium text-[#111112] hover:bg-white disabled:opacity-40"
-                    >
-                      <Send className="h-3.5 w-3.5" strokeWidth={1.5} />
-                      <span>{aiLoading ? "处理中" : "发送"}</span>
-                    </button>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={!aiLoading}
+                        onClick={handleStopAgent}
+                        title="停止本次 Agent 编排"
+                        className={`flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium transition-colors ${
+                          aiLoading
+                            ? "border-[var(--down)]/45 bg-[var(--down-soft)] text-[var(--down)] hover:bg-[var(--down)]/20"
+                            : "border-[var(--border)] bg-[var(--panel-2)] text-[var(--ink-3)] opacity-40 cursor-not-allowed"
+                        }`}
+                      >
+                        <Square className="h-3 w-3 fill-current" />
+                        <span>停止</span>
+                      </button>
+                      <button
+                        disabled={!chatInput.trim() || aiLoading}
+                        onClick={() => handleSendAgent()}
+                        className="lf-btn-primary flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-xs"
+                      >
+                        <Send className="h-3.5 w-3.5" strokeWidth={1.75} />
+                        <span>{aiLoading ? "编排中" : "发送"}</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
               </>
@@ -1271,6 +2032,37 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
           </aside>
         </>
       )}
+
+      {/* Lightbox */}
+      {lightboxUrl && (
+        <div
+          onClick={() => setLightboxUrl(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-6"
+        >
+          <img
+            src={lightboxUrl}
+            alt="preview"
+            className="max-h-[88vh] max-w-[90vw] rounded-xl border border-[var(--border-strong)] object-contain"
+          />
+        </div>
+      )}
+
+      {/* Media Picker for Upload Nodes */}
+      <MediaPickerModal
+        open={pickingNodeId !== null}
+        initialTab="products"
+        onClose={() => setPickingNodeId(null)}
+        onSelect={(picked) => {
+          if (!pickingNodeId) return;
+          updateNodeData(projectId, pickingNodeId, {
+            label: picked.name,
+            outputUrl: picked.url,
+            outputMediaType: "image",
+            status: "done",
+          });
+          setPickingNodeId(null);
+        }}
+      />
     </div>
   );
 }

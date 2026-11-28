@@ -19,20 +19,25 @@ export interface MediaAdapterResult {
 
 const BLOCKED_HOSTS = new Set([
   "169.254.169.254",
+  "100.100.100.200",
   "metadata.google.internal",
   "metadata.goog",
+  "fd00:ec2::254",
 ]);
+
+export interface SafeUrlOptions {
+  allowLocalhost?: boolean;
+  allowedHostSuffixes?: string[];
+  expectedOrigin?: string;
+  requiredPathPrefixes?: string[];
+}
 
 /**
  * SSRF & protocol guard for outbound server-side fetches.
  */
 export function assertSafeUrl(
   rawUrl: string,
-  options: {
-    allowLocalhost?: boolean;
-    allowedHostSuffixes?: string[];
-    expectedOrigin?: string;
-  } = {}
+  options: SafeUrlOptions = {}
 ): URL {
   let parsed: URL;
   try {
@@ -45,13 +50,36 @@ export function assertSafeUrl(
     throw new Error(`不允许的协议: ${parsed.protocol}`);
   }
 
-  const host = parsed.hostname.toLowerCase();
-  if (BLOCKED_HOSTS.has(host) || host.startsWith("169.254.") || host.startsWith("fe80:")) {
+  if (parsed.username || parsed.password) {
+    throw new Error("目标 URL 不允许包含内嵌凭证");
+  }
+
+  const rawHost = parsed.hostname.toLowerCase();
+  const host =
+    rawHost.startsWith("[") && rawHost.endsWith("]") ? rawHost.slice(1, -1) : rawHost;
+
+  if (
+    BLOCKED_HOSTS.has(host) ||
+    host.startsWith("169.254.") ||
+    host.startsWith("fe80:") ||
+    host.startsWith("::ffff:169.254.") ||
+    host.startsWith("::ffff:a9fe:") ||
+    host.startsWith("::ffff:100.100.100.200") ||
+    host.startsWith("::ffff:6464:64c8")
+  ) {
     throw new Error("禁止访问云元数据或链路本地地址");
   }
 
   const isLocal =
-    host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
+    host === "localhost" ||
+    host === "0.0.0.0" ||
+    host === "::" ||
+    host === "::1" ||
+    host.startsWith("127.") ||
+    host.startsWith("::ffff:127.") ||
+    host.startsWith("::ffff:7f") ||
+    host === "::ffff:0.0.0.0" ||
+    host === "::ffff:0:0";
   if (isLocal && !options.allowLocalhost) {
     throw new Error("当前通道不允许访问本地回环地址");
   }
@@ -75,18 +103,62 @@ export function assertSafeUrl(
     }
   }
 
+  if (options.requiredPathPrefixes && options.requiredPathPrefixes.length > 0) {
+    const matchedPrefix = options.requiredPathPrefixes.some((prefix) =>
+      parsed.pathname.startsWith(prefix)
+    );
+    if (!matchedPrefix) {
+      throw new Error(`轮询路径不在允许范围内: ${parsed.pathname}`);
+    }
+  }
+
   return parsed;
 }
 
 export async function fetchWithTimeout(
   url: string,
   init: RequestInit = {},
-  timeoutMs = 30000
+  timeoutMs = 30000,
+  safeUrlOptions?: SafeUrlOptions
 ): Promise<Response> {
-  return fetch(url, {
-    ...init,
-    signal: AbortSignal.timeout(timeoutMs),
-  });
+  const maxRedirects = 3;
+  let currentUrl = url;
+  const deadline = Date.now() + timeoutMs;
+
+  try {
+    for (let hop = 0; hop <= maxRedirects; hop++) {
+      const remainingMs = Math.max(1000, deadline - Date.now());
+      const res = await fetch(currentUrl, {
+        ...init,
+        redirect: "manual",
+        signal: AbortSignal.timeout(remainingMs),
+      });
+
+      if (res.status >= 300 && res.status < 400) {
+        const location = res.headers.get("location");
+        if (!location) return res;
+        if (hop === maxRedirects) {
+          throw new Error("上游重定向次数过多");
+        }
+        const nextUrl = new URL(location, currentUrl).toString();
+        assertSafeUrl(nextUrl, safeUrlOptions || { allowLocalhost: false });
+        // Prevent forwarding Authorization headers across origins on redirect
+        if (new URL(nextUrl).origin !== new URL(currentUrl).origin) {
+          throw new Error("安全策略阻止跨源重定向携带请求凭证");
+        }
+        currentUrl = nextUrl;
+        continue;
+      }
+
+      return res;
+    }
+    throw new Error("上游重定向次数过多");
+  } catch (err) {
+    if (err instanceof Error && err.name === "TimeoutError") {
+      throw new Error(`上游服务请求超时（${Math.round(timeoutMs / 1000)}s）`);
+    }
+    throw err;
+  }
 }
 
 /**
@@ -119,7 +191,7 @@ export function buildKlingBearerToken(accessKey: string, secretKey?: string): st
  * or a plain public HTTP(S) image URL.
  */
 function normalizeKlingImageInput(imageInput: string): string {
-  return imageInput.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, "").trim();
+  return imageInput.replace(/^data:image\/[^;]+(?:;[^;,]+)*;base64,/i, "").trim();
 }
 
 function mapAspectToDimensions(aspectRatio: string): {
@@ -145,9 +217,9 @@ async function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function sanitizeSafeId(id: string, label: string): string {
+export function sanitizeSafeId(id: string, label: string): string {
   const clean = id.trim();
-  if (!/^[a-zA-Z0-9._-]{1,128}$/.test(clean)) {
+  if (!/^[a-zA-Z0-9._-]{1,128}$/.test(clean) || clean.includes("..")) {
     throw new Error(`非法的 ${label}`);
   }
   return clean;
@@ -312,15 +384,22 @@ export async function pollKlingTask(params: {
   secretKey?: string;
   kind: "image" | "video";
 }): Promise<MediaAdapterResult> {
-  assertSafeUrl(params.pollUrl, {
+  const basePath = new URL(params.expectedOrigin).pathname.replace(/\/+$/, "");
+  const safeOpts: SafeUrlOptions = {
     allowLocalhost: false,
     expectedOrigin: params.expectedOrigin,
-  });
+    requiredPathPrefixes:
+      params.kind === "image"
+        ? [`${basePath}/v1/images/generations/`]
+        : [`${basePath}/v1/videos/text2video/`, `${basePath}/v1/videos/image2video/`],
+  };
+  assertSafeUrl(params.pollUrl, safeOpts);
   const token = buildKlingBearerToken(params.accessKey, params.secretKey);
   const res = await fetchWithTimeout(
     params.pollUrl,
     { headers: { Authorization: `Bearer ${token}` } },
-    20000
+    20000,
+    safeOpts
   );
   if (!res.ok) {
     throw new Error(`可灵状态查询失败 (${res.status})`);
@@ -486,14 +565,18 @@ export async function pollJimengTask(params: {
   expectedOrigin: string;
   apiKey: string;
 }): Promise<MediaAdapterResult> {
-  assertSafeUrl(params.pollUrl, {
+  const basePath = new URL(params.expectedOrigin).pathname.replace(/\/+$/, "");
+  const safeOpts: SafeUrlOptions = {
     allowLocalhost: false,
     expectedOrigin: params.expectedOrigin,
-  });
+    requiredPathPrefixes: [`${basePath}/contents/generations/tasks/`],
+  };
+  assertSafeUrl(params.pollUrl, safeOpts);
   const res = await fetchWithTimeout(
     params.pollUrl,
     { headers: { Authorization: `Bearer ${params.apiKey}` } },
-    20000
+    20000,
+    safeOpts
   );
   if (!res.ok) throw new Error(`即梦任务查询失败 (${res.status})`);
   const json = await res.json();
@@ -623,24 +706,22 @@ export async function pollFalTask(params: {
   modelLabel?: string;
 }): Promise<MediaAdapterResult> {
   // SSRF Guard: strictly allow fal.run / fal.ai HTTPS origins only
-  assertSafeUrl(params.statusUrl, {
+  const falSafeOpts: SafeUrlOptions = {
     allowLocalhost: false,
     allowedHostSuffixes: ["fal.run", "fal.ai"],
-  });
-  assertSafeUrl(params.responseUrl, {
-    allowLocalhost: false,
-    allowedHostSuffixes: ["fal.run", "fal.ai"],
-  });
+  };
+  assertSafeUrl(params.statusUrl, falSafeOpts);
+  assertSafeUrl(params.responseUrl, falSafeOpts);
 
   const headers = { Authorization: `Key ${params.apiKey}` };
-  const stRes = await fetchWithTimeout(params.statusUrl, { headers }, 20000);
+  const stRes = await fetchWithTimeout(params.statusUrl, { headers }, 20000, falSafeOpts);
   if (!stRes.ok) throw new Error(`Fal.ai 状态查询失败 (${stRes.status})`);
   const stJson = await stRes.json();
   if (stJson.status === "FAILED") {
     throw new Error(`Fal.ai 任务失败: ${stJson.error || "未知错误"}`);
   }
   if (stJson.status === "COMPLETED") {
-    const finalRes = await fetchWithTimeout(params.responseUrl, { headers }, 25000);
+    const finalRes = await fetchWithTimeout(params.responseUrl, { headers }, 25000, falSafeOpts);
     if (!finalRes.ok) throw new Error(`Fal.ai 拉取结果失败 (${finalRes.status})`);
     const data = await finalRes.json();
     if (params.kind === "image") {
@@ -732,7 +813,8 @@ export async function runComfyUIAdapter(params: {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ prompt: graph, client_id: `luminaflow-${Date.now()}` }),
     },
-    20000
+    20000,
+    { allowLocalhost: true }
   );
   if (!submitRes.ok) {
     const errText = await submitRes.text();
@@ -768,10 +850,11 @@ export async function pollComfyUITask(params: {
   kind: "image" | "video";
 }): Promise<MediaAdapterResult> {
   const base = params.baseUrl.replace(/\/+$/, "");
-  assertSafeUrl(base, { allowLocalhost: true });
+  const comfySafeOpts: SafeUrlOptions = { allowLocalhost: true };
+  assertSafeUrl(base, comfySafeOpts);
   const safeId = sanitizeSafeId(params.promptId, "ComfyUI prompt_id");
 
-  const res = await fetchWithTimeout(`${base}/history/${safeId}`, {}, 15000);
+  const res = await fetchWithTimeout(`${base}/history/${safeId}`, {}, 15000, comfySafeOpts);
   if (!res.ok) throw new Error(`ComfyUI /history 查询失败 (${res.status})`);
   const history = await res.json();
   const entry = history?.[safeId];

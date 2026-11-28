@@ -33,9 +33,12 @@ export interface ResolvedProviders {
 }
 
 export function resolveProviders(clientConfig?: Partial<ApiProviderConfig>): ResolvedProviders {
-  const llmApiKey = (clientConfig?.llmApiKey || process.env.LLM_API_KEY || "").trim();
+  // Prevent credential exfiltration: only honor client-supplied baseUrl when the client
+  // supplies its own API key (never pair a client-supplied baseUrl with a server env API key).
+  const clientLlmKey = (clientConfig?.llmApiKey || "").trim();
+  const llmApiKey = clientLlmKey || (process.env.LLM_API_KEY || "").trim();
   const llmBaseUrl = (
-    clientConfig?.llmBaseUrl ||
+    (clientLlmKey ? clientConfig?.llmBaseUrl : undefined) ||
     process.env.LLM_BASE_URL ||
     "https://generativelanguage.googleapis.com/v1beta/openai"
   )
@@ -51,14 +54,15 @@ export function resolveProviders(clientConfig?: Partial<ApiProviderConfig>): Res
     clientConfig?.imageProtocol ||
     (process.env.IMAGE_PROTOCOL as ImageProviderProtocol) ||
     "fal";
-  const imageApiKey = (clientConfig?.imageApiKey || process.env.IMAGE_API_KEY || "").trim();
+  const clientImageKey = (clientConfig?.imageApiKey || "").trim();
+  const imageApiKey = clientImageKey || (process.env.IMAGE_API_KEY || "").trim();
   const imageSecretKey = (
-    clientConfig?.imageSecretKey ||
-    process.env.IMAGE_SECRET_KEY ||
-    ""
+    clientImageKey
+      ? clientConfig?.imageSecretKey || ""
+      : process.env.IMAGE_SECRET_KEY || ""
   ).trim();
   const imageBaseUrl = (
-    clientConfig?.imageBaseUrl ||
+    (clientImageKey ? clientConfig?.imageBaseUrl : undefined) ||
     process.env.IMAGE_API_BASE_URL ||
     defaultBaseUrlForProtocol(imageProtocol)
   )
@@ -74,14 +78,15 @@ export function resolveProviders(clientConfig?: Partial<ApiProviderConfig>): Res
     clientConfig?.videoProtocol ||
     (process.env.VIDEO_PROTOCOL as VideoProviderProtocol) ||
     "kling";
-  const videoApiKey = (clientConfig?.videoApiKey || process.env.VIDEO_API_KEY || "").trim();
+  const clientVideoKey = (clientConfig?.videoApiKey || "").trim();
+  const videoApiKey = clientVideoKey || (process.env.VIDEO_API_KEY || "").trim();
   const videoSecretKey = (
-    clientConfig?.videoSecretKey ||
-    process.env.VIDEO_SECRET_KEY ||
-    ""
+    clientVideoKey
+      ? clientConfig?.videoSecretKey || ""
+      : process.env.VIDEO_SECRET_KEY || ""
   ).trim();
   const videoBaseUrl = (
-    clientConfig?.videoBaseUrl ||
+    (clientVideoKey ? clientConfig?.videoBaseUrl : undefined) ||
     process.env.VIDEO_API_BASE_URL ||
     defaultBaseUrlForProtocol(videoProtocol)
   )
@@ -155,32 +160,32 @@ export function buildDemoVisualDataUrl(params: {
           ? [768, 768]
           : [720, 960];
 
-  const accent = params.accentHex || "#3b82f6";
+  const accent = params.accentHex || "#e5a03b";
   const safeTitle = escapeXml(params.title.slice(0, 32));
   const safeSub = escapeXml(params.subtitle.slice(0, 74));
   const badge = escapeXml(params.badge || "DEMO VIEWFINDER");
 
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
-  <rect width="100%" height="100%" fill="#111214"/>
-  <g opacity="0.16" stroke="#ededed" stroke-width="1">
+  <rect width="100%" height="100%" fill="#0a0b0e"/>
+  <g opacity="0.14" stroke="#eef0f6" stroke-width="1">
     <line x1="0" y1="${Math.round(h * 0.333)}" x2="${w}" y2="${Math.round(h * 0.333)}"/>
     <line x1="0" y1="${Math.round(h * 0.666)}" x2="${w}" y2="${Math.round(h * 0.666)}"/>
     <line x1="${Math.round(w * 0.333)}" y1="0" x2="${Math.round(w * 0.333)}" y2="${h}"/>
     <line x1="${Math.round(w * 0.666)}" y1="0" x2="${Math.round(w * 0.666)}" y2="${h}"/>
   </g>
-  <g stroke="#ededed" stroke-opacity="0.45" stroke-width="1.5" fill="none">
+  <g stroke="#eef0f6" stroke-opacity="0.45" stroke-width="1.5" fill="none">
     <path d="M 32 56 L 32 32 L 56 32"/>
     <path d="M ${w - 56} 32 L ${w - 32} 32 L ${w - 32} 56"/>
     <path d="M 32 ${h - 56} L 32 ${h - 32} L 56 ${h - 32}"/>
     <path d="M ${w - 56} ${h - 32} L ${w - 32} ${h - 32} L ${w - 32} ${h - 56}"/>
   </g>
-  <rect x="${Math.round(w * 0.16)}" y="${Math.round(h * 0.2)}" width="${Math.round(w * 0.68)}" height="${Math.round(h * 0.48)}" rx="16" fill="#191a1d" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>
-  <circle cx="${Math.round(w * 0.5)}" cy="${Math.round(h * 0.44)}" r="${Math.round(Math.min(w, h) * 0.13)}" fill="none" stroke="${accent}" stroke-width="1.5" stroke-opacity="0.85"/>
-  <circle cx="${Math.round(w * 0.5)}" cy="${Math.round(h * 0.44)}" r="${Math.round(Math.min(w, h) * 0.045)}" fill="#ededed" fill-opacity="0.9"/>
-  <text x="48" y="60" fill="#a1a1a6" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" letter-spacing="0.8">${badge}</text>
-  <text x="${w - 110}" y="60" fill="#85858b" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12">${ratio}</text>
-  <text x="48" y="${h - 80}" fill="#ededed" font-family="system-ui, sans-serif" font-size="22" font-weight="500">${safeTitle}</text>
-  <text x="48" y="${h - 48}" fill="#85858b" font-family="system-ui, sans-serif" font-size="13">${safeSub}</text>
+  <rect x="${Math.round(w * 0.16)}" y="${Math.round(h * 0.2)}" width="${Math.round(w * 0.68)}" height="${Math.round(h * 0.48)}" rx="16" fill="#12151c" stroke="rgba(220,232,255,0.14)" stroke-width="1"/>
+  <circle cx="${Math.round(w * 0.5)}" cy="${Math.round(h * 0.44)}" r="${Math.round(Math.min(w, h) * 0.13)}" fill="none" stroke="${accent}" stroke-width="1.5" stroke-opacity="0.9"/>
+  <circle cx="${Math.round(w * 0.5)}" cy="${Math.round(h * 0.44)}" r="${Math.round(Math.min(w, h) * 0.045)}" fill="#eef0f6" fill-opacity="0.92"/>
+  <text x="48" y="60" fill="#b4bac8" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" letter-spacing="0.8">${badge}</text>
+  <text x="${w - 110}" y="60" fill="#8c93a6" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12">${ratio}</text>
+  <text x="48" y="${h - 80}" fill="#eef0f6" font-family="system-ui, sans-serif" font-size="22" font-weight="500">${safeTitle}</text>
+  <text x="48" y="${h - 48}" fill="#8c93a6" font-family="system-ui, sans-serif" font-size="13">${safeSub}</text>
 </svg>`;
 
   return `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;

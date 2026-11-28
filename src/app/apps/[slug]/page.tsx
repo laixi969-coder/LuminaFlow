@@ -5,11 +5,18 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
   ArrowLeft,
+  Camera,
+  Check,
   CheckCircle2,
   Clapperboard,
+  Download,
+  FolderOpen,
   Info,
   Loader2,
+  Plus,
   RefreshCw,
+  ShieldCheck,
+  Square,
   Sun,
   Upload,
   UserCheck,
@@ -17,6 +24,13 @@ import {
   Workflow,
 } from "lucide-react";
 import { AppShell } from "@/components/shell/AppShell";
+import { MediaPickerModal } from "@/components/modals/MediaPickerModal";
+import { LightingSphereStage } from "@/components/apps/LightingSphereStage";
+import { DirectorViewportStage } from "@/components/apps/DirectorViewportStage";
+import { RegionMaskStage, type RegionEditMode } from "@/components/apps/RegionMaskStage";
+import { VideoTimelineStage } from "@/components/apps/VideoTimelineStage";
+import { ColorGradeStage, type ColorGradeConfig } from "@/components/apps/ColorGradeStage";
+import { VideoExpandStage, type ExpandAlignment } from "@/components/apps/VideoExpandStage";
 import { getAppBySlug } from "@/data/apps";
 import { LATEST_IMAGE_MODELS, LATEST_VIDEO_MODELS } from "@/data/models";
 import { useStudioStore } from "@/store/useStudioStore";
@@ -28,8 +42,53 @@ const DEFAULT_LIGHTS: LightSourceConfig[] = [
   { id: "rim", label: "轮廓光 Rim", x: 0.1, y: -0.7, intensity: 70, kelvin: 7500, color: "#38bdf8" },
 ];
 
+const CINEMA_CAMERAS = [
+  "Sony Venice",
+  "Arri Alexa 35",
+  "Arri Alexa 65",
+  "Red V-Raptor",
+  "Panavision DXL2",
+  "IMAX 70mm",
+  "Leica SL3",
+  "Hasselblad X2D",
+  "Kodak 35mm Film",
+];
+
+const CINEMA_LENSES = [
+  "不指定",
+  "Cooke Anamorphic 40mm",
+  "Zeiss Master Prime 35mm",
+  "Panavision C-Series 50mm",
+  "Arri Signature 85mm",
+  "Laowa 24mm Probe",
+];
+
+const APERTURE_LIST = ["不指定", "f/1.4", "f/2.0", "f/2.8", "f/4.0", "f/5.6", "f/8.0", "f/11"];
+
+const VOICE_PERSONAS = [
+  "专业广告解说 · 沉稳男声",
+  "清爽种草博主 · 亲和女声",
+  "高端品牌旁白 · 磁性低音",
+  "跨境英文带货 · Natural Female",
+  "活力直播口播 · 明亮快节奏",
+  "温柔护肤测评 · 治愈轻声",
+];
+
+const ECOMMERCE_PLATFORMS = [
+  "淘宝 / 天猫",
+  "抖音电商",
+  "小红书",
+  "京东",
+  "拼多多",
+  "Amazon",
+  "TikTok Shop",
+  "Shopee",
+];
+
+const COPY_LANGUAGES = ["简体中文", "繁體中文", "English", "日本語", "한국어", "Español"];
+
 function expandBatchPrompts(template: string, maxVariants = 4): string[] {
-  const match = template.match(/\{([^{}]+)\}/);
+  const match = template.match(/\{([^{}]*\|[^{}]*)\}/);
   if (!match) return [template];
   const options = match[1]
     .split("|")
@@ -46,11 +105,24 @@ function expandBatchPrompts(template: string, maxVariants = 4): string[] {
   return expanded;
 }
 
+function makeSampleCanvasDataUrl(): string {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600" viewBox="0 0 800 600">
+    <defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#0d0f14"/><stop offset="100%" stop-color="#191d26"/></linearGradient></defs>
+    <rect width="800" height="600" fill="url(#bg)"/>
+    <ellipse cx="400" cy="465" rx="220" ry="36" fill="rgba(0,0,0,0.48)"/>
+    <rect x="285" y="155" width="230" height="295" rx="34" fill="#191d26" stroke="#e5a03b" stroke-width="2.5"/>
+    <circle cx="400" cy="285" r="56" fill="#12151c" stroke="#2fd3c5" stroke-width="2"/>
+    <text x="400" y="535" text-anchor="middle" fill="#b4bac8" font-family="sans-serif" font-size="18">示例商品静物图 · 可直接涂抹局部区域测试</text>
+  </svg>`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
 export default function SingleAppWorkbenchPage() {
   const params = useParams<{ slug: string }>();
   const router = useRouter();
   const app = getAppBySlug(params?.slug || "image-generate");
   const fileRef = useRef<HTMLInputElement>(null);
+  const secondaryFileRef = useRef<HTMLInputElement>(null);
 
   const {
     tasks,
@@ -64,14 +136,19 @@ export default function SingleAppWorkbenchPage() {
     deductCredits,
     createProject,
     setApiModalOpen,
+    pushToast,
   } = useStudioStore();
 
   const isVideoApp = app?.category === "影片制作";
   const modelCatalog = isVideoApp ? LATEST_VIDEO_MODELS : LATEST_IMAGE_MODELS;
   const activeProtocol = isVideoApp ? apiConfig.videoProtocol : apiConfig.imageProtocol;
 
+  // Common Form States
   const [prompt, setPrompt] = useState("");
+  const [rewriting, setRewriting] = useState(false);
   const [refImage, setRefImage] = useState<string | null>(null);
+  const [secondaryImage, setSecondaryImage] = useState<string | null>(null);
+  const [pickerTarget, setPickerTarget] = useState<null | "primary" | "secondary">(null);
   const [model, setModel] = useState(
     (isVideoApp ? apiConfig.videoModel : apiConfig.imageModel) || modelCatalog[0].id
   );
@@ -79,21 +156,85 @@ export default function SingleAppWorkbenchPage() {
     const configured = isVideoApp ? apiConfig.videoModel : apiConfig.imageModel;
     if (configured) setModel(configured);
   }, [isVideoApp, apiConfig.imageModel, apiConfig.videoModel]);
+
   const [aspectRatio, setAspectRatio] = useState(isVideoApp ? "16:9" : "3:4");
   const [clarity, setClarity] = useState("2K");
   const [duration, setDuration] = useState("5s");
   const [count, setCount] = useState(1);
   const [batchEnabled, setBatchEnabled] = useState(false);
 
+  // Specialized App States
+  // 1. Lighting
   const [lights, setLights] = useState<LightSourceConfig[]>(DEFAULT_LIGHTS);
   const [selectedLightId, setSelectedLightId] = useState("key");
+  const [ambientIntensity, setAmbientIntensity] = useState(45);
+
+  // 2. Director
   const [cameraAzimuth, setCameraAzimuth] = useState(25);
   const [cameraElevation, setCameraElevation] = useState(12);
   const [focalLength, setFocalLength] = useState("50mm");
+  const [subjectType, setSubjectType] = useState("产品静物");
+  const [cameraMove, setCameraMove] = useState("静帧锁焦");
+
+  // 3. Character
+  const [charInputMode, setCharInputMode] = useState<"photo" | "video" | "text">("photo");
   const [charOutputs, setCharOutputs] = useState<string[]>(["立绘", "面部特写", "三视图"]);
 
+  // 4. Camera (9 Cinema Cameras)
+  const [cameraBody, setCameraBody] = useState("Arri Alexa 35");
+  const [showAllCameras, setShowAllCameras] = useState(false);
+  const [cinemaLens, setCinemaLens] = useState("不指定");
+  const [aperture, setAperture] = useState("f/2.8");
+
+  // 5. Ecommerce Kit (White BG 1 + Scene 4 + Selling Points 4)
+  const [kitWhiteBg, setKitWhiteBg] = useState(true);
+  const [kitScenes, setKitScenes] = useState(true);
+  const [kitSelling, setKitSelling] = useState(true);
+  const [platform, setPlatform] = useState("淘宝 / 天猫");
+  const [copyLanguage, setCopyLanguage] = useState("简体中文");
+
+  // 6. Video Generate
+  const [videoGenMode, setVideoGenMode] = useState<"t2v" | "i2v" | "ref">("i2v");
+  const [videoMotion, setVideoMotion] = useState("自然运镜");
+
+  // 7. Region Mask
+  const [regionMode, setRegionMode] = useState<RegionEditMode>("局部替换");
+  const [hasMask, setHasMask] = useState(false);
+
+  // 8. Video Edit / Timeline
+  const [editRange, setEditRange] = useState<[number, number]>([0, 5]);
+  const [bgmPreset, setBgmPreset] = useState("轻快 Lo-fi 电商节拍");
+  const [subtitleText, setSubtitleText] = useState("");
+
+  // 9. Lipsync / Face Swap / Subject Swap / Poster Remake / Video Remake
+  const [voicePersona, setVoicePersona] = useState(VOICE_PERSONAS[0]);
+  const [voiceSpeed, setVoiceSpeed] = useState("1.0x");
+  const [portraitAuthorized, setPortraitAuthorized] = useState(true);
+  const [faceSwapMedia, setFaceSwapMedia] = useState<"image" | "video">("image");
+  const [fidelityLevel, setFidelityLevel] = useState<0 | 1 | 2>(1);
+  const [fusionStrength, setFusionStrength] = useState(75);
+  const [posterTitle, setPosterTitle] = useState("");
+  const [posterSelling, setPosterSelling] = useState("");
+
+  // 10. Color Grade & Video Expand & Upscale
+  const [colorGrade, setColorGrade] = useState<ColorGradeConfig>({
+    lut: "电影青橙 Teal & Orange",
+    exposure: 102,
+    contrast: 112,
+    saturation: 118,
+    warmth: 8,
+  });
+  const [expandAlignment, setExpandAlignment] = useState<ExpandAlignment>("center");
+  const [upscaleScale, setUpscaleScale] = useState<"2x" | "4x">("2x");
+  const [upscaleFps, setUpscaleFps] = useState<"30fps" | "60fps">("60fps");
+  const [faceRestore, setFaceRestore] = useState(true);
+
+  // Result & Polling
   const [running, setRunning] = useState(false);
-  const [results, setResults] = useState<Array<{ url: string; mediaType: "image" | "video" }>>([]);
+  const genAbortRef = useRef<AbortController | null>(null);
+  const [results, setResults] = useState<
+    Array<{ url: string; mediaType: "image" | "video"; label?: string }>
+  >([]);
   const [resultNote, setResultNote] = useState<string | null>(null);
   const [activePoll, setActivePoll] = useState<{ taskId: string; ref: ExternalPollRef } | null>(null);
 
@@ -101,8 +242,8 @@ export default function SingleAppWorkbenchPage() {
     return (
       <AppShell hideSidebar>
         <div className="flex h-full flex-col items-center justify-center">
-          <p className="text-sm text-[#85858b]">未找到该应用</p>
-          <Link href="/apps" className="mt-3 text-xs text-[#3b82f6] hover:underline">
+          <p className="text-sm text-[var(--ink-3)]">未找到该应用</p>
+          <Link href="/apps" className="mt-3 text-xs text-[var(--accent)] hover:underline">
             返回应用市场
           </Link>
         </div>
@@ -114,32 +255,120 @@ export default function SingleAppWorkbenchPage() {
   const activeBrand = brandKits.find((b) => b.id === activeBrandKitId) || null;
   const activeLight = lights.find((l) => l.id === selectedLightId) || lights[0];
 
-  const handleUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const ecommerceSlotLabels: string[] = [];
+  if (app.slug === "ecommerce-kit") {
+    if (kitWhiteBg) ecommerceSlotLabels.push("白底主图");
+    if (kitScenes) ecommerceSlotLabels.push("场景图 #1", "场景图 #2", "场景图 #3", "场景图 #4");
+    if (kitSelling) ecommerceSlotLabels.push("卖点图 #1", "卖点图 #2", "卖点图 #3", "卖点图 #4");
+  }
+
+  const expandedPreviewCount = batchEnabled ? expandBatchPrompts(prompt.trim(), 4).length : 1;
+  const effectiveBatchMultiplier =
+    app.slug === "ecommerce-kit"
+      ? Math.max(1, ecommerceSlotLabels.length)
+      : app.slug === "character"
+        ? Math.max(1, charOutputs.length)
+        : batchEnabled && expandedPreviewCount > 1
+          ? expandedPreviewCount
+          : count;
+
+  const estimatedTotalCredits =
+    app.slug === "ecommerce-kit"
+      ? ecommerceSlotLabels.length * 4
+      : app.estimatedCredits * (app.slug === "character" ? 1 : effectiveBatchMultiplier);
+
+  const needsPortraitConsent = app.slug === "lipsync" || app.slug === "face-swap";
+  const hasDualUpload =
+    app.slug === "face-swap" ||
+    app.slug === "subject-swap" ||
+    app.slug === "poster-remake" ||
+    app.slug === "video-remake" ||
+    app.slug === "lipsync" ||
+    (app.slug === "video-generate" && videoGenMode === "i2v");
+
+  const primaryUploadLabel =
+    app.slug === "character"
+      ? "人物正脸照 / 参考素材"
+      : app.slug === "face-swap"
+        ? `目标${faceSwapMedia === "video" ? "视频" : "图"}`
+        : app.slug === "subject-swap"
+          ? "参考场景底图"
+          : app.slug === "poster-remake"
+            ? "参考爆款海报"
+            : app.slug === "video-remake"
+              ? "参考爆款视频"
+              : app.slug === "lipsync"
+                ? "形象图（可选）"
+                : app.slug === "video-generate"
+                  ? "首帧参考图"
+                  : app.slug === "ecommerce-kit"
+                    ? "商品原图"
+                    : "参考素材";
+
+  const secondaryUploadLabel =
+    app.slug === "face-swap"
+      ? "人脸参考图"
+      : app.slug === "subject-swap"
+        ? "新主体 / 我的商品图"
+        : app.slug === "poster-remake" || app.slug === "video-remake"
+          ? "我的商品图"
+          : app.slug === "lipsync"
+            ? "动作视频（可选）"
+            : "尾帧参考图（可选）";
+
+  const handleUpload = (
+    e: React.ChangeEvent<HTMLInputElement>,
+    target: "primary" | "secondary"
+  ) => {
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = () => setRefImage(String(reader.result));
+    reader.onload = () => {
+      if (target === "primary") setRefImage(String(reader.result));
+      else setSecondaryImage(String(reader.result));
+    };
     reader.readAsDataURL(file);
   };
 
-  const handleAiRewrite = () => {
-    const base = prompt.trim() || "极简阳极铝质感工业设计商品";
-    setPrompt(
-      `${base}，商业棚拍构图，主体居中占比 60%，45° 柔光主光叠加冷白轮廓光，真实材质细节与细腻接触阴影，${focalLength} 镜头，${clarity} 画质`
-    );
+  const handleAiRewrite = async () => {
+    if (rewriting) return;
+    setRewriting(true);
+    try {
+      const res = await fetch("/api/rewrite-prompt", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          prompt,
+          appSlug: app.slug,
+          appName: app.name,
+          context:
+            app.slug === "camera"
+              ? `${cameraBody} / ${cinemaLens} / ${aperture}`
+              : app.slug === "director"
+                ? `${subjectType} / ${focalLength} / ${cameraMove}`
+                : "",
+          apiConfig,
+        }),
+      });
+      const data = await res.json();
+      if (data.rewritten) {
+        if (app.slug === "poster-remake") {
+          const [t, s] = data.rewritten.split("｜");
+          setPosterTitle(t || data.rewritten.slice(0, 18));
+          if (s) setPosterSelling(s);
+        } else {
+          setPrompt(data.rewritten);
+        }
+      }
+    } finally {
+      setRewriting(false);
+    }
   };
 
-  const handleSphereClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-    const ny = ((e.clientY - rect.top) / rect.height) * 2 - 1;
-    setLights((prev) =>
-      prev.map((l) =>
-        l.id === selectedLightId
-          ? { ...l, x: Math.max(-0.9, Math.min(0.9, nx)), y: Math.max(-0.9, Math.min(0.9, ny)) }
-          : l
-      )
-    );
+  const handleResetTask = () => {
+    setResults([]);
+    setResultNote(null);
+    setActivePoll(null);
   };
 
   const pollAsyncJob = async (taskId: string, ref: ExternalPollRef) => {
@@ -186,67 +415,153 @@ export default function SingleAppWorkbenchPage() {
 
   const handleGenerate = async () => {
     if (running) return;
+    if (needsPortraitConsent && !portraitAuthorized) {
+      setResultNote("请先勾选「肖像与声音使用授权」确认框");
+      return;
+    }
     setRunning(true);
     setResultNote(null);
     setActivePoll(null);
 
-    const extraMeta =
-      app.specialStage === "lighting"
-        ? { lights }
-        : app.specialStage === "director"
-          ? { cameraAzimuth, cameraElevation, focalLength }
-          : app.specialStage === "character"
-            ? { charOutputs }
-            : {};
+    const extraMeta: Record<string, unknown> = {};
+    if (app.slug === "lighting") {
+      extraMeta.lights = lights;
+      extraMeta.ambientIntensity = ambientIntensity;
+    } else if (app.slug === "director") {
+      extraMeta.cameraAzimuth = cameraAzimuth;
+      extraMeta.cameraElevation = cameraElevation;
+      extraMeta.focalLength = focalLength;
+      extraMeta.subjectType = subjectType;
+      extraMeta.cameraMotion = cameraMove;
+    } else if (app.slug === "character") {
+      extraMeta.charInputMode = charInputMode;
+      extraMeta.slotLabels = charOutputs.length > 0 ? charOutputs : ["立绘"];
+    } else if (app.slug === "camera") {
+      extraMeta.cameraBody = cameraBody;
+      extraMeta.lens = cinemaLens;
+      extraMeta.aperture = aperture;
+    } else if (app.slug === "ecommerce-kit") {
+      extraMeta.slotLabels = ecommerceSlotLabels.length > 0 ? ecommerceSlotLabels : ["白底主图"];
+      extraMeta.platform = platform;
+      extraMeta.copyLanguage = copyLanguage;
+    } else if (app.slug === "region") {
+      extraMeta.regionMode = regionMode;
+      extraMeta.hasMask = hasMask;
+    } else if (app.slug === "video-edit") {
+      extraMeta.editRange = editRange;
+      extraMeta.bgmPreset = bgmPreset;
+      extraMeta.subtitleText = subtitleText;
+    } else if (app.slug === "video-generate") {
+      extraMeta.videoGenMode = videoGenMode;
+      extraMeta.cameraMotion = videoMotion;
+    } else if (app.slug === "lipsync") {
+      extraMeta.voicePersona = voicePersona;
+      extraMeta.voiceSpeed = voiceSpeed;
+    } else if (app.slug === "face-swap") {
+      extraMeta.faceSwapMedia = faceSwapMedia;
+      extraMeta.fidelity = fidelityLevel === 0 ? "更像目标图" : fidelityLevel === 2 ? "更像参考图" : "均衡";
+    } else if (app.slug === "subject-swap") {
+      extraMeta.fusionStrength = fusionStrength;
+    } else if (app.slug === "color-grade") {
+      extraMeta.lutPreset = colorGrade.lut;
+      extraMeta.colorGrade = colorGrade;
+    } else if (app.slug === "video-expand") {
+      extraMeta.expandAlignment = expandAlignment;
+    } else if (app.slug === "upscale" || app.slug === "video-upscale") {
+      extraMeta.upscaleScale = upscaleScale;
+      extraMeta.upscaleFps = upscaleFps;
+      extraMeta.faceRestore = faceRestore;
+    }
 
-    const finalPrompt =
-      prompt.trim() ||
-      (app.specialStage === "lighting"
-        ? `三光源重布光（主光 ${lights[0].kelvin}K / 亮度 ${lights[0].intensity}%）`
-        : app.specialStage === "director"
-          ? `3D 导演台构图（水平 ${cameraAzimuth}° · 俯仰 ${cameraElevation}° · ${focalLength}）`
-          : app.specialStage === "character"
+    const fallbackDesc =
+      app.slug === "lighting"
+        ? `三光源重布光（主光 ${lights[0].kelvin}K / 亮度 ${lights[0].intensity}% / 环境光 ${ambientIntensity}%）`
+        : app.slug === "director"
+          ? `3D 导演台构图（${subjectType} · 水平 ${cameraAzimuth}° · 俯仰 ${cameraElevation}° · ${focalLength}）`
+          : app.slug === "character"
             ? `专属数字模特资产生成（${charOutputs.join("、")}）`
-            : `${app.name} 商业视觉生成`);
+            : app.slug === "camera"
+              ? `电影摄影机商业静帧（${cameraBody} · ${cinemaLens} · ${aperture}）`
+              : app.slug === "ecommerce-kit"
+                ? `${platform} ${copyLanguage} 电商全套商拍（${ecommerceSlotLabels.join("、")}）`
+                : app.slug === "poster-remake"
+                  ? `海报做同款：主标题「${posterTitle || "焕新登场"}」· 卖点「${posterSelling || "旗舰质感升级"}」`
+                  : app.slug === "color-grade"
+                    ? `视频调色：${colorGrade.lut}（曝光 ${colorGrade.exposure}% · 对比 ${colorGrade.contrast}%）`
+                    : app.slug === "video-expand"
+                      ? `视频扩区域至 ${aspectRatio}（原画面对齐：${expandAlignment}）`
+                      : app.slug === "region"
+                        ? `${regionMode}局部精修`
+                        : `${app.name} 商业视觉生成`;
 
-    const promptVariants = batchEnabled
-      ? expandBatchPrompts(finalPrompt, 4)
-      : [finalPrompt];
+    const finalPrompt = prompt.trim() || fallbackDesc;
+    const promptVariants = batchEnabled ? expandBatchPrompts(finalPrompt, 4) : [finalPrompt];
+    const batchItemCount =
+      app.slug === "ecommerce-kit"
+        ? Math.max(1, ecommerceSlotLabels.length)
+        : app.slug === "character"
+          ? Math.max(1, charOutputs.length)
+          : batchEnabled && promptVariants.length > 1
+            ? 1
+            : count;
+
+    const controller = new AbortController();
+    genAbortRef.current = controller;
 
     try {
-      const aggregatedOutputs: Array<{ url: string; mediaType: "image" | "video" }> = [];
+      const settled = await Promise.allSettled(
+        promptVariants.map(async (variantPrompt) => {
+          const res = await fetch("/api/generate", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            signal: controller.signal,
+            body: JSON.stringify({
+              appSlug: app.slug,
+              appName: app.name,
+              prompt: variantPrompt,
+              aspectRatio,
+              quality: clarity,
+              duration,
+              model,
+              count: batchItemCount,
+              referenceImageUrl: refImage || secondaryImage || undefined,
+              accentHex: activeBrand?.secondaryColor || "#e5a03b",
+              extraMeta,
+              apiConfig,
+            }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || "生成失败");
+          return { variantPrompt, data };
+        })
+      );
+
+      if (controller.signal.aborted) return;
+
+      const aggregatedOutputs: Array<{ url: string; mediaType: "image" | "video"; label?: string }> = [];
       let lastNote = "";
       let totalCost = 0;
+      let succeededCount = 0;
+      const errors: string[] = [];
 
-      for (const variantPrompt of promptVariants) {
-        const res = await fetch("/api/generate", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            appSlug: app.slug,
-            appName: app.name,
-            prompt: variantPrompt,
-            aspectRatio,
-            quality: clarity,
-            duration,
-            model,
-            count: batchEnabled && promptVariants.length > 1 ? 1 : count,
-            referenceImageUrl: refImage || undefined,
-            accentHex: activeBrand?.secondaryColor || "#3b82f6",
-            extraMeta,
-            apiConfig,
-          }),
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || "生成失败");
-
-        const batchItemCount = batchEnabled && promptVariants.length > 1 ? 1 : count;
-        const cost = app.estimatedCredits * batchItemCount;
+      for (const outcome of settled) {
+        if (outcome.status === "rejected") {
+          if (outcome.reason instanceof Error && outcome.reason.name === "AbortError") continue;
+          errors.push(outcome.reason instanceof Error ? outcome.reason.message : "变体生成失败");
+          continue;
+        }
+        const { variantPrompt, data } = outcome.value;
+        succeededCount += 1;
+        const cost =
+          app.slug === "ecommerce-kit"
+            ? ecommerceSlotLabels.length * 4
+            : app.estimatedCredits * (app.slug === "character" ? 1 : batchItemCount);
         totalCost += cost;
         const taskId = `task-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
 
         const mediaType: "image" | "video" = data.outputMediaType || "image";
         const outs: string[] = data.outputs || (data.outputUrl ? [data.outputUrl] : []);
+        const labels: string[] = Array.isArray(data.outputLabels) ? data.outputLabels : [];
         lastNote = data.note || lastNote;
 
         addTask({
@@ -268,12 +583,14 @@ export default function SingleAppWorkbenchPage() {
         if (data.status === "running" && data.externalPoll) {
           setActivePoll({ taskId, ref: data.externalPoll });
         } else {
-          outs.forEach((url) => aggregatedOutputs.push({ url, mediaType }));
+          outs.forEach((url, idx) =>
+            aggregatedOutputs.push({ url, mediaType, label: labels[idx] })
+          );
           if (outs[0]) {
             addAsset({
               name: `${app.name} · ${new Date().toLocaleTimeString()}`,
               type:
-                app.specialStage === "character"
+                app.slug === "character"
                   ? "character"
                   : mediaType === "video"
                     ? "video"
@@ -285,18 +602,32 @@ export default function SingleAppWorkbenchPage() {
         }
       }
 
-      if (totalCost > 0) deductCredits(totalCost);
-      setResultNote(
+      if (totalCost > 0) deductCredits(totalCost, `${app.name} 生成`);
+      if (succeededCount === 0 && errors.length > 0) {
+        throw new Error(errors[0]);
+      }
+
+      const batchPrefix =
         promptVariants.length > 1
-          ? `已完成批量变量展开（共 ${promptVariants.length} 组变体）· ${lastNote}`
-          : lastNote
+          ? `批量变量并发完成（成功 ${succeededCount}/${promptVariants.length} 组）· `
+          : "";
+      setResultNote(
+        `${batchPrefix}${lastNote}${errors.length > 0 ? `（部分失败：${errors[0]}）` : ""}`
       );
       if (aggregatedOutputs.length > 0) {
         setResults(aggregatedOutputs);
+        pushToast(`${app.name} 已产出 ${aggregatedOutputs.length} 份素材`, "success");
       }
     } catch (err) {
-      setResultNote(err instanceof Error ? err.message : "请求失败");
+      if (err instanceof Error && err.name === "AbortError") {
+        setResultNote("已手动停止本次渲染提交");
+      } else {
+        setResultNote(err instanceof Error ? err.message : "请求失败");
+      }
     } finally {
+      if (genAbortRef.current === controller) {
+        genAbortRef.current = null;
+      }
       setRunning(false);
     }
   };
@@ -332,70 +663,341 @@ export default function SingleAppWorkbenchPage() {
     router.push(`/canvas/${proj.id}`);
   };
 
+  const visibleCameras = showAllCameras ? CINEMA_CAMERAS : CINEMA_CAMERAS.slice(0, 4);
+
   return (
     <AppShell hideSidebar>
       <div className="flex h-full min-h-[calc(100vh-56px)] flex-col lg:flex-row">
         {/* Left Inspector */}
-        <aside className="flex w-full shrink-0 flex-col border-b border-white/[0.08] bg-[#141415] lg:w-[344px] lg:border-b-0 lg:border-r">
+        <aside className="flex w-full shrink-0 flex-col border-b border-[var(--border)] bg-[var(--bg)] lg:w-[356px] lg:border-b-0 lg:border-r">
           <div className="flex-1 space-y-5 overflow-y-auto p-5">
             <div>
               <Link
                 href="/apps"
-                className="inline-flex items-center gap-1.5 text-xs text-[#85858b] transition-colors duration-150 hover:text-[#ededed]"
+                className="inline-flex items-center gap-1.5 text-xs text-[var(--ink-3)] transition-colors hover:text-[var(--ink-1)]"
               >
                 <ArrowLeft className="h-4 w-4" strokeWidth={1.5} />
                 <span>返回应用市场</span>
               </Link>
               <div className="mt-2.5 flex items-center justify-between">
-                <h1 className="text-lg font-medium text-[#ededed]">{app.name}</h1>
+                <div className="flex items-center gap-2">
+                  <h1 className="text-lg font-medium text-[var(--ink-1)]">{app.name}</h1>
+                  {app.badge && (
+                    <span className="rounded bg-[var(--accent)]/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-[var(--accent)]">
+                      {app.badge}
+                    </span>
+                  )}
+                </div>
                 <button
                   onClick={() => setApiModalOpen(true)}
-                  className="rounded border border-white/[0.08] bg-[#19191b] px-2 py-0.5 font-mono text-[11px] text-[#a1a1a6] hover:text-[#ededed]"
+                  className="rounded border border-[var(--border)] bg-[var(--panel-2)] px-2 py-0.5 font-mono text-[11px] text-[var(--ink-2)] hover:text-[var(--ink-1)]"
                 >
                   {activeProtocol}
                 </button>
               </div>
-              <p className="mt-1 text-xs leading-relaxed text-[#85858b]">{app.tagline}</p>
+              <p className="mt-1 text-xs leading-relaxed text-[var(--ink-3)]">{app.tagline}</p>
             </div>
 
-            {/* Reference Upload */}
-            <div className="space-y-2">
-              <div className="text-xs font-medium text-[#a1a1a6]">
-                {app.specialStage === "character" ? "人物正脸照" : "参考素材"}
-              </div>
-              <input
-                ref={fileRef}
-                type="file"
-                accept={app.supportsVideoInput ? "image/*,video/*" : "image/*"}
-                onChange={handleUpload}
-                className="hidden"
-              />
-              {refImage ? (
-                <div className="relative overflow-hidden rounded-lg border border-white/[0.08]">
-                  <img src={refImage} alt="ref" className="h-36 w-full object-cover" />
+            {/* Video Generate Mode Tabs */}
+            {app.slug === "video-generate" && (
+              <div className="grid grid-cols-3 gap-1 rounded-lg border border-[var(--border)] bg-[var(--page)] p-1">
+                {(
+                  [
+                    { id: "t2v", label: "文生视频" },
+                    { id: "i2v", label: "图生视频" },
+                    { id: "ref", label: "视频参考" },
+                  ] as const
+                ).map((t) => (
                   <button
-                    onClick={() => setRefImage(null)}
-                    className="absolute right-2 top-2 rounded bg-black/75 px-2 py-1 text-[11px] text-[#ededed]"
+                    key={t.id}
+                    onClick={() => setVideoGenMode(t.id)}
+                    className={`h-7 rounded-md text-xs font-medium transition-colors ${
+                      videoGenMode === t.id ? "bg-[var(--panel-3)] text-[var(--ink-1)]" : "text-[var(--ink-3)]"
+                    }`}
                   >
-                    移除
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* Face Swap Media Tabs */}
+            {app.slug === "face-swap" && (
+              <div className="grid grid-cols-2 gap-1 rounded-lg border border-[var(--border)] bg-[var(--page)] p-1">
+                {(
+                  [
+                    { id: "image", label: "图片换脸" },
+                    { id: "video", label: "视频换脸" },
+                  ] as const
+                ).map((t) => (
+                  <button
+                    key={t.id}
+                    onClick={() => setFaceSwapMedia(t.id)}
+                    className={`h-7 rounded-md text-xs font-medium ${
+                      faceSwapMedia === t.id ? "bg-[var(--panel-3)] text-[var(--ink-1)]" : "text-[var(--ink-3)]"
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* Character Input Tabs */}
+            {app.slug === "character" && (
+              <div className="grid grid-cols-3 gap-1 rounded-lg border border-[var(--border)] bg-[var(--page)] p-1">
+                {(
+                  [
+                    { id: "photo", label: "照片建档" },
+                    { id: "video", label: "视频提取" },
+                    { id: "text", label: "文字捏脸" },
+                  ] as const
+                ).map((t) => (
+                  <button
+                    key={t.id}
+                    onClick={() => setCharInputMode(t.id)}
+                    className={`h-7 rounded-md text-xs font-medium ${
+                      charInputMode === t.id ? "bg-[var(--panel-3)] text-[var(--ink-1)]" : "text-[var(--ink-3)]"
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* Primary Upload Slot */}
+            {!(app.slug === "video-generate" && videoGenMode === "t2v") &&
+              !(app.slug === "character" && charInputMode === "text") && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-medium text-[var(--ink-2)]">{primaryUploadLabel}</span>
+                    <button
+                      onClick={() => setPickerTarget("primary")}
+                      className="flex items-center gap-1 text-[11px] text-[var(--accent)] hover:underline"
+                    >
+                      <FolderOpen className="h-3.5 w-3.5" />
+                      <span>
+                        {app.slug === "poster-remake" || app.slug === "video-remake"
+                          ? "从爆款模板选"
+                          : "从商品 / 素材选择"}
+                      </span>
+                    </button>
+                  </div>
+                  <input
+                    ref={fileRef}
+                    type="file"
+                    accept={app.supportsVideoInput ? "image/*,video/*" : "image/*"}
+                    onChange={(e) => handleUpload(e, "primary")}
+                    className="hidden"
+                  />
+                  {refImage ? (
+                    <div className="relative overflow-hidden rounded-lg border border-[var(--border)]">
+                      <img src={refImage} alt="ref" className="h-32 w-full object-cover" />
+                      <button
+                        onClick={() => setRefImage(null)}
+                        className="absolute right-2 top-2 rounded bg-black/75 px-2 py-1 text-[11px] text-[var(--ink-1)]"
+                      >
+                        移除
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      onClick={() => fileRef.current?.click()}
+                      className="flex h-20 w-full flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-[var(--border-strong)] bg-[var(--panel-2)] text-xs text-[var(--ink-3)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink-1)]"
+                    >
+                      <Upload className="h-4 w-4" strokeWidth={1.5} />
+                      <span>上传{primaryUploadLabel}</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+            {/* Secondary Upload Slot (Dual-Upload Apps) */}
+            {hasDualUpload && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium text-[var(--ink-2)]">{secondaryUploadLabel}</span>
+                  <button
+                    onClick={() => setPickerTarget("secondary")}
+                    className="flex items-center gap-1 text-[11px] text-[var(--accent)] hover:underline"
+                  >
+                    <FolderOpen className="h-3.5 w-3.5" />
+                    <span>从商品 / 素材选择</span>
                   </button>
                 </div>
-              ) : (
-                <button
-                  onClick={() => fileRef.current?.click()}
-                  className="flex h-24 w-full flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed border-white/[0.12] bg-[#19191b] text-xs text-[#85858b] transition-colors duration-150 hover:border-white/[0.25] hover:text-[#ededed]"
-                >
-                  <Upload className="h-4 w-4" strokeWidth={1.5} />
-                  <span>{app.supportsVideoInput ? "上传图片或视频" : "上传参考图"}</span>
-                </button>
-              )}
-            </div>
+                <input
+                  ref={secondaryFileRef}
+                  type="file"
+                  accept={app.slug === "lipsync" ? "video/*,image/*" : "image/*"}
+                  onChange={(e) => handleUpload(e, "secondary")}
+                  className="hidden"
+                />
+                {secondaryImage ? (
+                  <div className="relative overflow-hidden rounded-lg border border-[var(--border)]">
+                    <img src={secondaryImage} alt="ref2" className="h-28 w-full object-cover" />
+                    <button
+                      onClick={() => setSecondaryImage(null)}
+                      className="absolute right-2 top-2 rounded bg-black/75 px-2 py-1 text-[11px] text-[var(--ink-1)]"
+                    >
+                      移除
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    onClick={() => secondaryFileRef.current?.click()}
+                    className="flex h-16 w-full items-center justify-center gap-2 rounded-lg border border-dashed border-[var(--border-strong)] bg-[var(--panel-2)] text-xs text-[var(--ink-3)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink-1)]"
+                  >
+                    <Upload className="h-4 w-4" strokeWidth={1.5} />
+                    <span>上传{secondaryUploadLabel}</span>
+                  </button>
+                )}
+              </div>
+            )}
 
-            {/* Lighting Controls */}
-            {app.specialStage === "lighting" && (
-              <div className="space-y-3 rounded-xl border border-white/[0.08] bg-[#19191b] p-4">
-                <div className="flex items-center gap-2 text-xs font-medium text-[#ededed]">
-                  <Sun className="h-4 w-4 text-[#85858b]" strokeWidth={1.5} />
+            {/* SPECIALIZED INSPECTOR 1: CINEMA CAMERA */}
+            {app.slug === "camera" && (
+              <div className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--panel-2)] p-4 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-1.5 font-medium text-[var(--ink-1)]">
+                    <Camera className="h-4 w-4 text-[var(--ink-3)]" strokeWidth={1.5} />
+                    电影机机身
+                  </span>
+                  <button
+                    onClick={() => setShowAllCameras(!showAllCameras)}
+                    className="text-[11px] text-[var(--accent)] hover:underline"
+                  >
+                    {showAllCameras ? "收起" : `全部 ${CINEMA_CAMERAS.length} 款`}
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {visibleCameras.map((cam) => (
+                    <button
+                      key={cam}
+                      onClick={() => setCameraBody(cam)}
+                      className={`h-8 rounded-lg border px-2 text-[11px] font-medium transition-colors ${
+                        cameraBody === cam
+                          ? "border-[var(--accent)] bg-[var(--panel-3)] text-[var(--ink-1)]"
+                          : "border-[var(--border)] bg-[var(--bg)] text-[var(--ink-2)] hover:text-[var(--ink-1)]"
+                      }`}
+                    >
+                      {cam}
+                    </button>
+                  ))}
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="space-y-1">
+                    <span className="text-[var(--ink-3)]">镜头</span>
+                    <select
+                      value={cinemaLens}
+                      onChange={(e) => setCinemaLens(e.target.value)}
+                      className="h-8 w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 text-[11px] text-[var(--ink-1)] outline-none"
+                    >
+                      {CINEMA_LENSES.map((l) => (
+                        <option key={l} value={l}>
+                          {l}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-[var(--ink-3)]">光圈</span>
+                    <select
+                      value={aperture}
+                      onChange={(e) => setAperture(e.target.value)}
+                      className="h-8 w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-[11px] text-[var(--ink-1)] outline-none"
+                    >
+                      {APERTURE_LIST.map((ap) => (
+                        <option key={ap} value={ap}>
+                          {ap}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              </div>
+            )}
+
+            {/* SPECIALIZED INSPECTOR 2: ECOMMERCE KIT */}
+            {app.slug === "ecommerce-kit" && (
+              <div className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--panel-2)] p-4 text-xs">
+                <div className="font-medium text-[var(--ink-1)]">
+                  输出套图内容（共 {ecommerceSlotLabels.length} 张）
+                </div>
+                <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5">
+                  <input
+                    type="checkbox"
+                    checked={kitWhiteBg}
+                    onChange={(e) => setKitWhiteBg(e.target.checked)}
+                    className="mt-0.5 accent-[var(--accent)]"
+                  />
+                  <div>
+                    <div className="font-medium text-[var(--ink-1)]">白底主图 · 1 张</div>
+                    <div className="text-[11px] text-[var(--ink-3)]">去背并重新打光，符合平台主图规范</div>
+                  </div>
+                </label>
+                <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5">
+                  <input
+                    type="checkbox"
+                    checked={kitScenes}
+                    onChange={(e) => setKitScenes(e.target.checked)}
+                    className="mt-0.5 accent-[var(--accent)]"
+                  />
+                  <div>
+                    <div className="font-medium text-[var(--ink-1)]">场景图 · 4 张</div>
+                    <div className="text-[11px] text-[var(--ink-3)]">按商品类目自动匹配高转化使用场景</div>
+                  </div>
+                </label>
+                <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5">
+                  <input
+                    type="checkbox"
+                    checked={kitSelling}
+                    onChange={(e) => setKitSelling(e.target.checked)}
+                    className="mt-0.5 accent-[var(--accent)]"
+                  />
+                  <div>
+                    <div className="font-medium text-[var(--ink-1)]">卖点图 · 4 张</div>
+                    <div className="text-[11px] text-[var(--ink-3)]">自动提取核心卖点生成详情图文卡</div>
+                  </div>
+                </label>
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  <label className="space-y-1">
+                    <span className="text-[var(--ink-3)]">发布平台</span>
+                    <select
+                      value={platform}
+                      onChange={(e) => setPlatform(e.target.value)}
+                      className="h-8 w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 text-[11px] text-[var(--ink-1)] outline-none"
+                    >
+                      {ECOMMERCE_PLATFORMS.map((p) => (
+                        <option key={p} value={p}>
+                          {p}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-[var(--ink-3)]">文案语言</span>
+                    <select
+                      value={copyLanguage}
+                      onChange={(e) => setCopyLanguage(e.target.value)}
+                      className="h-8 w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 text-[11px] text-[var(--ink-1)] outline-none"
+                    >
+                      {COPY_LANGUAGES.map((l) => (
+                        <option key={l} value={l}>
+                          {l}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              </div>
+            )}
+
+            {/* SPECIALIZED INSPECTOR 3: LIGHTING */}
+            {app.slug === "lighting" && (
+              <div className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--panel-2)] p-4">
+                <div className="flex items-center gap-2 text-xs font-medium text-[var(--ink-1)]">
+                  <Sun className="h-4 w-4 text-[var(--ink-3)]" strokeWidth={1.5} />
                   <span>三光源布光参数</span>
                 </div>
                 <div className="flex gap-1.5">
@@ -403,10 +1005,10 @@ export default function SingleAppWorkbenchPage() {
                     <button
                       key={l.id}
                       onClick={() => setSelectedLightId(l.id)}
-                      className={`h-7 flex-1 rounded-md text-[11px] font-medium transition-colors duration-150 ${
+                      className={`h-7 flex-1 rounded-md text-[11px] font-medium transition-colors ${
                         selectedLightId === l.id
-                          ? "bg-[#ededed] text-[#111112]"
-                          : "bg-[#232325] text-[#a1a1a6]"
+                          ? "bg-[var(--accent)] text-[var(--on-accent)]"
+                          : "bg-[var(--panel-3)] text-[var(--ink-2)]"
                       }`}
                     >
                       {l.label}
@@ -414,7 +1016,7 @@ export default function SingleAppWorkbenchPage() {
                   ))}
                 </div>
                 <label className="block space-y-1 text-xs">
-                  <div className="flex justify-between text-[#a1a1a6]">
+                  <div className="flex justify-between text-[var(--ink-2)]">
                     <span>亮度</span>
                     <span className="font-mono tabular-nums">{activeLight.intensity}%</span>
                   </div>
@@ -430,11 +1032,11 @@ export default function SingleAppWorkbenchPage() {
                         )
                       )
                     }
-                    className="w-full accent-[#ededed]"
+                    className="w-full accent-[var(--accent)]"
                   />
                 </label>
                 <label className="block space-y-1 text-xs">
-                  <div className="flex justify-between text-[#a1a1a6]">
+                  <div className="flex justify-between text-[var(--ink-2)]">
                     <span>色温</span>
                     <span className="font-mono tabular-nums">{activeLight.kelvin}K</span>
                   </div>
@@ -451,10 +1053,24 @@ export default function SingleAppWorkbenchPage() {
                         )
                       )
                     }
-                    className="w-full accent-[#ededed]"
+                    className="w-full accent-[var(--accent)]"
                   />
                 </label>
-                <label className="flex items-center justify-between text-xs text-[#a1a1a6]">
+                <label className="block space-y-1 text-xs">
+                  <div className="flex justify-between text-[var(--ink-2)]">
+                    <span>环境光强度</span>
+                    <span className="font-mono tabular-nums">{ambientIntensity}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={ambientIntensity}
+                    onChange={(e) => setAmbientIntensity(Number(e.target.value))}
+                    className="w-full accent-[var(--accent)]"
+                  />
+                </label>
+                <label className="flex items-center justify-between text-xs text-[var(--ink-2)]">
                   <span>光源染色</span>
                   <input
                     type="color"
@@ -472,15 +1088,15 @@ export default function SingleAppWorkbenchPage() {
               </div>
             )}
 
-            {/* Director Controls */}
-            {app.specialStage === "director" && (
-              <div className="space-y-3 rounded-xl border border-white/[0.08] bg-[#19191b] p-4 text-xs">
-                <div className="flex items-center gap-2 font-medium text-[#ededed]">
-                  <Clapperboard className="h-4 w-4 text-[#85858b]" strokeWidth={1.5} />
+            {/* SPECIALIZED INSPECTOR 4: DIRECTOR */}
+            {app.slug === "director" && (
+              <div className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--panel-2)] p-4 text-xs">
+                <div className="flex items-center gap-2 font-medium text-[var(--ink-1)]">
+                  <Clapperboard className="h-4 w-4 text-[var(--ink-3)]" strokeWidth={1.5} />
                   <span>机位与镜头</span>
                 </div>
                 <label className="block space-y-1">
-                  <div className="flex justify-between text-[#a1a1a6]">
+                  <div className="flex justify-between text-[var(--ink-2)]">
                     <span>水平环绕</span>
                     <span className="font-mono tabular-nums">{cameraAzimuth}°</span>
                   </div>
@@ -490,11 +1106,11 @@ export default function SingleAppWorkbenchPage() {
                     max={180}
                     value={cameraAzimuth}
                     onChange={(e) => setCameraAzimuth(Number(e.target.value))}
-                    className="w-full accent-[#ededed]"
+                    className="w-full accent-[var(--accent)]"
                   />
                 </label>
                 <label className="block space-y-1">
-                  <div className="flex justify-between text-[#a1a1a6]">
+                  <div className="flex justify-between text-[var(--ink-2)]">
                     <span>俯仰角</span>
                     <span className="font-mono tabular-nums">{cameraElevation}°</span>
                   </div>
@@ -504,18 +1120,18 @@ export default function SingleAppWorkbenchPage() {
                     max={60}
                     value={cameraElevation}
                     onChange={(e) => setCameraElevation(Number(e.target.value))}
-                    className="w-full accent-[#ededed]"
+                    className="w-full accent-[var(--accent)]"
                   />
                 </label>
-                <div className="grid grid-cols-4 gap-1.5">
-                  {["24mm", "35mm", "50mm", "85mm"].map((fl) => (
+                <div className="grid grid-cols-5 gap-1">
+                  {["24mm", "35mm", "50mm", "85mm", "135mm"].map((fl) => (
                     <button
                       key={fl}
                       onClick={() => setFocalLength(fl)}
-                      className={`h-7 rounded-md font-mono text-[11px] ${
+                      className={`h-7 rounded-md font-mono text-[10px] ${
                         focalLength === fl
-                          ? "bg-[#ededed] text-[#111112]"
-                          : "bg-[#232325] text-[#a1a1a6]"
+                          ? "bg-[var(--accent)] text-[var(--on-accent)]"
+                          : "bg-[var(--panel-3)] text-[var(--ink-2)]"
                       }`}
                     >
                       {fl}
@@ -525,12 +1141,12 @@ export default function SingleAppWorkbenchPage() {
               </div>
             )}
 
-            {/* Character Controls */}
-            {app.specialStage === "character" && (
-              <div className="space-y-2 rounded-xl border border-white/[0.08] bg-[#19191b] p-4">
-                <div className="flex items-center gap-2 text-xs font-medium text-[#ededed]">
-                  <UserCheck className="h-4 w-4 text-[#85858b]" strokeWidth={1.5} />
-                  <span>输出资产组</span>
+            {/* SPECIALIZED INSPECTOR 5: CHARACTER */}
+            {app.slug === "character" && (
+              <div className="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--panel-2)] p-4">
+                <div className="flex items-center gap-2 text-xs font-medium text-[var(--ink-1)]">
+                  <UserCheck className="h-4 w-4 text-[var(--ink-3)]" strokeWidth={1.5} />
+                  <span>输出资产组（共 {charOutputs.length} 组）</span>
                 </div>
                 <div className="grid grid-cols-2 gap-1.5">
                   {["立绘", "面部特写", "表情包", "三视图"].map((item) => {
@@ -540,13 +1156,17 @@ export default function SingleAppWorkbenchPage() {
                         key={item}
                         onClick={() =>
                           setCharOutputs((prev) =>
-                            checked ? prev.filter((x) => x !== item) : [...prev, item]
+                            checked
+                              ? prev.length > 1
+                                ? prev.filter((x) => x !== item)
+                                : prev
+                              : [...prev, item]
                           )
                         }
-                        className={`h-8 rounded-lg border text-xs transition-colors duration-150 ${
+                        className={`h-8 rounded-lg border text-xs transition-colors ${
                           checked
-                            ? "border-[#3b82f6] bg-[#232325] text-[#ededed]"
-                            : "border-white/[0.08] bg-[#141415] text-[#85858b]"
+                            ? "border-[var(--accent)] bg-[var(--panel-3)] text-[var(--ink-1)]"
+                            : "border-[var(--border)] bg-[var(--bg)] text-[var(--ink-3)]"
                         }`}
                       >
                         {item}
@@ -557,39 +1177,279 @@ export default function SingleAppWorkbenchPage() {
               </div>
             )}
 
-            {/* Prompt */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-[#a1a1a6]">提示词</span>
-                <button
-                  onClick={handleAiRewrite}
-                  className="flex items-center gap-1 text-xs text-[#85858b] hover:text-[#ededed]"
-                >
-                  <Wand2 className="h-3.5 w-3.5" strokeWidth={1.5} />
-                  <span>润色扩写</span>
-                </button>
+            {/* SPECIALIZED INSPECTOR 6: LIPSYNC */}
+            {app.slug === "lipsync" && (
+              <div className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--panel-2)] p-4 text-xs">
+                <label className="block space-y-1">
+                  <span className="text-[var(--ink-3)]">口播音色</span>
+                  <select
+                    value={voicePersona}
+                    onChange={(e) => setVoicePersona(e.target.value)}
+                    className="h-8 w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 text-xs text-[var(--ink-1)] outline-none"
+                  >
+                    {VOICE_PERSONAS.map((v) => (
+                      <option key={v} value={v}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className="flex items-center justify-between">
+                  <span className="text-[var(--ink-3)]">语速</span>
+                  <div className="flex gap-1">
+                    {["0.85x", "1.0x", "1.15x", "1.3x"].map((sp) => (
+                      <button
+                        key={sp}
+                        onClick={() => setVoiceSpeed(sp)}
+                        className={`h-7 rounded px-2 font-mono text-[11px] ${
+                          voiceSpeed === sp
+                            ? "bg-[var(--accent)] text-[var(--on-accent)]"
+                            : "bg-[var(--panel-3)] text-[var(--ink-2)]"
+                        }`}
+                      >
+                        {sp}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
-              <textarea
-                rows={4}
-                value={prompt}
-                onChange={(e) => setPrompt(e.target.value)}
-                placeholder={
-                  batchEnabled
-                    ? "支持变量语法：耳机在 {灰岩台面|深胡桃木桌} 上"
-                    : "描述主体、光影、材质与构图"
-                }
-                className="w-full resize-none rounded-lg border border-white/[0.08] bg-[#19191b] p-3 text-xs text-[#ededed] placeholder-[#85858b] outline-none focus:border-[#3b82f6]"
-              />
-            </div>
+            )}
 
-            {/* Latest 2026 Models & Params */}
+            {/* SPECIALIZED INSPECTOR 7: FACE SWAP */}
+            {app.slug === "face-swap" && (
+              <div className="space-y-2.5 rounded-xl border border-[var(--border)] bg-[var(--panel-2)] p-4 text-xs">
+                <div className="flex justify-between text-[var(--ink-2)]">
+                  <span>人像保真度</span>
+                  <span className="text-[var(--ink-1)]">
+                    {fidelityLevel === 0 ? "更像目标图" : fidelityLevel === 2 ? "更像参考图" : "均衡"}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {[
+                    { v: 0 as const, label: "更像目标图" },
+                    { v: 1 as const, label: "均衡" },
+                    { v: 2 as const, label: "更像参考图" },
+                  ].map((opt) => (
+                    <button
+                      key={opt.v}
+                      onClick={() => setFidelityLevel(opt.v)}
+                      className={`h-7 rounded-md text-[11px] font-medium ${
+                        fidelityLevel === opt.v
+                          ? "bg-[var(--accent)] text-[var(--on-accent)]"
+                          : "bg-[var(--panel-3)] text-[var(--ink-2)]"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* SPECIALIZED INSPECTOR 8: SUBJECT SWAP */}
+            {app.slug === "subject-swap" && (
+              <div className="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--panel-2)] p-4 text-xs">
+                <div className="flex justify-between text-[var(--ink-2)]">
+                  <span>主体光影融合强度</span>
+                  <span className="font-mono tabular-nums">{fusionStrength}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={20}
+                  max={100}
+                  value={fusionStrength}
+                  onChange={(e) => setFusionStrength(Number(e.target.value))}
+                  className="w-full accent-[var(--accent)]"
+                />
+              </div>
+            )}
+
+            {/* SPECIALIZED INSPECTOR 9: POSTER REMAKE */}
+            {app.slug === "poster-remake" && (
+              <div className="space-y-2.5 rounded-xl border border-[var(--border)] bg-[var(--panel-2)] p-4 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-medium text-[var(--ink-1)]">替换海报文案</span>
+                  <button
+                    onClick={handleAiRewrite}
+                    disabled={rewriting}
+                    className="flex items-center gap-1 text-[11px] text-[var(--accent)] hover:underline"
+                  >
+                    <Wand2 className="h-3 w-3" />
+                    <span>{rewriting ? "生成中..." : "AI 帮写"}</span>
+                  </button>
+                </div>
+                <input
+                  value={posterTitle}
+                  onChange={(e) => setPosterTitle(e.target.value)}
+                  placeholder="主标题（例如：焕新 618 旗舰直降）"
+                  className="h-8 w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs text-[var(--ink-1)] outline-none focus:border-[var(--accent)]"
+                />
+                <input
+                  value={posterSelling}
+                  onChange={(e) => setPosterSelling(e.target.value)}
+                  placeholder="核心卖点副标题"
+                  className="h-8 w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs text-[var(--ink-1)] outline-none focus:border-[var(--accent)]"
+                />
+              </div>
+            )}
+
+            {/* SPECIALIZED INSPECTOR 10: COLOR GRADE SLIDERS */}
+            {app.slug === "color-grade" && (
+              <div className="space-y-2.5 rounded-xl border border-[var(--border)] bg-[var(--panel-2)] p-4 text-xs">
+                <div className="font-medium text-[var(--ink-1)]">精细影调微调</div>
+                {(
+                  [
+                    { key: "exposure", label: "曝光", min: 70, max: 135, unit: "%" },
+                    { key: "contrast", label: "对比度", min: 70, max: 145, unit: "%" },
+                    { key: "saturation", label: "饱和度", min: 0, max: 160, unit: "%" },
+                    { key: "warmth", label: "冷暖色温", min: -25, max: 35, unit: "" },
+                  ] as const
+                ).map((s) => (
+                  <label key={s.key} className="block space-y-1">
+                    <div className="flex justify-between text-[var(--ink-2)]">
+                      <span>{s.label}</span>
+                      <span className="font-mono tabular-nums">
+                        {colorGrade[s.key]}
+                        {s.unit}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={s.min}
+                      max={s.max}
+                      value={colorGrade[s.key]}
+                      onChange={(e) =>
+                        setColorGrade((prev) => ({ ...prev, [s.key]: Number(e.target.value) }))
+                      }
+                      className="w-full accent-[var(--accent)]"
+                    />
+                  </label>
+                ))}
+              </div>
+            )}
+
+            {/* SPECIALIZED INSPECTOR 11: UPSCALE / VIDEO UPSCALE */}
+            {(app.slug === "upscale" || app.slug === "video-upscale") && (
+              <div className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--panel-2)] p-4 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-[var(--ink-2)]">放大倍率</span>
+                  <div className="flex gap-1.5">
+                    {(["2x", "4x"] as const).map((sc) => (
+                      <button
+                        key={sc}
+                        onClick={() => setUpscaleScale(sc)}
+                        className={`h-7 rounded-md px-3 font-mono text-xs ${
+                          upscaleScale === sc
+                            ? "bg-[var(--accent)] text-[var(--on-accent)]"
+                            : "bg-[var(--panel-3)] text-[var(--ink-2)]"
+                        }`}
+                      >
+                        {sc}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {app.slug === "video-upscale" ? (
+                  <div className="flex items-center justify-between">
+                    <span className="text-[var(--ink-2)]">目标帧率</span>
+                    <div className="flex gap-1.5">
+                      {(["30fps", "60fps"] as const).map((f) => (
+                        <button
+                          key={f}
+                          onClick={() => setUpscaleFps(f)}
+                          className={`h-7 rounded-md px-2.5 font-mono text-xs ${
+                            upscaleFps === f
+                              ? "bg-[var(--accent)] text-[var(--on-accent)]"
+                              : "bg-[var(--panel-3)] text-[var(--ink-2)]"
+                          }`}
+                        >
+                          {f}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <label className="flex cursor-pointer items-center justify-between">
+                    <span className="text-[var(--ink-2)]">人像五官清晰度修复</span>
+                    <input
+                      type="checkbox"
+                      checked={faceRestore}
+                      onChange={(e) => setFaceRestore(e.target.checked)}
+                      className="accent-[var(--accent)]"
+                    />
+                  </label>
+                )}
+              </div>
+            )}
+
+            {/* Prompt Input */}
+            {app.slug !== "poster-remake" && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-[var(--ink-2)]">
+                    {app.slug === "lipsync"
+                      ? "口播脚本"
+                      : app.slug === "video-edit"
+                        ? "一句话编辑指令"
+                        : "提示词描述"}
+                  </span>
+                  <button
+                    onClick={handleAiRewrite}
+                    disabled={rewriting}
+                    className="flex items-center gap-1 text-xs text-[var(--ink-3)] hover:text-[var(--ink-1)] disabled:opacity-50"
+                  >
+                    <Wand2 className="h-3.5 w-3.5" strokeWidth={1.5} />
+                    <span>{rewriting ? "AI 帮写中..." : "AI 帮写"}</span>
+                  </button>
+                </div>
+                <textarea
+                  rows={3}
+                  value={prompt}
+                  onChange={(e) => setPrompt(e.target.value)}
+                  placeholder={
+                    app.slug === "lipsync"
+                      ? "输入 15–30 秒自然口播台词，点击「AI 帮写」可一键扩写"
+                      : batchEnabled
+                        ? "支持变量语法：耳机在 {灰岩台面|深胡桃木桌} 上"
+                        : "描述画面主体、光影、材质或修改要求"
+                  }
+                  className="w-full resize-none rounded-lg border border-[var(--border)] bg-[var(--panel-2)] p-3 text-xs text-[var(--ink-1)] placeholder-[var(--ink-3)] outline-none focus:border-[var(--accent)]"
+                />
+              </div>
+            )}
+
+            {/* Video Motion Presets */}
+            {app.slug === "video-generate" && (
+              <div className="space-y-1.5 text-xs">
+                <span className="text-[var(--ink-3)]">运镜控制</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {["自然运镜", "镜头缓推", "环绕展示", "俯拍平移", "手持跟拍", "航拍拉升"].map(
+                    (m) => (
+                      <button
+                        key={m}
+                        onClick={() => setVideoMotion(m)}
+                        className={`h-7 rounded-md px-2.5 text-[11px] ${
+                          videoMotion === m
+                            ? "bg-[var(--accent)] font-medium text-[var(--on-accent)]"
+                            : "bg-[var(--panel-2)] text-[var(--ink-2)] hover:text-[var(--ink-1)]"
+                        }`}
+                      >
+                        {m}
+                      </button>
+                    )
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Models & Core Params */}
             <div className="space-y-3 text-xs">
               <label className="block space-y-1.5">
-                <span className="text-[#85858b]">模型（2026 最新）</span>
+                <span className="text-[var(--ink-3)]">模型</span>
                 <select
                   value={model}
                   onChange={(e) => setModel(e.target.value)}
-                  className="h-9 w-full rounded-lg border border-white/[0.08] bg-[#19191b] px-2.5 font-mono text-xs text-[#ededed] outline-none"
+                  className="h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-2.5 font-mono text-xs text-[var(--ink-1)] outline-none"
                 >
                   {!modelCatalog.some((m) => m.id === model) && model && (
                     <option value={model}>{model} · 自定义</option>
@@ -604,26 +1464,28 @@ export default function SingleAppWorkbenchPage() {
 
               <div className="grid grid-cols-2 gap-2.5">
                 <label className="space-y-1">
-                  <span className="text-[#85858b]">画幅比例</span>
+                  <span className="text-[var(--ink-3)]">画幅比例</span>
                   <select
                     value={aspectRatio}
                     onChange={(e) => setAspectRatio(e.target.value)}
-                    className="h-9 w-full rounded-lg border border-white/[0.08] bg-[#19191b] px-2.5 font-mono text-xs text-[#ededed] outline-none"
+                    className="h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-2.5 font-mono text-xs text-[var(--ink-1)] outline-none"
                   >
                     <option value="1:1">1:1</option>
                     <option value="3:4">3:4</option>
+                    <option value="4:5">4:5</option>
                     <option value="9:16">9:16</option>
                     <option value="16:9">16:9</option>
+                    <option value="21:9">21:9</option>
                   </select>
                 </label>
 
                 {isVideoApp ? (
                   <label className="space-y-1">
-                    <span className="text-[#85858b]">时长</span>
+                    <span className="text-[var(--ink-3)]">时长</span>
                     <select
                       value={duration}
                       onChange={(e) => setDuration(e.target.value)}
-                      className="h-9 w-full rounded-lg border border-white/[0.08] bg-[#19191b] px-2.5 font-mono text-xs text-[#ededed] outline-none"
+                      className="h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-2.5 font-mono text-xs text-[var(--ink-1)] outline-none"
                     >
                       <option value="5s">5 秒</option>
                       <option value="10s">10 秒</option>
@@ -631,11 +1493,11 @@ export default function SingleAppWorkbenchPage() {
                   </label>
                 ) : (
                   <label className="space-y-1">
-                    <span className="text-[#85858b]">清晰度</span>
+                    <span className="text-[var(--ink-3)]">清晰度</span>
                     <select
                       value={clarity}
                       onChange={(e) => setClarity(e.target.value)}
-                      className="h-9 w-full rounded-lg border border-white/[0.08] bg-[#19191b] px-2.5 font-mono text-xs text-[#ededed] outline-none"
+                      className="h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-2.5 font-mono text-xs text-[var(--ink-1)] outline-none"
                     >
                       <option value="1K">1K 打样</option>
                       <option value="2K">2K 高清</option>
@@ -645,9 +1507,9 @@ export default function SingleAppWorkbenchPage() {
                 )}
               </div>
 
-              {!isVideoApp && (
+              {!isVideoApp && app.slug !== "ecommerce-kit" && app.slug !== "character" && (
                 <div className="flex items-center justify-between pt-1">
-                  <span className="text-[#85858b]">数量</span>
+                  <span className="text-[var(--ink-3)]">生成数量</span>
                   <div className="flex gap-1.5">
                     {[1, 2, 4].map((n) => (
                       <button
@@ -655,57 +1517,103 @@ export default function SingleAppWorkbenchPage() {
                         onClick={() => setCount(n)}
                         className={`h-7 rounded-md px-3 font-mono text-xs tabular-nums ${
                           count === n
-                            ? "bg-[#ededed] font-medium text-[#111112]"
-                            : "bg-[#232325] text-[#a1a1a6]"
+                            ? "bg-[var(--accent)] font-medium text-[var(--on-accent)]"
+                            : "bg-[var(--panel-3)] text-[var(--ink-2)]"
                         }`}
                       >
-                        {n}
+                        {n}X
                       </button>
                     ))}
                   </div>
                 </div>
               )}
 
-              {app.supportsBatch && (
-                <label className="flex cursor-pointer items-center justify-between rounded-lg border border-white/[0.08] bg-[#19191b] px-3 py-2.5">
+              {app.supportsBatch && app.slug !== "ecommerce-kit" && (
+                <label className="flex cursor-pointer items-center justify-between rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-3 py-2.5">
                   <div>
-                    <div className="text-xs font-medium text-[#ededed]">批量变量模式</div>
-                    <div className="text-[11px] text-[#85858b]">支持多变量提示词与多比例批处理</div>
+                    <div className="text-xs font-medium text-[var(--ink-1)]">批量模式</div>
+                    <div className="text-[11px] text-[var(--ink-3)]">
+                      支持 {"{变体A|变体B}"} 提示词变量并发出图
+                    </div>
                   </div>
                   <input
                     type="checkbox"
                     checked={batchEnabled}
                     onChange={(e) => setBatchEnabled(e.target.checked)}
-                    className="h-4 w-4 accent-[#ededed]"
+                    className="h-4 w-4 accent-[var(--accent)]"
                   />
                 </label>
+              )}
+
+              {needsPortraitConsent && (
+                <button
+                  type="button"
+                  onClick={() => setPortraitAuthorized(!portraitAuthorized)}
+                  className={`flex w-full items-start gap-2 rounded-lg border p-2.5 text-left text-[11px] transition-colors ${
+                    portraitAuthorized
+                      ? "border-[var(--up)]/30 bg-[var(--up)]/10 text-[var(--up)]"
+                      : "border-[var(--border)] bg-[var(--panel-2)] text-[var(--ink-3)]"
+                  }`}
+                >
+                  <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <span>我已取得画面中人物的肖像与声音使用授权，并承担相应责任。</span>
+                </button>
               )}
             </div>
           </div>
 
-          <div className="border-t border-white/[0.08] bg-[#0f0f10] p-4">
-            <button
-              disabled={running}
-              onClick={handleGenerate}
-              className="flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-[#ededed] text-xs font-medium text-[#111112] shadow-[inset_0_1px_0_rgba(255,255,255,0.4)] transition-colors duration-150 hover:bg-white active:scale-[0.98] disabled:opacity-50"
-            >
-              {running ? <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} /> : null}
-              <span>{running ? "提交渲染中" : "执行生成"}</span>
-              <span className="font-mono text-[11px] text-[#525252] tabular-nums">
-                · {app.estimatedCredits * count} 额度
-              </span>
-            </button>
+          <div className="space-y-2 border-t border-[var(--border)] bg-[var(--rail)] p-4">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={!running}
+                onClick={() => {
+                  if (genAbortRef.current) {
+                    genAbortRef.current.abort();
+                    genAbortRef.current = null;
+                  }
+                  setRunning(false);
+                  setResultNote("已手动停止本次渲染提交");
+                }}
+                title="停止本次生成"
+                className={`flex h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-xs font-medium transition-colors ${
+                  running
+                    ? "border-[var(--down)]/45 bg-[var(--down-soft)] text-[var(--down)] hover:bg-[var(--down)]/20"
+                    : "border-[var(--border)] bg-[var(--panel-2)] text-[var(--ink-3)] opacity-40 cursor-not-allowed"
+                }`}
+              >
+                <Square className="h-3 w-3 fill-current" />
+                <span>停止</span>
+              </button>
+              <button
+                disabled={running || (needsPortraitConsent && !portraitAuthorized)}
+                onClick={handleGenerate}
+                className="lf-btn-primary flex h-10 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-lg text-xs"
+              >
+                {running && <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} />}
+                <span>{running ? "提交渲染中" : "立即生成"}</span>
+                <span className="font-mono text-[11px] opacity-75 tabular-nums">
+                  · 预估 {estimatedTotalCredits}
+                  {batchEnabled && expandedPreviewCount > 1 ? ` (${expandedPreviewCount} 组)` : ""}
+                </span>
+              </button>
+            </div>
+            {needsPortraitConsent && !portraitAuthorized && (
+              <div className="text-center text-[11px] text-[var(--warn)]">
+                请先勾选上方「肖像与声音使用授权」后再发起生成
+              </div>
+            )}
           </div>
         </aside>
 
         {/* Center Darkroom Stage */}
-        <section className="flex flex-1 flex-col items-center justify-center overflow-y-auto bg-[#0f0f10] p-6">
+        <section className="flex flex-1 flex-col items-center justify-center overflow-y-auto bg-[var(--page)] p-6">
           {activePoll && (
-            <div className="mb-4 flex w-full max-w-xl items-center justify-between rounded-xl border border-white/[0.1] bg-[#19191b] px-4 py-3 text-xs">
-              <span className="text-[#ededed]">{resultNote || "云端视频渲染中"}</span>
+            <div className="mb-4 flex w-full max-w-xl items-center justify-between rounded-xl border border-[var(--border-strong)] bg-[var(--panel-2)] px-4 py-3 text-xs">
+              <span className="text-[var(--ink-1)]">{resultNote || "云端视频渲染中"}</span>
               <button
                 onClick={() => pollAsyncJob(activePoll.taskId, activePoll.ref)}
-                className="flex items-center gap-1.5 rounded-md bg-[#232325] px-3 py-1.5 text-xs text-[#ededed] hover:bg-[#ededed] hover:text-[#111112]"
+                className="flex items-center gap-1.5 rounded-md bg-[var(--panel-3)] px-3 py-1.5 text-xs text-[var(--ink-1)] hover:bg-[var(--accent)] hover:text-[var(--on-accent)]"
               >
                 <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.5} />
                 <span>刷新进度</span>
@@ -713,157 +1621,162 @@ export default function SingleAppWorkbenchPage() {
             </div>
           )}
 
-          {app.specialStage === "lighting" && results.length === 0 ? (
-            <div className="w-full max-w-lg space-y-4 text-center">
-              <div className="text-sm font-medium text-[#ededed]">
-                三光源球面布光舞台（点击球面调整当前光源方位）
-              </div>
-              <div
-                onClick={handleSphereClick}
-                className="relative mx-auto h-80 w-80 cursor-crosshair overflow-hidden rounded-full border border-white/[0.14] bg-[#141415]"
-              >
-                {refImage && (
-                  <img
-                    src={refImage}
-                    alt="subject"
-                    className="h-full w-full object-cover opacity-75"
-                  />
-                )}
-                {lights.map((l) => (
-                  <div
-                    key={l.id}
-                    className="pointer-events-none absolute inset-0"
-                    style={{
-                      background: `radial-gradient(circle at ${((l.x + 1) / 2) * 100}% ${
-                        ((l.y + 1) / 2) * 100
-                      }%, ${l.color}${Math.round((l.intensity / 100) * 140)
-                        .toString(16)
-                        .padStart(2, "0")} 0%, transparent 62%)`,
-                    }}
-                  />
-                ))}
-                {lights.map((l) => (
-                  <div
-                    key={l.id}
-                    style={{
-                      left: `${((l.x + 1) / 2) * 100}%`,
-                      top: `${((l.y + 1) / 2) * 100}%`,
-                      backgroundColor: l.color,
-                    }}
-                    className={`pointer-events-none absolute -ml-3 -mt-3 flex h-6 w-6 items-center justify-center rounded-full border font-mono text-[10px] font-medium text-[#111112] ${
-                      selectedLightId === l.id ? "border-white ring-2 ring-white/40" : "border-black/40"
-                    }`}
-                  >
-                    {l.id[0].toUpperCase()}
-                  </div>
-                ))}
-              </div>
-              <div className="font-mono text-xs text-[#85858b] tabular-nums">
-                {activeLight.label} · {activeLight.intensity}% · {activeLight.kelvin}K
-              </div>
-            </div>
-          ) : app.specialStage === "director" && results.length === 0 ? (
-            <div className="w-full max-w-xl space-y-4 text-center">
-              <div className="text-sm font-medium text-[#ededed]">3D 导演台取景视口</div>
-              <div
-                className="relative mx-auto flex h-80 w-full items-center justify-center overflow-hidden rounded-xl border border-white/[0.1] bg-[#141415]"
-                style={{ perspective: "800px" }}
-              >
-                <div
-                  className="flex h-40 w-40 items-center justify-center rounded-xl border border-[#3b82f6] bg-[#19191b] font-mono text-xs text-[#ededed] transition-transform duration-150"
-                  style={{
-                    transform: `rotateY(${cameraAzimuth * 0.45}deg) rotateX(${
-                      -cameraElevation * 0.6
-                    }deg) scale(${focalLength === "85mm" ? 1.2 : focalLength === "24mm" ? 0.82 : 1})`,
-                  }}
-                >
-                  {refImage ? (
-                    <img src={refImage} alt="3d" className="h-full w-full rounded-xl object-cover" />
-                  ) : (
-                    <span>SUBJECT · {focalLength}</span>
-                  )}
-                </div>
-                <div className="absolute bottom-3 left-3 font-mono text-[11px] text-[#85858b] tabular-nums">
-                  AZ {cameraAzimuth}° · EL {cameraElevation}° · {focalLength}
-                </div>
-              </div>
-            </div>
-          ) : results.length > 0 ? (
-            <div className="w-full max-w-3xl space-y-4">
+          {results.length > 0 ? (
+            <div className="w-full max-w-4xl space-y-4">
               {resultNote && (
-                <div className="flex items-center justify-between rounded-xl border border-white/[0.08] bg-[#19191b] px-4 py-2.5 text-xs text-[#a1a1a6]">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--panel-2)] px-4 py-2.5 text-xs text-[var(--ink-2)]">
                   <span className="flex items-center gap-2">
-                    <CheckCircle2 className="h-4 w-4 text-[#4cc38a]" strokeWidth={1.5} />
+                    <CheckCircle2 className="h-4 w-4 text-[var(--up)]" strokeWidth={1.5} />
                     <span>{resultNote}</span>
                   </span>
-                  {app.specialStage === "character" && (
+                  <div className="flex items-center gap-2">
+                    {app.slug === "character" && (
+                      <button
+                        onClick={() => {
+                          addBrandKit({
+                            name: `专属模特套件 · ${new Date().toLocaleTimeString()}`,
+                            scope: "personal",
+                            primaryColor: "#12151c",
+                            secondaryColor: "#e5a03b",
+                            accentColor: "#eef0f6",
+                            fontFamily: "HarmonyOS Sans SC",
+                            logoText: "MODEL",
+                            fixedModelName: "已锁定数字模特",
+                            fixedModelImage: results[0].url,
+                            forbiddenRules: "保持人物五官、发型与比例严格一致",
+                            toneOfVoice: "自然商业质感",
+                          });
+                          setResultNote("已将此专属模特锁定并存入工作台品牌套件");
+                          pushToast("专属模特已存入品牌套件", "success");
+                        }}
+                        className="flex items-center gap-1 rounded-md bg-[var(--accent)] px-2.5 py-1 text-xs font-medium text-[var(--on-accent)]"
+                      >
+                        <Check className="h-3.5 w-3.5" /> 存入品牌套件
+                      </button>
+                    )}
                     <button
-                      onClick={() => {
-                        addBrandKit({
-                          name: `专属模特套件 · ${new Date().toLocaleTimeString()}`,
-                          scope: "personal",
-                          primaryColor: "#141415",
-                          secondaryColor: "#3b82f6",
-                          accentColor: "#ededed",
-                          fontFamily: "HarmonyOS Sans SC",
-                          logoText: "MODEL",
-                          fixedModelName: "已锁定数字模特",
-                          fixedModelImage: results[0].url,
-                          forbiddenRules: "保持人物五官、发型与比例严格一致",
-                          toneOfVoice: "自然商业质感",
-                        });
-                        setResultNote("已将此专属模特锁定并存入工作台品牌套件");
-                      }}
-                      className="rounded-md bg-[#ededed] px-2.5 py-1 text-xs font-medium text-[#111112]"
+                      onClick={handleResetTask}
+                      className="rounded-md border border-[var(--border-strong)] bg-[var(--panel-3)] px-2.5 py-1 text-xs text-[var(--ink-1)] hover:bg-[var(--panel-3)]"
                     >
-                      存入品牌套件
+                      返回交互舞台
                     </button>
-                  )}
+                  </div>
                 </div>
               )}
+
               <div
                 className={`grid gap-4 ${
-                  results.length === 1 ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-2"
+                  results.length === 1
+                    ? "grid-cols-1"
+                    : results.length >= 4
+                      ? "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3"
+                      : "grid-cols-1 sm:grid-cols-2"
                 }`}
               >
                 {results.map((item, idx) => (
                   <div
                     key={idx}
-                    className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#141415]"
+                    className="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--bg)]"
                   >
                     {item.mediaType === "video" ? (
                       <video src={item.url} controls className="w-full bg-black" />
                     ) : (
                       <img src={item.url} alt={`result-${idx}`} className="w-full object-contain" />
                     )}
-                    <div className="flex items-center justify-between border-t border-white/[0.08] px-4 py-2.5">
-                      <span className="font-mono text-xs text-[#85858b] tabular-nums">
-                        #{idx + 1} · {aspectRatio} · {isVideoApp ? duration : clarity}
+                    <div className="flex items-center justify-between border-t border-[var(--border)] px-3.5 py-2.5">
+                      <span className="truncate font-mono text-xs text-[var(--ink-3)] tabular-nums">
+                        {item.label || `#${idx + 1}`} · {aspectRatio}
                       </span>
-                      <button
-                        onClick={() => handleSendToCanvas(item.url)}
-                        className="flex items-center gap-1.5 rounded-md bg-[#232325] px-2.5 py-1 text-xs text-[#ededed] transition-colors duration-150 hover:bg-[#ededed] hover:text-[#111112]"
-                      >
-                        <Workflow className="h-3.5 w-3.5" strokeWidth={1.5} />
-                        <span>送入画布</span>
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        <a
+                          href={item.url}
+                          download={`${app.slug}-${idx + 1}.${item.mediaType === "video" ? "mp4" : "png"}`}
+                          title="下载到本地"
+                          className="flex h-7 w-7 items-center justify-center rounded-md bg-[var(--panel-3)] text-[var(--ink-2)] hover:text-[var(--ink-1)]"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                        </a>
+                        <button
+                          onClick={() => handleSendToCanvas(item.url)}
+                          className="flex h-7 items-center gap-1 rounded-md bg-[var(--panel-3)] px-2.5 text-xs text-[var(--ink-1)] transition-colors hover:bg-[var(--accent)] hover:text-[var(--on-accent)]"
+                        >
+                          <Workflow className="h-3.5 w-3.5" strokeWidth={1.5} />
+                          <span>送入画布</span>
+                        </button>
+                      </div>
                     </div>
                   </div>
                 ))}
               </div>
             </div>
+          ) : app.slug === "lighting" ? (
+            <LightingSphereStage
+              refImage={refImage}
+              lights={lights}
+              selectedLightId={selectedLightId}
+              ambientIntensity={ambientIntensity}
+              onSelectLight={setSelectedLightId}
+              onUpdateLights={setLights}
+              onChangeAmbient={setAmbientIntensity}
+            />
+          ) : app.slug === "director" ? (
+            <DirectorViewportStage
+              refImage={refImage}
+              azimuth={cameraAzimuth}
+              elevation={cameraElevation}
+              focalLength={focalLength}
+              subjectType={subjectType}
+              cameraMove={cameraMove}
+              onChangeAzimuth={setCameraAzimuth}
+              onChangeElevation={setCameraElevation}
+              onChangeFocalLength={setFocalLength}
+              onChangeSubjectType={setSubjectType}
+              onChangeCameraMove={setCameraMove}
+              onConfirmComposition={handleGenerate}
+            />
+          ) : app.slug === "region" ? (
+            <RegionMaskStage
+              imageUrl={refImage}
+              regionMode={regionMode}
+              onChangeRegionMode={setRegionMode}
+              onLoadSample={() => setRefImage(makeSampleCanvasDataUrl())}
+              onMaskChange={setHasMask}
+            />
+          ) : app.slug === "video-edit" ? (
+            <VideoTimelineStage
+              editRange={editRange}
+              onChangeEditRange={setEditRange}
+              onApplyQuickPreset={(p) => setPrompt(p)}
+              bgmPreset={bgmPreset}
+              onChangeBgmPreset={setBgmPreset}
+              subtitleText={subtitleText}
+              onChangeSubtitleText={setSubtitleText}
+            />
+          ) : app.slug === "color-grade" ? (
+            <ColorGradeStage
+              refImage={refImage}
+              config={colorGrade}
+              onChange={(patch) => setColorGrade((prev) => ({ ...prev, ...patch }))}
+            />
+          ) : app.slug === "video-expand" ? (
+            <VideoExpandStage
+              refImage={refImage}
+              targetRatio={aspectRatio}
+              alignment={expandAlignment}
+              onChangeAlignment={setExpandAlignment}
+            />
           ) : (
             <div className="max-w-lg text-center">
-              <h2 className="text-lg font-medium text-[#ededed]">{app.name}</h2>
-              <p className="mt-1.5 text-xs text-[#85858b]">{app.tagline}</p>
+              <h2 className="text-lg font-medium text-[var(--ink-1)]">{app.name}</h2>
+              <p className="mt-1.5 text-xs text-[var(--ink-3)]">{app.tagline}</p>
               <div className="mt-6 grid grid-cols-1 gap-3 text-left sm:grid-cols-3">
                 {app.guideSteps.map((step, i) => (
                   <div
                     key={i}
-                    className="rounded-xl border border-white/[0.08] bg-[#141415] p-3.5 text-xs"
+                    className="rounded-xl border border-[var(--border)] bg-[var(--bg)] p-3.5 text-xs"
                   >
-                    <div className="font-mono text-[#85858b]">0{i + 1}</div>
-                    <div className="mt-1.5 leading-relaxed text-[#a1a1a6]">{step}</div>
+                    <div className="font-mono text-[var(--ink-3)]">0{i + 1}</div>
+                    <div className="mt-1.5 leading-relaxed text-[var(--ink-2)]">{step}</div>
                   </div>
                 ))}
               </div>
@@ -872,36 +1785,43 @@ export default function SingleAppWorkbenchPage() {
         </section>
 
         {/* Right History Rail */}
-        <aside className="flex w-full shrink-0 flex-col border-t border-white/[0.08] bg-[#141415] lg:w-[264px] lg:border-l lg:border-t-0">
-          <div className="border-b border-white/[0.08] px-4 py-3.5">
+        <aside className="flex w-full shrink-0 flex-col border-t border-[var(--border)] bg-[var(--bg)] lg:w-[264px] lg:border-l lg:border-t-0">
+          <div className="border-b border-[var(--border)] px-4 py-3.5">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-[#ededed]">生成记录</span>
-              <Info className="h-3.5 w-3.5 text-[#85858b]" strokeWidth={1.5} />
+              <span className="text-xs font-medium text-[var(--ink-1)]">任务记录</span>
+              <button
+                onClick={handleResetTask}
+                className="flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--panel-2)] px-2 py-1 text-[11px] text-[var(--ink-1)] hover:bg-[var(--panel-3)]"
+              >
+                <Plus className="h-3 w-3" />
+                <span>新建任务</span>
+              </button>
             </div>
-            <p className="mt-1 text-[11px] text-[#85858b]">成功永久保留 · 进行中 24h</p>
+            <p className="mt-1 flex items-center gap-1 text-[11px] text-[var(--ink-3)]">
+              <Info className="h-3 w-3 shrink-0" /> 成功永久保留 · 进行中 24h
+            </p>
           </div>
           <div className="flex-1 space-y-2.5 overflow-y-auto p-3.5">
             {appTasks.length === 0 ? (
-              <div className="py-12 text-center text-xs text-[#85858b]">暂无记录</div>
+              <div className="py-12 text-center text-xs text-[var(--ink-3)]">生成后，这里会出现任务</div>
             ) : (
               appTasks.map((t) => (
                 <button
                   key={t.id}
                   onClick={() => {
                     if (t.outputUrl) {
-                      setResults([
-                        { url: t.outputUrl, mediaType: t.outputMediaType || "image" },
-                      ]);
+                      setResults([{ url: t.outputUrl, mediaType: t.outputMediaType || "image" }]);
+                      setResultNote(t.outputText || null);
                     }
                   }}
-                  className="w-full overflow-hidden rounded-lg border border-white/[0.08] bg-[#19191b] text-left transition-colors duration-150 hover:border-white/[0.18]"
+                  className="w-full overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--panel-2)] text-left transition-colors hover:border-[var(--border-strong)]"
                 >
                   {t.outputUrl && t.outputMediaType !== "video" && (
                     <img src={t.outputUrl} alt={t.appName} className="h-24 w-full object-cover" />
                   )}
                   <div className="p-2.5">
-                    <div className="line-clamp-1 text-xs text-[#ededed]">{t.prompt}</div>
-                    <div className="mt-1 font-mono text-[11px] text-[#85858b] tabular-nums">
+                    <div className="line-clamp-1 text-xs text-[var(--ink-1)]">{t.prompt}</div>
+                    <div className="mt-1 font-mono text-[11px] text-[var(--ink-3)] tabular-nums">
                       {new Date(t.createdAt).toLocaleTimeString()} · {t.providerLabel || t.providerMode}
                     </div>
                   </div>
@@ -911,6 +1831,28 @@ export default function SingleAppWorkbenchPage() {
           </div>
         </aside>
       </div>
+
+      <MediaPickerModal
+        open={pickerTarget !== null}
+        initialTab={
+          pickerTarget === "primary" &&
+          (app.slug === "poster-remake" || app.slug === "video-remake")
+            ? "templates"
+            : "products"
+        }
+        allowTemplates={app.slug === "poster-remake" || app.slug === "video-remake"}
+        onClose={() => setPickerTarget(null)}
+        onSelect={(picked) => {
+          if (pickerTarget === "primary") {
+            setRefImage(picked.url || null);
+          } else {
+            setSecondaryImage(picked.url || null);
+          }
+          if (picked.description && !prompt.trim()) {
+            setPrompt(picked.description);
+          }
+        }}
+      />
     </AppShell>
   );
 }

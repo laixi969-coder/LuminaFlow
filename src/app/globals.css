@@ -1,20 +1,53 @@
+/* finesse · E:darkroom-cinema · C:obsidian-amber-teal · T:geometric-sans-mono · L:sidebar-bento-canvas · A:feedback-liveness */
 @import "tailwindcss";
 @import "@xyflow/react/dist/style.css";
 
 :root {
-  --lf-deep: #0f0f10;
-  --lf-bg: #141415;
-  --lf-card: #19191b;
-  --lf-raised: #232325;
-  --lf-hairline: rgba(237, 237, 237, 0.08);
-  --lf-hairline-strong: rgba(237, 237, 237, 0.14);
-  --lf-text: #ededed;
-  --lf-text-secondary: #a1a1a6;
-  --lf-text-muted: #85858b;
-  --lf-accent: #3b82f6;
-  --lf-positive: #4cc38a;
-  --lf-negative: #e5484d;
-  --lf-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  /* Product Substrate — Obsidian Darkroom Ramp (cool-obsidian tinted dark, steps UP in lightness) */
+  --page: #0a0b0e;
+  --rail: #0d0f14;
+  --bg: #12151c;
+  --panel-2: #191d26;
+  --panel-3: #222734;
+  --border: rgba(232, 236, 244, 0.08);
+  --border-strong: rgba(232, 236, 244, 0.16);
+
+  /* Ink — AA contrast verified against --bg (#12151c) */
+  --ink-1: #eef0f6;
+  --ink-2: #b4bac8;
+  --ink-3: #8c93a6; /* 5.3:1 on #12151c, 4.7:1 on #191d26 */
+
+  /* Brand Accent (Warm Tungsten Amber) + Partner Agent-Auto (Steel Teal) */
+  --accent: #e5a03b;
+  --accent-hover: #f0b052;
+  --accent-soft: rgba(229, 160, 59, 0.13);
+  --on-accent: #141008;
+  --glow: rgba(229, 160, 59, 0.28);
+
+  /* AI Console Semantic Pair: --needs (human attention) louder than --auto (agent handled) */
+  --needs: #e5a03b;
+  --needs-soft: rgba(229, 160, 59, 0.14);
+  --auto: #2fd3c5;
+  --auto-soft: rgba(47, 211, 197, 0.12);
+
+  /* Functional Semantics */
+  --up: #3fcb86;
+  --up-soft: rgba(63, 203, 134, 0.12);
+  --down: #f0645a;
+  --down-soft: rgba(240, 100, 90, 0.12);
+  --warn: #e5a03b;
+
+  /* Elevation & Radius */
+  --r-sm: 10px;
+  --r: 14px;
+  --r-lg: 20px;
+  --shadow: 0 1px 3px rgba(4, 6, 12, 0.36), inset 0 1px 0 rgba(238, 240, 246, 0.04);
+  --shadow-lg: 0 32px 72px -32px rgba(2, 4, 10, 0.78), inset 0 1px 0 rgba(238, 240, 246, 0.06);
+
+  /* Typography & Motion */
+  --font-sans: "HarmonyOS Sans SC", "PingFang SC", "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", "SFMono-Regular", ui-monospace, Menlo, Monaco, Consolas, monospace;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 * {
@@ -25,15 +58,93 @@ html,
 body {
   margin: 0;
   padding: 0;
-  background-color: var(--lf-bg);
-  color: var(--lf-text);
-  font-family: "HarmonyOS Sans SC", "PingFang SC", "Geist", "Inter", system-ui, -apple-system, sans-serif;
+  overflow-x: clip;
+  background-color: var(--page);
+  color: var(--ink-1);
+  font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   color-scheme: dark;
+}
+
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+}
+
+p {
+  text-wrap: pretty;
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+/* Focus-visible universal accessibility ring */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--page), 0 0 0 4px var(--accent);
+}
+
+/* Finesse Studio Card Surface */
+.lf-surface {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+}
+
+.lf-surface-interactive {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  transition: border-color 180ms var(--ease-out), background-color 180ms var(--ease-out), transform 180ms var(--ease-out);
+}
+
+.lf-surface-interactive:hover {
+  border-color: var(--border-strong);
+  background: var(--panel-2);
+}
+
+/* Primary Studio CTA */
+.lf-btn-primary {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+  box-shadow: 0 8px 22px -10px var(--glow), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  transition: background-color 150ms var(--ease-out), transform 120ms var(--ease-out), opacity 150ms var(--ease-out);
+}
+
+.lf-btn-primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.lf-btn-primary:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.lf-btn-primary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Subtle top rim glow reserved exclusively for Hero Composer */
+.lf-composer-shell {
+  background:
+    radial-gradient(460px 180px at 88% -20%, rgba(229, 160, 59, 0.11), transparent 70%),
+    var(--bg);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-lg);
+  transition: border-color 180ms var(--ease-out), box-shadow 180ms var(--ease-out);
+}
+
+.lf-composer-shell:focus-within {
+  border-color: rgba(229, 160, 59, 0.42);
+  box-shadow: var(--shadow-lg), 0 0 0 3px var(--accent-soft);
 }
 
 /* Keycap signature */
@@ -44,13 +155,66 @@ body {
   min-width: 20px;
   height: 20px;
   padding: 0 5px;
-  border-radius: 4px;
-  border: 1px solid rgba(237, 237, 237, 0.12);
-  background: #1d1d20;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  border-radius: 5px;
+  border: 1px solid var(--border-strong);
+  background: var(--panel-2);
+  font-family: var(--font-mono);
   font-size: 11px;
   line-height: 1;
-  color: var(--lf-text-secondary);
+  color: var(--ink-2);
+}
+
+/* Single authorized liveness pulse for active AI runs (ai-console.md §10) */
+@keyframes lf-liveness {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.38;
+  }
+}
+
+.lf-live-dot {
+  animation: lf-liveness 1.6s ease-in-out infinite;
+}
+
+@keyframes lf-panel-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.lf-enter {
+  animation: lf-panel-enter 240ms var(--ease-out) both;
+}
+
+/* Skeleton shimmer-free pulse */
+.lf-skeleton {
+  background: linear-gradient(90deg, var(--panel-2) 0%, var(--panel-3) 50%, var(--panel-2) 100%);
+  background-size: 200% 100%;
+  border-radius: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lf-live-dot {
+    animation: none;
+    opacity: 0.72;
+  }
+  .lf-enter {
+    animation: none;
+  }
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
 }
 
 /* Custom quiet scrollbar */
@@ -64,45 +228,45 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(237, 237, 237, 0.12);
+  background: rgba(232, 236, 244, 0.12);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(237, 237, 237, 0.22);
+  background: rgba(232, 236, 244, 0.24);
 }
 
 /* React Flow Darkroom Theme */
 .react-flow {
-  background-color: var(--lf-deep);
+  background-color: var(--page);
 }
 
 .react-flow__background {
-  background-color: var(--lf-deep);
+  background-color: var(--page);
 }
 
 .react-flow__edge-path {
-  stroke: rgba(237, 237, 237, 0.24);
-  stroke-width: 1.5;
+  stroke: rgba(232, 236, 244, 0.24);
+  stroke-width: 1.6;
 }
 
 .react-flow__edge.selected .react-flow__edge-path,
 .react-flow__edge:hover .react-flow__edge-path {
-  stroke: var(--lf-accent);
-  stroke-width: 2;
+  stroke: var(--accent);
+  stroke-width: 2.2;
 }
 
 .react-flow__handle {
-  width: 9px;
-  height: 9px;
-  background: var(--lf-card);
-  border: 1.5px solid var(--lf-accent);
+  width: 10px;
+  height: 10px;
+  background: var(--bg);
+  border: 1.75px solid var(--accent);
 }
 
 .react-flow__minimap {
-  background-color: #141415 !important;
-  border: 1px solid rgba(237, 237, 237, 0.08);
-  border-radius: 8px;
+  background-color: var(--bg) !important;
+  border: 1px solid var(--border) !important;
+  border-radius: 10px;
   overflow: hidden;
 }
 
