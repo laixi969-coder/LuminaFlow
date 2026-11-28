@@ -1,0 +1,840 @@
+import crypto from "node:crypto";
+import type {
+  ExternalPollRef,
+  ImageProviderProtocol,
+  VideoProviderProtocol,
+} from "@/types/studio";
+import { DEFAULT_COMFYUI_WORKFLOW } from "@/data/models";
+
+export interface MediaAdapterResult {
+  status: "succeeded" | "running";
+  providerMode: "live";
+  providerLabel: string;
+  outputUrl?: string;
+  outputs?: string[];
+  outputMediaType: "image" | "video";
+  note: string;
+  externalPoll?: ExternalPollRef;
+}
+
+const BLOCKED_HOSTS = new Set([
+  "169.254.169.254",
+  "metadata.google.internal",
+  "metadata.goog",
+]);
+
+/**
+ * SSRF & protocol guard for outbound server-side fetches.
+ */
+export function assertSafeUrl(
+  rawUrl: string,
+  options: {
+    allowLocalhost?: boolean;
+    allowedHostSuffixes?: string[];
+    expectedOrigin?: string;
+  } = {}
+): URL {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error(`无效的目标 URL: ${rawUrl}`);
+  }
+
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    throw new Error(`不允许的协议: ${parsed.protocol}`);
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  if (BLOCKED_HOSTS.has(host) || host.startsWith("169.254.") || host.startsWith("fe80:")) {
+    throw new Error("禁止访问云元数据或链路本地地址");
+  }
+
+  const isLocal =
+    host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
+  if (isLocal && !options.allowLocalhost) {
+    throw new Error("当前通道不允许访问本地回环地址");
+  }
+
+  if (options.allowedHostSuffixes && options.allowedHostSuffixes.length > 0) {
+    if (parsed.protocol !== "https:") {
+      throw new Error("远程 API 轮询 URL 必须使用 HTTPS");
+    }
+    const matched = options.allowedHostSuffixes.some(
+      (suffix) => host === suffix || host.endsWith(`.${suffix}`)
+    );
+    if (!matched) {
+      throw new Error(`轮询域名不在允许白名单内: ${host}`);
+    }
+  }
+
+  if (options.expectedOrigin) {
+    const expected = new URL(options.expectedOrigin);
+    if (parsed.origin !== expected.origin) {
+      throw new Error(`轮询地址与配置的端点域不一致: ${parsed.origin}`);
+    }
+  }
+
+  return parsed;
+}
+
+export async function fetchWithTimeout(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs = 30000
+): Promise<Response> {
+  return fetch(url, {
+    ...init,
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+}
+
+/**
+ * Generate official Kling AI HS256 JWT from Access Key (AK) & Secret Key (SK).
+ * If secretKey is omitted, assumes accessKey is already a Bearer token / proxy key.
+ */
+export function buildKlingBearerToken(accessKey: string, secretKey?: string): string {
+  const ak = accessKey.trim();
+  const sk = (secretKey || "").trim();
+  if (!sk) return ak;
+
+  const b64url = (input: Buffer | string) =>
+    Buffer.from(input)
+      .toString("base64")
+      .replace(/=/g, "")
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_");
+
+  const now = Math.floor(Date.now() / 1000);
+  const header = b64url(JSON.stringify({ alg: "HS256", typ: "JWT" }));
+  const payload = b64url(JSON.stringify({ iss: ak, exp: now + 1800, nbf: now - 5 }));
+  const sig = b64url(
+    crypto.createHmac("sha256", sk).update(`${header}.${payload}`).digest()
+  );
+  return `${header}.${payload}.${sig}`;
+}
+
+/**
+ * Kling official API requires raw base64 WITHOUT `data:image/...;base64,` prefix,
+ * or a plain public HTTP(S) image URL.
+ */
+function normalizeKlingImageInput(imageInput: string): string {
+  return imageInput.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, "").trim();
+}
+
+function mapAspectToDimensions(aspectRatio: string): {
+  width: number;
+  height: number;
+  falSize: string;
+  openaiSize: string;
+} {
+  switch (aspectRatio) {
+    case "16:9":
+      return { width: 1344, height: 768, falSize: "landscape_16_9", openaiSize: "1536x1024" };
+    case "9:16":
+      return { width: 768, height: 1344, falSize: "portrait_16_9", openaiSize: "1024x1536" };
+    case "3:4":
+      return { width: 896, height: 1152, falSize: "portrait_4_3", openaiSize: "1024x1536" };
+    case "1:1":
+    default:
+      return { width: 1024, height: 1024, falSize: "square_hd", openaiSize: "1024x1024" };
+  }
+}
+
+async function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function sanitizeSafeId(id: string, label: string): string {
+  const clean = id.trim();
+  if (!/^[a-zA-Z0-9._-]{1,128}$/.test(clean)) {
+    throw new Error(`非法的 ${label}`);
+  }
+  return clean;
+}
+
+/**
+ * Recursively substitutes placeholder tokens inside a parsed ComfyUI workflow object
+ * without risking JSON syntax corruption from newlines or quotes in prompts.
+ */
+function substituteComfyTokens(
+  value: unknown,
+  tokens: { prompt: string; seed: number; width: number; height: number }
+): { value: unknown; replacedPrompt: boolean } {
+  if (typeof value === "string") {
+    if (value === "{{SEED}}") return { value: tokens.seed, replacedPrompt: false };
+    if (value === "{{WIDTH}}") return { value: tokens.width, replacedPrompt: false };
+    if (value === "{{HEIGHT}}") return { value: tokens.height, replacedPrompt: false };
+    if (value.includes("{{PROMPT}}")) {
+      return {
+        value: value.split("{{PROMPT}}").join(tokens.prompt),
+        replacedPrompt: true,
+      };
+    }
+    return { value, replacedPrompt: false };
+  }
+  if (Array.isArray(value)) {
+    let replacedPrompt = false;
+    const next = value.map((item) => {
+      const res = substituteComfyTokens(item, tokens);
+      if (res.replacedPrompt) replacedPrompt = true;
+      return res.value;
+    });
+    return { value: next, replacedPrompt };
+  }
+  if (value && typeof value === "object") {
+    let replacedPrompt = false;
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      const res = substituteComfyTokens(v, tokens);
+      if (res.replacedPrompt) replacedPrompt = true;
+      out[k] = res.value;
+    }
+    return { value: out, replacedPrompt };
+  }
+  return { value, replacedPrompt: false };
+}
+
+// =====================================================================
+// 1. KLING AI OFFICIAL ADAPTER (可灵官方 API — JWT HS256 + 异步轮询)
+// =====================================================================
+export async function runKlingAdapter(params: {
+  kind: "image" | "video";
+  baseUrl: string;
+  accessKey: string;
+  secretKey?: string;
+  model: string;
+  prompt: string;
+  aspectRatio: string;
+  duration?: string;
+  mode?: "std" | "pro";
+  referenceImageUrl?: string;
+  count?: number;
+}): Promise<MediaAdapterResult> {
+  const base = (params.baseUrl || "https://api-singapore.klingai.com").replace(/\/+$/, "");
+  assertSafeUrl(base, { allowLocalhost: false });
+  const token = buildKlingBearerToken(params.accessKey, params.secretKey);
+  const headers = {
+    "Content-Type": "application/json",
+    Authorization: `Bearer ${token}`,
+  };
+
+  const isI2V = params.kind === "video" && Boolean(params.referenceImageUrl);
+  const endpoint =
+    params.kind === "image"
+      ? `${base}/v1/images/generations`
+      : isI2V
+        ? `${base}/v1/videos/image2video`
+        : `${base}/v1/videos/text2video`;
+
+  const klingImage = params.referenceImageUrl
+    ? normalizeKlingImageInput(params.referenceImageUrl)
+    : undefined;
+
+  const body =
+    params.kind === "image"
+      ? {
+          model_name: params.model || "kling-v2-1",
+          prompt: params.prompt,
+          aspect_ratio: params.aspectRatio || "3:4",
+          n: Math.min(Math.max(params.count || 1, 1), 4),
+          ...(klingImage ? { image: klingImage } : {}),
+        }
+      : isI2V
+        ? {
+            model_name: params.model || "kling-v2-6",
+            image: klingImage,
+            prompt: params.prompt,
+            mode: params.mode || "std",
+            duration: (params.duration || "5").replace(/s$/i, ""),
+            cfg_scale: 0.5,
+          }
+        : {
+            model_name: params.model || "kling-v2-6",
+            prompt: params.prompt,
+            mode: params.mode || "std",
+            duration: (params.duration || "5").replace(/s$/i, ""),
+            aspect_ratio: params.aspectRatio || "16:9",
+            cfg_scale: 0.5,
+          };
+
+  const submitRes = await fetchWithTimeout(
+    endpoint,
+    { method: "POST", headers, body: JSON.stringify(body) },
+    30000
+  );
+  if (!submitRes.ok) {
+    const errText = await submitRes.text();
+    throw new Error(`可灵 Kling 提交失败 (${submitRes.status}): ${errText.slice(0, 220)}`);
+  }
+  const submitJson = await submitRes.json();
+  const rawTaskId: string = submitJson?.data?.task_id || submitJson?.task_id || "";
+  if (!rawTaskId) {
+    throw new Error(`可灵 Kling 未返回 task_id: ${JSON.stringify(submitJson).slice(0, 180)}`);
+  }
+  const taskId = sanitizeSafeId(rawTaskId, "Kling task_id");
+  const pollUrl = `${endpoint}/${taskId}`;
+
+  const maxAttempts = params.kind === "image" ? 6 : 2;
+  for (let i = 0; i < maxAttempts; i++) {
+    await sleep(2000);
+    const poll = await pollKlingTask({
+      pollUrl,
+      expectedOrigin: base,
+      accessKey: params.accessKey,
+      secretKey: params.secretKey,
+      kind: params.kind,
+    });
+    if (poll.status === "succeeded") return poll;
+  }
+
+  return {
+    status: "running",
+    providerMode: "live",
+    providerLabel: `Kling · ${params.model}`,
+    outputMediaType: params.kind,
+    note: `可灵任务已提交（ID: ${taskId}），云端渲染中，系统将自动轮询成片`,
+    externalPoll: {
+      protocol: "kling",
+      taskId,
+      statusUrl: pollUrl,
+      baseUrl: base,
+      kind: params.kind,
+      videoMode: isI2V ? "image2video" : "text2video",
+    },
+  };
+}
+
+export async function pollKlingTask(params: {
+  pollUrl: string;
+  expectedOrigin: string;
+  accessKey: string;
+  secretKey?: string;
+  kind: "image" | "video";
+}): Promise<MediaAdapterResult> {
+  assertSafeUrl(params.pollUrl, {
+    allowLocalhost: false,
+    expectedOrigin: params.expectedOrigin,
+  });
+  const token = buildKlingBearerToken(params.accessKey, params.secretKey);
+  const res = await fetchWithTimeout(
+    params.pollUrl,
+    { headers: { Authorization: `Bearer ${token}` } },
+    20000
+  );
+  if (!res.ok) {
+    throw new Error(`可灵状态查询失败 (${res.status})`);
+  }
+  const json = await res.json();
+  const taskStatus = json?.data?.task_status || json?.task_status;
+  if (taskStatus === "failed") {
+    throw new Error(`可灵任务失败: ${json?.data?.task_status_msg || "未知原因"}`);
+  }
+  if (taskStatus === "succeed" || taskStatus === "succeeded") {
+    const result = json?.data?.task_result;
+    if (params.kind === "image") {
+      const urls: string[] = (result?.images || [])
+        .map((img: { url: string }) => img.url)
+        .filter(Boolean);
+      return {
+        status: "succeeded",
+        providerMode: "live",
+        providerLabel: "Kling 官方",
+        outputUrl: urls[0],
+        outputs: urls,
+        outputMediaType: "image",
+        note: "可灵 Kling 图像渲染完成",
+      };
+    }
+    const videoUrl: string | undefined = result?.videos?.[0]?.url;
+    return {
+      status: "succeeded",
+      providerMode: "live",
+      providerLabel: "Kling 官方",
+      outputUrl: videoUrl,
+      outputs: videoUrl ? [videoUrl] : [],
+      outputMediaType: "video",
+      note: "可灵 Kling 视频渲染完成",
+    };
+  }
+  return {
+    status: "running",
+    providerMode: "live",
+    providerLabel: "Kling 官方",
+    outputMediaType: params.kind,
+    note: `可灵渲染中（状态：${taskStatus || "processing"}）`,
+  };
+}
+
+// =====================================================================
+// 2. JIMENG / VOLCENGINE ARK ADAPTER (即梦 · 火山方舟 Seedream / Seedance)
+// =====================================================================
+export async function runJimengAdapter(params: {
+  kind: "image" | "video";
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  prompt: string;
+  aspectRatio: string;
+  referenceImageUrl?: string;
+}): Promise<MediaAdapterResult> {
+  const base = (params.baseUrl || "https://ark.cn-beijing.volces.com/api/v3").replace(/\/+$/, "");
+  assertSafeUrl(base, { allowLocalhost: false });
+  const headers = {
+    "Content-Type": "application/json",
+    Authorization: `Bearer ${params.apiKey}`,
+  };
+
+  if (params.kind === "image") {
+    const { width, height } = mapAspectToDimensions(params.aspectRatio);
+    const res = await fetchWithTimeout(
+      `${base}/images/generations`,
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          model: params.model || "doubao-seedream-5-0-260128",
+          prompt: params.prompt,
+          size: `${width}x${height}`,
+          response_format: "url",
+          watermark: false,
+          ...(params.referenceImageUrl ? { image: params.referenceImageUrl } : {}),
+        }),
+      },
+      60000
+    );
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error(`即梦 Seedream 生图失败 (${res.status}): ${errText.slice(0, 220)}`);
+    }
+    const json = await res.json();
+    const urls: string[] = (json?.data || [])
+      .map((item: { url?: string; b64_json?: string }) =>
+        item.url ? item.url : item.b64_json ? `data:image/png;base64,${item.b64_json}` : ""
+      )
+      .filter(Boolean);
+
+    return {
+      status: "succeeded",
+      providerMode: "live",
+      providerLabel: `即梦 · ${params.model}`,
+      outputUrl: urls[0],
+      outputs: urls,
+      outputMediaType: "image",
+      note: `即梦 Seedream（${params.model}）出图完成`,
+    };
+  }
+
+  const content: Array<Record<string, unknown>> = [
+    { type: "text", text: `${params.prompt} --ratio ${params.aspectRatio || "16:9"}` },
+  ];
+  if (params.referenceImageUrl) {
+    content.push({
+      type: "image_url",
+      image_url: { url: params.referenceImageUrl },
+    });
+  }
+
+  const submitRes = await fetchWithTimeout(
+    `${base}/contents/generations/tasks`,
+    {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        model: params.model || "doubao-seedance-2-0-260128",
+        content,
+      }),
+    },
+    30000
+  );
+  if (!submitRes.ok) {
+    const errText = await submitRes.text();
+    throw new Error(`即梦 Seedance 创建任务失败 (${submitRes.status}): ${errText.slice(0, 220)}`);
+  }
+  const submitJson = await submitRes.json();
+  const rawTaskId: string = submitJson?.id || submitJson?.task_id || "";
+  if (!rawTaskId) {
+    throw new Error(`即梦 Seedance 未返回任务 ID: ${JSON.stringify(submitJson).slice(0, 180)}`);
+  }
+  const taskId = sanitizeSafeId(rawTaskId, "Jimeng task_id");
+  const pollUrl = `${base}/contents/generations/tasks/${taskId}`;
+
+  for (let i = 0; i < 2; i++) {
+    await sleep(2000);
+    const poll = await pollJimengTask({ pollUrl, expectedOrigin: base, apiKey: params.apiKey });
+    if (poll.status === "succeeded") return poll;
+  }
+
+  return {
+    status: "running",
+    providerMode: "live",
+    providerLabel: `即梦 · ${params.model}`,
+    outputMediaType: "video",
+    note: `即梦 Seedance 任务已入队（ID: ${taskId}），正在自动轮询成片`,
+    externalPoll: {
+      protocol: "jimeng",
+      taskId,
+      statusUrl: pollUrl,
+      baseUrl: base,
+      kind: "video",
+    },
+  };
+}
+
+export async function pollJimengTask(params: {
+  pollUrl: string;
+  expectedOrigin: string;
+  apiKey: string;
+}): Promise<MediaAdapterResult> {
+  assertSafeUrl(params.pollUrl, {
+    allowLocalhost: false,
+    expectedOrigin: params.expectedOrigin,
+  });
+  const res = await fetchWithTimeout(
+    params.pollUrl,
+    { headers: { Authorization: `Bearer ${params.apiKey}` } },
+    20000
+  );
+  if (!res.ok) throw new Error(`即梦任务查询失败 (${res.status})`);
+  const json = await res.json();
+  const st = json?.status;
+  if (st === "failed" || st === "cancelled") {
+    throw new Error(`即梦任务失败: ${json?.error?.message || st}`);
+  }
+  if (st === "succeeded") {
+    const videoUrl = json?.content?.video_url || json?.output?.video_url;
+    return {
+      status: "succeeded",
+      providerMode: "live",
+      providerLabel: "即梦 Seedance",
+      outputUrl: videoUrl,
+      outputs: videoUrl ? [videoUrl] : [],
+      outputMediaType: "video",
+      note: "即梦 Seedance 视频渲染完成",
+    };
+  }
+  return {
+    status: "running",
+    providerMode: "live",
+    providerLabel: "即梦 Seedance",
+    outputMediaType: "video",
+    note: `即梦 Seedance 渲染中（状态：${st || "running"}）`,
+  };
+}
+
+// =====================================================================
+// 3. FAL.AI QUEUE REST ADAPTER (Authorization: Key {FAL_KEY})
+// =====================================================================
+export async function runFalAdapter(params: {
+  kind: "image" | "video";
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  prompt: string;
+  aspectRatio: string;
+  duration?: string;
+  referenceImageUrl?: string;
+  count?: number;
+}): Promise<MediaAdapterResult> {
+  const base = (params.baseUrl || "https://queue.fal.run").replace(/\/+$/, "");
+  assertSafeUrl(base, { allowLocalhost: false, allowedHostSuffixes: ["fal.run", "fal.ai"] });
+  const modelPath = (
+    params.model ||
+    (params.kind === "image"
+      ? "fal-ai/flux-2-pro"
+      : "fal-ai/kling-video/v2.6/pro/text-to-video")
+  )
+    .replace(/^\/+/, "")
+    .replace(/\.\./g, "");
+
+  const { falSize } = mapAspectToDimensions(params.aspectRatio);
+  const headers = {
+    "Content-Type": "application/json",
+    Authorization: `Key ${params.apiKey}`,
+  };
+
+  const payload =
+    params.kind === "image"
+      ? {
+          prompt: params.prompt,
+          image_size: falSize,
+          num_images: Math.min(Math.max(params.count || 1, 1), 4),
+          ...(params.referenceImageUrl ? { image_url: params.referenceImageUrl } : {}),
+        }
+      : {
+          prompt: params.prompt,
+          aspect_ratio: params.aspectRatio || "16:9",
+          duration: (params.duration || "5").replace(/s$/i, ""),
+          ...(params.referenceImageUrl ? { image_url: params.referenceImageUrl } : {}),
+        };
+
+  const submitRes = await fetchWithTimeout(
+    `${base}/${modelPath}`,
+    { method: "POST", headers, body: JSON.stringify(payload) },
+    30000
+  );
+  if (!submitRes.ok) {
+    const errText = await submitRes.text();
+    throw new Error(`Fal.ai 提交失败 (${submitRes.status}): ${errText.slice(0, 220)}`);
+  }
+  const submitJson = await submitRes.json();
+  const statusUrl: string = submitJson.status_url;
+  const responseUrl: string = submitJson.response_url;
+  const requestId: string = submitJson.request_id || "fal-job";
+
+  if (!statusUrl || !responseUrl) {
+    throw new Error("Fal.ai 未返回 status_url / response_url");
+  }
+
+  const maxAttempts = params.kind === "image" ? 10 : 3;
+  for (let i = 0; i < maxAttempts; i++) {
+    await sleep(1800);
+    const poll = await pollFalTask({
+      statusUrl,
+      responseUrl,
+      apiKey: params.apiKey,
+      kind: params.kind,
+      modelLabel: modelPath,
+    });
+    if (poll.status === "succeeded") return poll;
+  }
+
+  return {
+    status: "running",
+    providerMode: "live",
+    providerLabel: `Fal.ai · ${modelPath}`,
+    outputMediaType: params.kind,
+    note: `Fal.ai 队列执行中（Request: ${requestId}），系统将自动拉取结果`,
+    externalPoll: {
+      protocol: "fal",
+      taskId: requestId,
+      statusUrl,
+      responseUrl,
+      kind: params.kind,
+    },
+  };
+}
+
+export async function pollFalTask(params: {
+  statusUrl: string;
+  responseUrl: string;
+  apiKey: string;
+  kind: "image" | "video";
+  modelLabel?: string;
+}): Promise<MediaAdapterResult> {
+  // SSRF Guard: strictly allow fal.run / fal.ai HTTPS origins only
+  assertSafeUrl(params.statusUrl, {
+    allowLocalhost: false,
+    allowedHostSuffixes: ["fal.run", "fal.ai"],
+  });
+  assertSafeUrl(params.responseUrl, {
+    allowLocalhost: false,
+    allowedHostSuffixes: ["fal.run", "fal.ai"],
+  });
+
+  const headers = { Authorization: `Key ${params.apiKey}` };
+  const stRes = await fetchWithTimeout(params.statusUrl, { headers }, 20000);
+  if (!stRes.ok) throw new Error(`Fal.ai 状态查询失败 (${stRes.status})`);
+  const stJson = await stRes.json();
+  if (stJson.status === "FAILED") {
+    throw new Error(`Fal.ai 任务失败: ${stJson.error || "未知错误"}`);
+  }
+  if (stJson.status === "COMPLETED") {
+    const finalRes = await fetchWithTimeout(params.responseUrl, { headers }, 25000);
+    if (!finalRes.ok) throw new Error(`Fal.ai 拉取结果失败 (${finalRes.status})`);
+    const data = await finalRes.json();
+    if (params.kind === "image") {
+      const urls: string[] = (data.images || []).map((x: { url: string }) => x.url).filter(Boolean);
+      return {
+        status: "succeeded",
+        providerMode: "live",
+        providerLabel: `Fal.ai · ${params.modelLabel || "Image"}`,
+        outputUrl: urls[0],
+        outputs: urls,
+        outputMediaType: "image",
+        note: "Fal.ai 图像渲染完成",
+      };
+    }
+    const videoUrl: string | undefined = data.video?.url || data.url;
+    return {
+      status: "succeeded",
+      providerMode: "live",
+      providerLabel: `Fal.ai · ${params.modelLabel || "Video"}`,
+      outputUrl: videoUrl,
+      outputs: videoUrl ? [videoUrl] : [],
+      outputMediaType: "video",
+      note: "Fal.ai 视频渲染完成",
+    };
+  }
+
+  return {
+    status: "running",
+    providerMode: "live",
+    providerLabel: `Fal.ai · ${params.modelLabel || "Queue"}`,
+    outputMediaType: params.kind,
+    note: `Fal.ai 队列状态：${stJson.status || "IN_PROGRESS"}`,
+  };
+}
+
+// =====================================================================
+// 4. COMFYUI LOCAL ADAPTER (http://127.0.0.1:8188 /prompt -> /history -> /view)
+// =====================================================================
+export async function runComfyUIAdapter(params: {
+  kind: "image" | "video";
+  baseUrl: string;
+  workflowJson?: string;
+  prompt: string;
+  aspectRatio: string;
+}): Promise<MediaAdapterResult> {
+  const base = (params.baseUrl || "http://127.0.0.1:8188").replace(/\/+$/, "");
+  assertSafeUrl(base, { allowLocalhost: true });
+  const { width, height } = mapAspectToDimensions(params.aspectRatio);
+  const seed = Math.floor(Math.random() * 2147483647);
+
+  let rawGraph: unknown;
+  try {
+    rawGraph = JSON.parse((params.workflowJson || "").trim() || DEFAULT_COMFYUI_WORKFLOW);
+  } catch {
+    throw new Error("ComfyUI 工作流 JSON 格式无效，请检查「API 配置 → ComfyUI 工作流」");
+  }
+
+  const { value: substituted, replacedPrompt } = substituteComfyTokens(rawGraph, {
+    prompt: params.prompt,
+    seed,
+    width,
+    height,
+  });
+
+  const graph = substituted as Record<string, { class_type?: string; inputs?: Record<string, unknown> }>;
+
+  // Smart fallback injection when user pasted an exported API JSON without {{PROMPT}} tokens
+  if (!replacedPrompt && graph && typeof graph === "object") {
+    let injectedPrompt = false;
+    for (const node of Object.values(graph)) {
+      if (node?.class_type === "CLIPTextEncode" && !injectedPrompt && node.inputs) {
+        node.inputs.text = params.prompt;
+        injectedPrompt = true;
+      }
+      if (node?.class_type === "KSampler" && node.inputs && typeof node.inputs.seed === "number") {
+        node.inputs.seed = seed;
+      }
+      if (node?.class_type === "EmptyLatentImage" && node.inputs) {
+        node.inputs.width = width;
+        node.inputs.height = height;
+      }
+    }
+  }
+
+  const submitRes = await fetchWithTimeout(
+    `${base}/prompt`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt: graph, client_id: `luminaflow-${Date.now()}` }),
+    },
+    20000
+  );
+  if (!submitRes.ok) {
+    const errText = await submitRes.text();
+    throw new Error(`本地 ComfyUI 提交失败 (${submitRes.status}): ${errText.slice(0, 200)}`);
+  }
+  const submitJson = await submitRes.json();
+  const promptId = sanitizeSafeId(String(submitJson.prompt_id || ""), "ComfyUI prompt_id");
+
+  for (let i = 0; i < 12; i++) {
+    await sleep(1500);
+    const poll = await pollComfyUITask({ baseUrl: base, promptId, kind: params.kind });
+    if (poll.status === "succeeded") return poll;
+  }
+
+  return {
+    status: "running",
+    providerMode: "live",
+    providerLabel: "ComfyUI 本地",
+    outputMediaType: params.kind,
+    note: `ComfyUI 任务已入队（prompt_id: ${promptId}），本地 GPU 渲染中`,
+    externalPoll: {
+      protocol: "comfyui",
+      taskId: promptId,
+      baseUrl: base,
+      kind: params.kind,
+    },
+  };
+}
+
+export async function pollComfyUITask(params: {
+  baseUrl: string;
+  promptId: string;
+  kind: "image" | "video";
+}): Promise<MediaAdapterResult> {
+  const base = params.baseUrl.replace(/\/+$/, "");
+  assertSafeUrl(base, { allowLocalhost: true });
+  const safeId = sanitizeSafeId(params.promptId, "ComfyUI prompt_id");
+
+  const res = await fetchWithTimeout(`${base}/history/${safeId}`, {}, 15000);
+  if (!res.ok) throw new Error(`ComfyUI /history 查询失败 (${res.status})`);
+  const history = await res.json();
+  const entry = history?.[safeId];
+  if (!entry) {
+    return {
+      status: "running",
+      providerMode: "live",
+      providerLabel: "ComfyUI 本地",
+      outputMediaType: params.kind,
+      note: "ComfyUI 本地队列计算中",
+    };
+  }
+
+  const urls: string[] = [];
+  let detectedType: "image" | "video" = params.kind;
+  for (const nodeOut of Object.values(entry.outputs || {}) as Array<{
+    images?: Array<{ filename: string; subfolder?: string; type?: string }>;
+    gifs?: Array<{ filename: string; subfolder?: string; type?: string }>;
+  }>) {
+    const list = [...(nodeOut.images || []), ...(nodeOut.gifs || [])];
+    for (const file of list) {
+      if (/\.(mp4|webm|mov)$/i.test(file.filename)) detectedType = "video";
+      const qs = new URLSearchParams({
+        filename: file.filename,
+        subfolder: file.subfolder || "",
+        type: file.type || "output",
+      });
+      urls.push(`${base}/view?${qs.toString()}`);
+    }
+  }
+
+  if (urls.length > 0 || entry.status?.completed) {
+    return {
+      status: "succeeded",
+      providerMode: "live",
+      providerLabel: "ComfyUI 本地",
+      outputUrl: urls[0],
+      outputs: urls,
+      outputMediaType: detectedType,
+      note: "本地 ComfyUI 工作流渲染完成",
+    };
+  }
+
+  return {
+    status: "running",
+    providerMode: "live",
+    providerLabel: "ComfyUI 本地",
+    outputMediaType: params.kind,
+    note: "ComfyUI 渲染中",
+  };
+}
+
+export function isMediaProtocolConfigured(params: {
+  protocol: ImageProviderProtocol | VideoProviderProtocol;
+  apiKey?: string;
+  baseUrl?: string;
+  comfyBaseUrl?: string;
+}): boolean {
+  if (params.protocol === "comfyui") {
+    return Boolean((params.comfyBaseUrl || params.baseUrl || "").trim());
+  }
+  if (params.protocol === "custom-http") {
+    return Boolean(params.apiKey?.trim() && params.baseUrl?.trim());
+  }
+  return Boolean(params.apiKey?.trim());
+}

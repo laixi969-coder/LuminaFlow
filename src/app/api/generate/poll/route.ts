@@ -1,0 +1,86 @@
+import { NextResponse } from "next/server";
+import { resolveProviders } from "@/lib/providers";
+import {
+  pollComfyUITask,
+  pollFalTask,
+  pollJimengTask,
+  pollKlingTask,
+} from "@/lib/providers/mediaAdapters";
+import type { ApiProviderConfig, ExternalPollRef } from "@/types/studio";
+
+export async function POST(req: Request) {
+  try {
+    const body = (await req.json()) as {
+      externalPoll: ExternalPollRef;
+      apiConfig?: Partial<ApiProviderConfig>;
+    };
+    const providers = resolveProviders(body.apiConfig);
+    const ref = body.externalPoll;
+
+    if (!ref?.protocol || !ref?.taskId) {
+      return NextResponse.json({ error: "缺少轮询任务凭证" }, { status: 400 });
+    }
+
+    if (ref.protocol === "kling") {
+      const creds = ref.kind === "video" ? providers.video : providers.image;
+      const expectedOrigin = creds.baseUrl || "https://api-singapore.klingai.com";
+      const result = await pollKlingTask({
+        pollUrl:
+          ref.statusUrl ||
+          `${expectedOrigin}/v1/${
+            ref.kind === "image"
+              ? "images/generations"
+              : `videos/${ref.videoMode || "text2video"}`
+          }/${encodeURIComponent(ref.taskId)}`,
+        expectedOrigin,
+        accessKey: creds.apiKey,
+        secretKey: creds.secretKey,
+        kind: ref.kind,
+      });
+      return NextResponse.json(result);
+    }
+
+    if (ref.protocol === "jimeng") {
+      const creds = ref.kind === "video" ? providers.video : providers.image;
+      const expectedOrigin = creds.baseUrl || "https://ark.cn-beijing.volces.com/api/v3";
+      const result = await pollJimengTask({
+        pollUrl:
+          ref.statusUrl ||
+          `${expectedOrigin}/contents/generations/tasks/${encodeURIComponent(ref.taskId)}`,
+        expectedOrigin,
+        apiKey: creds.apiKey,
+      });
+      return NextResponse.json(result);
+    }
+
+    if (ref.protocol === "fal") {
+      const creds = ref.kind === "video" ? providers.video : providers.image;
+      if (!ref.statusUrl || !ref.responseUrl) {
+        return NextResponse.json({ error: "缺少 Fal.ai statusUrl/responseUrl" }, { status: 400 });
+      }
+      const result = await pollFalTask({
+        statusUrl: ref.statusUrl,
+        responseUrl: ref.responseUrl,
+        apiKey: creds.apiKey,
+        kind: ref.kind,
+      });
+      return NextResponse.json(result);
+    }
+
+    if (ref.protocol === "comfyui") {
+      const result = await pollComfyUITask({
+        baseUrl: providers.comfy.baseUrl,
+        promptId: ref.taskId,
+        kind: ref.kind,
+      });
+      return NextResponse.json(result);
+    }
+
+    return NextResponse.json({ error: `不支持轮询协议：${ref.protocol}` }, { status: 400 });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "轮询查询异常" },
+      { status: 500 }
+    );
+  }
+}

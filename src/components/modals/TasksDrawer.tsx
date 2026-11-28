@@ -1,0 +1,140 @@
+"use client";
+
+import React, { useState } from "react";
+import { CheckCircle2, Clock, RefreshCw, X, XCircle } from "lucide-react";
+import { useStudioStore } from "@/store/useStudioStore";
+import type { GenerationTask } from "@/types/studio";
+
+export function TasksDrawer() {
+  const { tasksDrawerOpen, setTasksDrawerOpen, tasks, updateTask, addAsset, apiConfig } =
+    useStudioStore();
+  const [pollingId, setPollingId] = useState<string | null>(null);
+
+  if (!tasksDrawerOpen) return null;
+
+  const handlePollTask = async (task: GenerationTask) => {
+    if (!task.externalPoll) return;
+    setPollingId(task.id);
+    try {
+      const res = await fetch("/api/generate/poll", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ externalPoll: task.externalPoll, apiConfig }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        updateTask(task.id, { status: "failed", error: data.error || "轮询失败" });
+      } else if (data.status === "succeeded") {
+        updateTask(task.id, {
+          status: "succeeded",
+          outputUrl: data.outputUrl,
+          outputMediaType: data.outputMediaType,
+          outputText: data.note,
+        });
+        if (data.outputUrl) {
+          addAsset({
+            name: `${task.appName} · 异步成片`,
+            type: data.outputMediaType === "video" ? "video" : "image",
+            url: data.outputUrl,
+            source: task.providerLabel || "Live API",
+          });
+        }
+      } else {
+        updateTask(task.id, { outputText: data.note });
+      }
+    } finally {
+      setPollingId(null);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-[2px]">
+      <div className="flex h-full w-full max-w-md flex-col border-l border-white/[0.08] bg-[#141415]">
+        <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-4">
+          <div>
+            <h2 className="text-sm font-medium text-[#ededed]">生成任务队列</h2>
+            <p className="mt-0.5 text-xs text-[#85858b]">
+              成功永久保留 · 进行中 24h · 失败 30 天
+            </p>
+          </div>
+          <button
+            onClick={() => setTasksDrawerOpen(false)}
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-[#85858b] hover:bg-[#232325] hover:text-[#ededed]"
+          >
+            <X className="h-4 w-4" strokeWidth={1.5} />
+          </button>
+        </div>
+
+        <div className="flex-1 space-y-3 overflow-y-auto p-4">
+          {tasks.length === 0 ? (
+            <div className="flex h-48 items-center justify-center rounded-xl border border-dashed border-white/[0.08] text-xs text-[#85858b]">
+              暂无生成任务
+            </div>
+          ) : (
+            tasks.map((task) => (
+              <div
+                key={task.id}
+                className="rounded-xl border border-white/[0.08] bg-[#19191b] p-4"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    {task.status === "succeeded" ? (
+                      <CheckCircle2 className="h-4 w-4 text-[#4cc38a]" strokeWidth={1.5} />
+                    ) : task.status === "failed" ? (
+                      <XCircle className="h-4 w-4 text-[#e5484d]" strokeWidth={1.5} />
+                    ) : (
+                      <Clock className="h-4 w-4 text-[#3b82f6]" strokeWidth={1.5} />
+                    )}
+                    <span className="text-xs font-medium text-[#ededed]">{task.appName}</span>
+                    <span className="font-mono text-[11px] text-[#85858b]">
+                      {task.providerLabel || (task.providerMode === "live" ? "Live" : "Demo")}
+                    </span>
+                  </div>
+                  <span className="font-mono text-xs text-[#85858b] tabular-nums">
+                    -{task.creditsUsed}
+                  </span>
+                </div>
+
+                <p className="mt-2 line-clamp-2 text-xs text-[#a1a1a6]">{task.prompt}</p>
+
+                {task.status === "running" && task.externalPoll && (
+                  <div className="mt-3 flex items-center justify-between rounded-lg border border-white/[0.08] bg-[#141415] px-3 py-2 text-xs">
+                    <span className="text-[#a1a1a6]">{task.outputText || "云端渲染中"}</span>
+                    <button
+                      onClick={() => handlePollTask(task)}
+                      disabled={pollingId === task.id}
+                      className="flex items-center gap-1 text-[#3b82f6] hover:underline"
+                    >
+                      <RefreshCw
+                        className={`h-3.5 w-3.5 ${pollingId === task.id ? "animate-spin" : ""}`}
+                        strokeWidth={1.5}
+                      />
+                      <span>查询状态</span>
+                    </button>
+                  </div>
+                )}
+
+                {task.outputUrl &&
+                  (task.outputMediaType === "video" ? (
+                    <video
+                      src={task.outputUrl}
+                      controls
+                      className="mt-3 max-h-48 w-full rounded-lg border border-white/[0.08] bg-black"
+                    />
+                  ) : (
+                    <img
+                      src={task.outputUrl}
+                      alt={task.appName}
+                      className="mt-3 h-36 w-full rounded-lg border border-white/[0.08] object-cover"
+                    />
+                  ))}
+
+                {task.error && <p className="mt-2 text-xs text-[#e5484d]">{task.error}</p>}
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

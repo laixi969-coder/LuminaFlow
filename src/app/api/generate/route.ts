@@ -1,0 +1,328 @@
+import { NextResponse } from "next/server";
+import { buildDemoVisualDataUrl, resolveProviders } from "@/lib/providers";
+import {
+  assertSafeUrl,
+  fetchWithTimeout,
+  runComfyUIAdapter,
+  runFalAdapter,
+  runJimengAdapter,
+  runKlingAdapter,
+} from "@/lib/providers/mediaAdapters";
+import { LATEST_IMAGE_MODELS, LATEST_VIDEO_MODELS } from "@/data/models";
+import type { ApiProviderConfig } from "@/types/studio";
+
+interface GenerateRequestBody {
+  appSlug: string;
+  appName: string;
+  prompt: string;
+  aspectRatio?: string;
+  quality?: string;
+  duration?: string;
+  model?: string;
+  count?: number;
+  referenceImageUrl?: string;
+  accentHex?: string;
+  extraMeta?: Record<string, unknown>;
+  apiConfig?: Partial<ApiProviderConfig>;
+}
+
+const VIDEO_APPS = new Set([
+  "video-generate",
+  "video-edit",
+  "video-expand",
+  "color-grade",
+  "lipsync",
+  "video-upscale",
+  "video-remake",
+]);
+
+function pickCompatibleModel(
+  requestedModel: string | undefined,
+  configuredModel: string,
+  activeProtocol: string,
+  catalog: typeof LATEST_IMAGE_MODELS
+): string {
+  const req = (requestedModel || "").trim();
+  if (!req) return configuredModel;
+  const known = catalog.find((m) => m.id === req);
+  // Honor requested model if it matches the active protocol OR is a custom user-entered ID
+  if (!known || !known.protocol || known.protocol === activeProtocol) {
+    return req;
+  }
+  return configuredModel;
+}
+
+export async function POST(req: Request) {
+  try {
+    const body = (await req.json()) as GenerateRequestBody;
+    const providers = resolveProviders(body.apiConfig);
+    const {
+      appSlug,
+      appName,
+      prompt,
+      aspectRatio = "3:4",
+      duration = "5s",
+      accentHex = "#3b82f6",
+      count = 1,
+      referenceImageUrl,
+    } = body;
+
+    const isVideoApp = VIDEO_APPS.has(appSlug);
+    const cleanPrompt = (prompt || `${appName} commercial studio visual`).trim().slice(0, 4000);
+    const safeCount = Math.min(Math.max(Number(count) || 1, 1), 4);
+
+    // ===============================================================
+    // IMAGE GENERATION ROUTING
+    // ===============================================================
+    if (!isVideoApp && providers.image.isLive) {
+      const protocol = providers.image.protocol;
+      const modelToUse = pickCompatibleModel(
+        body.model,
+        providers.image.model,
+        protocol,
+        LATEST_IMAGE_MODELS
+      );
+
+      if (protocol === "fal") {
+        const result = await runFalAdapter({
+          kind: "image",
+          baseUrl: providers.image.baseUrl,
+          apiKey: providers.image.apiKey,
+          model: modelToUse || "fal-ai/flux-2-pro",
+          prompt: cleanPrompt,
+          aspectRatio,
+          referenceImageUrl,
+          count: safeCount,
+        });
+        return NextResponse.json(result);
+      }
+
+      if (protocol === "jimeng") {
+        const result = await runJimengAdapter({
+          kind: "image",
+          baseUrl: providers.image.baseUrl,
+          apiKey: providers.image.apiKey,
+          model: modelToUse || "doubao-seedream-5-0-260128",
+          prompt: cleanPrompt,
+          aspectRatio,
+          referenceImageUrl,
+        });
+        return NextResponse.json(result);
+      }
+
+      if (protocol === "kling") {
+        const result = await runKlingAdapter({
+          kind: "image",
+          baseUrl: providers.image.baseUrl,
+          accessKey: providers.image.apiKey,
+          secretKey: providers.image.secretKey,
+          model: modelToUse || "kling-v2-1",
+          prompt: cleanPrompt,
+          aspectRatio,
+          referenceImageUrl,
+          count: safeCount,
+        });
+        return NextResponse.json(result);
+      }
+
+      if (protocol === "comfyui") {
+        const result = await runComfyUIAdapter({
+          kind: "image",
+          baseUrl: providers.comfy.baseUrl,
+          workflowJson: providers.comfy.workflowJson,
+          prompt: cleanPrompt,
+          aspectRatio,
+        });
+        return NextResponse.json(result);
+      }
+
+      // OpenAI-compatible /images/generations
+      assertSafeUrl(providers.image.baseUrl, { allowLocalhost: true });
+      const size =
+        aspectRatio === "16:9"
+          ? "1536x1024"
+          : aspectRatio === "9:16"
+            ? "1024x1536"
+            : "1024x1024";
+
+      const res = await fetchWithTimeout(
+        `${providers.image.baseUrl}/images/generations`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${providers.image.apiKey}`,
+          },
+          body: JSON.stringify({
+            model: modelToUse || "gpt-image-1.5",
+            prompt: cleanPrompt,
+            n: safeCount,
+            size,
+          }),
+        },
+        60000
+      );
+
+      if (!res.ok) {
+        const errText = await res.text();
+        return NextResponse.json(
+          { error: `图像 API 请求失败 (${res.status}): ${errText.slice(0, 240)}` },
+          { status: 502 }
+        );
+      }
+
+      const data = await res.json();
+      const outputs: string[] = (data?.data || [])
+        .map((item: { url?: string; b64_json?: string }) =>
+          item.url ? item.url : item.b64_json ? `data:image/png;base64,${item.b64_json}` : ""
+        )
+        .filter(Boolean);
+
+      return NextResponse.json({
+        status: "succeeded",
+        providerMode: "live",
+        providerLabel: `OpenAI-Compat · ${modelToUse}`,
+        outputUrl: outputs[0],
+        outputs,
+        outputMediaType: "image",
+        note: `已由图像模型 ${modelToUse} 生成`,
+      });
+    }
+
+    // ===============================================================
+    // VIDEO GENERATION ROUTING
+    // ===============================================================
+    if (isVideoApp && providers.video.isLive) {
+      const protocol = providers.video.protocol;
+      const modelToUse = pickCompatibleModel(
+        body.model,
+        providers.video.model,
+        protocol,
+        LATEST_VIDEO_MODELS
+      );
+
+      if (protocol === "kling") {
+        const result = await runKlingAdapter({
+          kind: "video",
+          baseUrl: providers.video.baseUrl,
+          accessKey: providers.video.apiKey,
+          secretKey: providers.video.secretKey,
+          model: modelToUse || "kling-v2-6",
+          prompt: cleanPrompt,
+          aspectRatio,
+          duration,
+          mode: providers.video.qualityMode,
+          referenceImageUrl,
+        });
+        return NextResponse.json(result);
+      }
+
+      if (protocol === "jimeng") {
+        const result = await runJimengAdapter({
+          kind: "video",
+          baseUrl: providers.video.baseUrl,
+          apiKey: providers.video.apiKey,
+          model: modelToUse || "doubao-seedance-2-0-260128",
+          prompt: cleanPrompt,
+          aspectRatio,
+          referenceImageUrl,
+        });
+        return NextResponse.json(result);
+      }
+
+      if (protocol === "fal") {
+        const result = await runFalAdapter({
+          kind: "video",
+          baseUrl: providers.video.baseUrl,
+          apiKey: providers.video.apiKey,
+          model: modelToUse || "fal-ai/kling-video/v2.6/pro/text-to-video",
+          prompt: cleanPrompt,
+          aspectRatio,
+          duration,
+          referenceImageUrl,
+        });
+        return NextResponse.json(result);
+      }
+
+      if (protocol === "comfyui") {
+        const result = await runComfyUIAdapter({
+          kind: "video",
+          baseUrl: providers.comfy.baseUrl,
+          workflowJson: providers.comfy.workflowJson,
+          prompt: cleanPrompt,
+          aspectRatio,
+        });
+        return NextResponse.json(result);
+      }
+
+      assertSafeUrl(providers.video.baseUrl, { allowLocalhost: true });
+      const res = await fetchWithTimeout(
+        `${providers.video.baseUrl}`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${providers.video.apiKey}`,
+          },
+          body: JSON.stringify({
+            model: modelToUse,
+            prompt: cleanPrompt,
+            aspect_ratio: aspectRatio,
+            duration,
+            image_url: referenceImageUrl,
+            ...body.extraMeta,
+          }),
+        },
+        60000
+      );
+      if (!res.ok) {
+        const errText = await res.text();
+        return NextResponse.json(
+          { error: `自定义视频 API 失败 (${res.status}): ${errText.slice(0, 240)}` },
+          { status: 502 }
+        );
+      }
+      const data = await res.json();
+      const videoUrl = data.video_url || data.url || data.outputUrl;
+      return NextResponse.json({
+        status: "succeeded",
+        providerMode: "live",
+        providerLabel: `Custom · ${modelToUse}`,
+        outputUrl: videoUrl,
+        outputs: videoUrl ? [videoUrl] : [],
+        outputMediaType: "video",
+        note: `已由自定义视频接口 ${modelToUse} 生成`,
+      });
+    }
+
+    // ===============================================================
+    // LOCAL DEMO MODE FALLBACK
+    // ===============================================================
+    const outputs = Array.from({ length: safeCount }).map((_, i) =>
+      buildDemoVisualDataUrl({
+        title: `${appName}${safeCount > 1 ? ` · #${i + 1}` : ""}`,
+        subtitle: cleanPrompt,
+        aspectRatio,
+        accentHex,
+        badge: isVideoApp ? "DEMO VIDEO FRAME" : "DEMO STUDIO FRAME",
+      })
+    );
+
+    return NextResponse.json({
+      status: "succeeded",
+      providerMode: "demo",
+      providerLabel: "Local Demo",
+      outputUrl: outputs[0],
+      outputs,
+      outputMediaType: "image",
+      note: isVideoApp
+        ? "本地 Demo 帧已就绪 · 在「API 配置」接入可灵 / 即梦 / Fal / ComfyUI 后自动出 MP4"
+        : "本地 Demo 渲染已就绪 · 在「API 配置」接入图像 Key 或本地 ComfyUI 后自动出实拍图",
+    });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "生成请求异常" },
+      { status: 500 }
+    );
+  }
+}
