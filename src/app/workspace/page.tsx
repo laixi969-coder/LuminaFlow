@@ -15,6 +15,7 @@ import {
   Package,
   Palette,
   Plus,
+  Puzzle,
   RotateCcw,
   Search,
   Sparkles,
@@ -902,13 +903,16 @@ function WorkspaceContent() {
                 onChange={handleAssetUpload}
                 className="hidden"
               />
-              <button
-                onClick={() => assetUploadRef.current?.click()}
-                className="flex h-9 items-center gap-1.5 rounded-lg lf-btn-primary px-3.5 text-xs"
-              >
-                <Upload className="h-4 w-4" strokeWidth={1.75} />
-                <span>上传本地素材</span>
-              </button>
+              <div className="flex flex-wrap gap-2">
+                <Link href="/inspiration" className="studio-secondary"><Puzzle size={15} className="text-[var(--accent)]"/>灵感采集与风格 Skill</Link>
+                <button
+                  onClick={() => assetUploadRef.current?.click()}
+                  className="flex h-9 items-center gap-1.5 rounded-lg lf-btn-primary px-3.5 text-xs"
+                >
+                  <Upload className="h-4 w-4" strokeWidth={1.75} />
+                  <span>上传本地素材</span>
+                </button>
+              </div>
             </div>
 
             {activeAssets.length === 0 ? (

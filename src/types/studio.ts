@@ -66,6 +66,8 @@ export interface SkillDefinition {
   systemPrompt: string;
   recommendedNodeTypes: CanvasNodeType[];
   workflow?: SkillWorkflow;
+  /** Original reference set in this browser's asset library, in selection order. */
+  exampleAssetIds?: string[];
 }
 
 export type CanvasNodeType =

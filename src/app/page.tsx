@@ -13,6 +13,7 @@ import {
   Layers,
   Package,
   Paperclip,
+  Puzzle,
   Search,
   ShieldCheck,
   SlidersHorizontal,
@@ -23,7 +24,7 @@ import {
   Workflow,
   X,
 } from "lucide-react";
-import { searchSkills, slashQuery } from "@/lib/skills/workflow";
+import { searchSkills, skillExample, slashQuery } from "@/lib/skills/workflow";
 import { AppShell } from "@/components/shell/AppShell";
 import { MediaPickerModal } from "@/components/modals/MediaPickerModal";
 import { TemplateRemakeModal } from "@/components/modals/TemplateRemakeModal";
@@ -90,7 +91,7 @@ export default function HomePage() {
   const [mediaPickerTab, setMediaPickerTab] = useState<null | "products" | "assets">(null);
 
   const [prompt, setPrompt] = useState("");
-  const [refImage, setRefImage] = useState<{ name: string; url: string } | null>(null);
+  const [chosenRef, setRefImage] = useState<{ name: string; url: string } | null>();
   const [submitting, setSubmitting] = useState(false);
   const [quickResult, setQuickResult] = useState<{
     url?: string;
@@ -105,7 +106,11 @@ export default function HomePage() {
 
   const allSkills = getAllSkills();
   const selectedSkill = allSkills.find((s) => s.id === selectedSkillId) || null;
-  const setSelectedSkill = (sk: SkillDefinition | null) => setSelectedSkillId(sk?.id || null);
+  const refImage = chosenRef === undefined ? skillExample(selectedSkill, assets) : chosenRef;
+  const setSelectedSkill = (sk: SkillDefinition | null) => {
+    if (sk?.id !== selectedSkillId && chosenRef === null) setRefImage(undefined);
+    setSelectedSkillId(sk?.id || null);
+  };
   const topSkills = allSkills.slice(0, 4);
   const activeBrandKit = brandKits.find((b) => b.id === activeBrandKitId) || null;
   const featuredApps = AI_APPS.filter((a) => a.featured);
@@ -297,6 +302,9 @@ export default function HomePage() {
       }
 
       const isVid = creationMode === "video";
+      const skillAspect = selectedSkill?.workflow?.deliverables.find(
+        (output) => output.nodeType === (isVid ? "video" : "image")
+      )?.aspectRatio;
       const res = await fetch("/api/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -305,7 +313,7 @@ export default function HomePage() {
           appSlug: isVid ? "video-generate" : "image-generate",
           appName: isVid ? "AI 生成视频" : "AI 生成图片",
           prompt: [prompt,selectedSkill?.systemPrompt,designPreference].filter(Boolean).join("\n"),
-          aspectRatio: isVid ? "16:9" : "3:4",
+          aspectRatio: skillAspect || (isVid ? "16:9" : "3:4"),
           referenceImageUrl: refImage?.url,
           accentHex: activeBrandKit?.secondaryColor || "#e5a03b",
           apiConfig,
@@ -420,6 +428,16 @@ export default function HomePage() {
               </button>
             </div>
           )}
+
+          <Link href="/inspiration" className="group flex items-center gap-3 rounded-xl border border-[var(--accent)]/35 bg-[var(--accent-soft)] px-4 py-3 hover:border-[var(--accent)]">
+            <Puzzle size={20} aria-hidden="true" className="shrink-0 text-[var(--accent)]" />
+            <span className="min-w-0 flex-1">
+              <strong className="block text-sm font-semibold text-[var(--ink-1)]">灵感采集与风格 Skill</strong>
+              <span className="block text-xs leading-relaxed text-[var(--ink-2)]">从 Pinterest、小红书、花瓣收集参考图，提炼风格后用于新设计。</span>
+            </span>
+            <span className="hidden text-xs text-[var(--accent)] sm:inline">查看采集插件</span>
+            <ArrowRight size={16} aria-hidden="true" className="shrink-0 text-[var(--accent)]" />
+          </Link>
 
           {/* Composer Centerpiece */}
           <div className="lf-composer-shell relative rounded-2xl p-4 sm:p-5">

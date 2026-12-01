@@ -1,5 +1,6 @@
 import { SKILL_CATEGORIES } from "@/data/skills";
 import type {
+  AssetItem,
   BrandKit,
   CanvasNodeType,
   SkillDefinition,
@@ -8,6 +9,19 @@ import type {
   StudioEdge,
   StudioNode,
 } from "@/types/studio";
+
+export function skillExamples(skill: SkillDefinition | null, assets: AssetItem[]) {
+  if (!Array.isArray(skill?.exampleAssetIds)) return [];
+  return skill.exampleAssetIds.flatMap(id => {
+    const asset = assets.find(a => a.id === id && !a.deleted && (a.type === "image" || a.type === "character"));
+    return asset ? [asset] : [];
+  });
+}
+
+export function skillExample(skill: SkillDefinition | null, assets: AssetItem[]) {
+  const first = skillExamples(skill, assets)[0];
+  return first ? { name: first.name, url: first.url } : null;
+}
 
 export function getWorkflow(skill: SkillDefinition): SkillWorkflow {
   if (skill.workflow) return skill.workflow;

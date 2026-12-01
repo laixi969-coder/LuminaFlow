@@ -64,7 +64,7 @@ import { ProjectFiles } from "./ProjectFiles";
 import { CanvasReview } from "./CanvasReview";
 import { MediaPickerModal } from "@/components/modals/MediaPickerModal";
 import { TEMPLATES } from "@/data/templates";
-import { searchSkills, slashQuery } from "@/lib/skills/workflow";
+import { searchSkills, skillExample, slashQuery } from "@/lib/skills/workflow";
 import type {
   CanvasNodeType,
   ExternalPollRef,
@@ -671,6 +671,11 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
     const text = (presetPrompt ?? chatInput).trim();
     if (!text || !project || aiLoading) return;
 
+    const requestedReferences = project.nodes.filter(n =>
+      n.data.outputUrl && n.data.outputMediaType !== "video" &&
+      (n.selected || text.includes("@[" + n.data.label + "]"))
+    );
+    const savedExample = requestedReferences.length ? null : skillExample(activeSkill, assets);
     const controller = new AbortController();
     aiAbortRef.current = controller;
     const startedAt = Date.now();
@@ -701,6 +706,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
         body: JSON.stringify({
           prompt: text,
           skill: activeSkill,
+          referenceName: requestedReferences[0]?.data.label ?? savedExample?.name,
           preference: useStudioStore.getState().designPreference,
           brandKit: activeBrandKit,
           manualConfirm,
@@ -725,6 +731,17 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
 
       const planned = Array.isArray(data.plannedNodes) ? data.plannedNodes : [];
       if (planned.length > 0) pushUndoState();
+      const visualReferences = baseNodes.filter(n => requestedReferences.some(ref => ref.id === n.id));
+      let firstColumn = baseNodes.length;
+      if (savedExample && planned.some((p: {nodeType: CanvasNodeType}) => p.nodeType === "image" || p.nodeType === "video")) {
+        const existing = baseNodes.find(n => n.data.outputUrl === savedExample.url && n.data.outputMediaType !== "video");
+        const exampleNode = existing ?? addNodeToProject(
+          projectId, "upload", {x: 120 + firstColumn * 350, y: 120},
+          {label: savedExample.name, outputMediaType: "image", outputUrl: savedExample.url, status: "done"}
+        );
+        visualReferences.push(exampleNode);
+        if (!existing) firstColumn++;
+      }
 
       planned.forEach(
         (
@@ -744,8 +761,8 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
             projectId,
             p.nodeType || "text",
             {
-              x: 120 + (baseNodes.length + idx) * 350,
-              y: 120 + ((baseNodes.length + idx) % 2) * 48,
+              x: 120 + (firstColumn + idx) * 350,
+              y: 120 + ((firstColumn + idx) % 2) * 48,
             },
             {
               label: p.label,
@@ -759,8 +776,10 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
           createdIds.push(added.id);
           const parent = p.fromIndex !== undefined ? createdIds[p.fromIndex] : p.connectToPrev === false ? null : prevId;
           if (parent) newEdges.push({id:"e-"+parent+"-"+added.id,source:parent,target:added.id,animated:true});
-          for (const ref of baseNodes.filter(n => n.data.outputUrl && n.data.outputMediaType !== "video" && (n.selected || text.includes("@["+n.data.label+"]")))) {
-            if ((p.nodeType==="image" || p.nodeType==="video" && !p.fromIndex) && ref.id!==parent) newEdges.push({id:"e-"+ref.id+"-"+added.id,source:ref.id,target:added.id,animated:true});
+          if (p.nodeType === "image" || (p.nodeType === "video" && !p.fromIndex)) {
+            for (const ref of visualReferences) {
+              if (ref.id !== parent) newEdges.push({id:"e-"+ref.id+"-"+added.id,source:ref.id,target:added.id,animated:true});
+            }
           }
           prevId = added.id;
         }

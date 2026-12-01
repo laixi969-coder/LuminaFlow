@@ -21,9 +21,11 @@ import {
   getWorkflow,
   readSkillFile,
   searchSkills,
+  skillExamples,
   skillFile,
   type CustomSkillInput,
 } from "@/lib/skills/workflow";
+import { readReferenceFile } from "@/lib/skills/referenceStyle";
 import { useStudioStore } from "@/store/useStudioStore";
 import type { SkillCategory, SkillDefinition } from "@/types/studio";
 
@@ -262,7 +264,9 @@ function RunBrief({
   const [brandId, setBrandId] = useState(
     existing?.brandKitId || activeBrandKitId || "",
   );
-  const [ref, setRef] = useState<{ name: string; url: string } | null>(null);
+  const [chosenRef, setRef] = useState<{ name: string; url: string } | null>();
+  const examples = skillExamples(skill, assets);
+  const ref = chosenRef === undefined ? examples[0] ?? null : chosenRef;
   const [busy, setBusy] = useState(false);
   const file = useRef<HTMLInputElement>(null);
   const workflow = getWorkflow(skill);
@@ -270,18 +274,7 @@ function RunBrief({
     if (!blob) return;
     setBusy(true);
     try {
-      if (!["image/png", "image/jpeg", "image/webp"].includes(blob.type))
-        throw new Error("请选择 PNG、JPEG 或 WebP 参考图");
-      const bmp = await createImageBitmap(blob);
-      const c = document.createElement("canvas");
-      const k = Math.min(1, 1200 / Math.max(bmp.width, bmp.height));
-      c.width = Math.max(1, Math.round(bmp.width * k));
-      c.height = Math.max(1, Math.round(bmp.height * k));
-      const ctx = c.getContext("2d");
-      if (!ctx) throw new Error("此浏览器无法读取图像");
-      ctx.drawImage(bmp, 0, 0, c.width, c.height);
-      bmp.close();
-      setRef({ name: blob.name, url: c.toDataURL("image/webp", 0.83) });
+      setRef({ name: blob.name, url: await readReferenceFile(blob) });
     } catch (err) {
       pushToast(err instanceof Error ? err.message : "读取图片失败", "error");
     } finally {
@@ -315,6 +308,18 @@ function RunBrief({
       }}
     >
       <h3 className="text-sm font-semibold">制作简报</h3>
+      {examples.length > 0 && (
+        <div>
+          <p className="mb-2 text-xs text-[var(--ink-2)]">这项 Skill 的参考图 · 点击切换本次示例</p>
+          <div className="flex flex-wrap gap-2">
+            {examples.map(a => <button key={a.id} type="button" title={a.name} aria-label={"使用风格参考图 " + a.name}
+              aria-pressed={ref?.url === a.url} onClick={() => setRef({name:a.name,url:a.url})}
+              className={"overflow-hidden rounded-md border-2 " + (ref?.url === a.url ? "border-[var(--accent)]" : "border-transparent")}>
+              <img src={a.url} alt="" className="h-11 w-14 object-cover"/>
+            </button>)}
+          </div>
+        </div>
+      )}
       <label>
         项目主题
         <input

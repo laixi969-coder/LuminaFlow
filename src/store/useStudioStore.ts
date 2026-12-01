@@ -26,7 +26,7 @@ import type {
 } from "@/types/studio";
 import { studioStorage } from "./studioStorage";
 import { OFFICIAL_SKILLS } from "@/data/skills";
-import { skillGraph, type WorkflowBrief, type CustomSkillInput } from "@/lib/skills/workflow";
+import { skillExample, skillGraph, type WorkflowBrief, type CustomSkillInput } from "@/lib/skills/workflow";
 import { TEMPLATES } from "@/data/templates";
 import { DEFAULT_COMFYUI_WORKFLOW } from "@/data/models";
 
@@ -882,7 +882,11 @@ export const useStudioStore = create<StudioState>()(
         const existing = projectId ? state.projects.find(p=>p.id===projectId && !p.deleted) : undefined;
         if (projectId && !existing) throw new Error("目标画布已移除");
         const startX = existing?.nodes.length ? Math.max(...existing.nodes.map(n=>n.position.x))+400 : 60;
-        const graph = skillGraph(skill, {...brief, preference: brief.preference ?? state.designPreference}, startX);
+        const graph = skillGraph(skill, {
+          ...brief,
+          reference: brief.reference === undefined ? skillExample(skill, state.assets) : brief.reference,
+          preference: brief.preference ?? state.designPreference,
+        }, startX);
         if (existing) state.saveCanvasSnapshot(existing.id,"应用技能前");
         const project = existing ?? state.createProject(brief.subject.trim().slice(0,42),graph.nodes,graph.edges);
         if (existing) state.setProjectGraph(existing.id,[...existing.nodes,...graph.nodes],[...existing.edges,...graph.edges]);
