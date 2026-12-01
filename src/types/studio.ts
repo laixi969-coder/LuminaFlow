@@ -1,4 +1,5 @@
 import type { Edge, Node } from "@xyflow/react";
+import type { Artwork } from "@/lib/artwork/layout";
 
 export type CreationMode = "agent" | "image" | "video";
 
@@ -30,7 +31,26 @@ export type SkillCategory =
   | "动漫游戏"
   | "大师风格复刻"
   | "专业运镜"
+  | "品牌设计"
+  | "网站与界面"
+  | "节日营销"
+  | "影像编辑"
   | "发现";
+
+export interface SkillDeliverable {
+  name: string;
+  nodeType: "text" | "image" | "video" | "script";
+  instruction: string;
+  aspectRatio?: string;
+}
+
+export interface SkillWorkflow {
+  inputLabel: string;
+  inputHint: string;
+  steps: string[];
+  deliverables: SkillDeliverable[];
+  checks: string[];
+}
 
 export interface SkillDefinition {
   id: string;
@@ -45,6 +65,7 @@ export interface SkillDefinition {
   costGuardrail?: string;
   systemPrompt: string;
   recommendedNodeTypes: CanvasNodeType[];
+  workflow?: SkillWorkflow;
 }
 
 export type CanvasNodeType =
@@ -99,6 +120,9 @@ export interface StudioNodeData extends Record<string, unknown> {
   voiceTone?: string;
   voiceSpeed?: string;
   editMode?: string;
+  reviewState?: "open" | "resolved";
+  referenceLink?: string;
+  artwork?: { sourceId: string; sourceStamp: string; layout: Artwork };
 }
 
 export type StudioNode = Node<StudioNodeData, "studioNode">;
@@ -269,6 +293,19 @@ export interface WorkflowTemplate {
   defaultSellingPoint?: string;
   nodes: StudioNode[];
   edges: StudioEdge[];
+}
+
+export interface DesignCommission {
+  id: string;
+  name: string;
+  skillId: string;
+  subject: string;
+  details: string;
+  brandKitId: string | null;
+  cadence: "once" | "daily" | "weekly";
+  dueAt: string;
+  paused: boolean;
+  runs: { at: string; projectId: string }[];
 }
 
 export interface TutorialStep {

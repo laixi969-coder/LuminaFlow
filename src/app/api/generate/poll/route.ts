@@ -22,6 +22,9 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "缺少轮询任务凭证" }, { status: 400 });
     }
 
+    const channel=ref.kind==="video"?providers.video:providers.image;
+    if (ref.protocol!==channel.protocol) return NextResponse.json({error:"任务通道与当前配置不一致，请切回原通道后刷新。"}, {status:400});
+
     if (ref.protocol === "kling") {
       const creds = ref.kind === "video" ? providers.video : providers.image;
       const expectedOrigin = (creds.baseUrl || "https://api-singapore.klingai.com").replace(/\/+$/, "");

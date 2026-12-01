@@ -1,7 +1,7 @@
 "use client";
 
 import { create } from "zustand";
-import { persist } from "zustand/middleware";
+import { createJSONStorage, persist } from "zustand/middleware";
 import type {
   AgentMessage,
   ApiProviderConfig,
@@ -13,6 +13,7 @@ import type {
   CanvasSnapshot,
   ChatSession,
   CreditTransaction,
+  DesignCommission,
   EnterpriseInquiry,
   GenerationTask,
   NotificationItem,
@@ -23,12 +24,33 @@ import type {
   TeamWorkspace,
   WorkflowTemplate,
 } from "@/types/studio";
+import { studioStorage } from "./studioStorage";
 import { OFFICIAL_SKILLS } from "@/data/skills";
+import { skillGraph, type WorkflowBrief, type CustomSkillInput } from "@/lib/skills/workflow";
 import { TEMPLATES } from "@/data/templates";
 import { DEFAULT_COMFYUI_WORKFLOW } from "@/data/models";
 
 function uid(prefix: string) {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+function copyGraph(nodes: StudioNode[], edges: StudioEdge[]) {
+  const ids = new Map(nodes.map(node => [node.id, uid("node")]));
+  return {
+    nodes: nodes.map(node => ({
+      ...node,
+      id: ids.get(node.id)!,
+      data: {
+        ...node.data,
+        ...(node.data.artwork && {
+          artwork: { ...node.data.artwork, sourceId: ids.get(node.data.artwork.sourceId) ?? node.data.artwork.sourceId },
+        }),
+      },
+    })),
+    edges: edges.map(edge => ({
+      ...edge, id: uid("edge"), source: ids.get(edge.source) || edge.source, target: ids.get(edge.target) || edge.target,
+    })),
+  };
 }
 
 const DEFAULT_TEAM: TeamWorkspace = {
@@ -177,6 +199,16 @@ export interface StudioState {
   // Core Entities
   projects: CanvasProject[];
   customSkills: SkillDefinition[];
+  favoriteSkillIds: string[];
+  designPreference: string;
+  commissions: DesignCommission[];
+  setDesignPreference: (value: string) => void;
+  toggleFavoriteSkill: (id: string) => void;
+  updateCustomSkill: (id: string, skill: CustomSkillInput) => void;
+  launchSkill: (skill: SkillDefinition, brief: WorkflowBrief, projectId?: string) => string;
+  addCommission: (entry: Omit<DesignCommission,"id"|"runs"|"paused">) => void;
+  pauseCommission: (id: string) => void;
+  runCommission: (id: string, scheduled?: boolean) => string | null;
   skillUsageOverrides: Record<string, number>;
   products: ProductItem[];
   brandKits: BrandKit[];
@@ -395,6 +427,9 @@ export const useStudioStore = create<StudioState>()(
 
       projects: [DEFAULT_PROJECT],
       customSkills: [],
+      favoriteSkillIds: [],
+      designPreference: "",
+      commissions: [],
       skillUsageOverrides: {},
       products: [
         {
@@ -545,39 +580,15 @@ export const useStudioStore = create<StudioState>()(
       },
 
       createProjectFromTemplate: (template) => {
-        const clonedNodes = template.nodes.map((n) => ({
-          ...n,
-          id: `${n.id}-${Date.now().toString(36)}`,
-          data: { ...n.data },
-        }));
-        const idMap = new Map<string, string>();
-        template.nodes.forEach((n, idx) => idMap.set(n.id, clonedNodes[idx].id));
-        const clonedEdges = template.edges.map((e) => ({
-          ...e,
-          id: uid("edge"),
-          source: idMap.get(e.source) || e.source,
-          target: idMap.get(e.target) || e.target,
-        }));
-        return get().createProject(`${template.name}（同款）`, clonedNodes, clonedEdges);
+        const { nodes, edges } = copyGraph(template.nodes, template.edges);
+        return get().createProject(`${template.name}（同款）`, nodes, edges);
       },
 
       duplicateProject: (projectId) => {
-        const src = get().projects.find((p) => p.id === projectId);
+        const src = get().projects.find(p => p.id === projectId);
         if (!src) return null;
-        const clonedNodes = src.nodes.map((n) => ({
-          ...n,
-          id: `${n.id}-cp-${Date.now().toString(36)}`,
-          data: { ...n.data },
-        }));
-        const idMap = new Map<string, string>();
-        src.nodes.forEach((n, idx) => idMap.set(n.id, clonedNodes[idx].id));
-        const clonedEdges = src.edges.map((e) => ({
-          ...e,
-          id: uid("edge"),
-          source: idMap.get(e.source) || e.source,
-          target: idMap.get(e.target) || e.target,
-        }));
-        return get().createProject(`${src.name} (副本)`, clonedNodes, clonedEdges);
+        const { nodes, edges } = copyGraph(src.nodes, src.edges);
+        return get().createProject(`${src.name} (副本)`, nodes, edges);
       },
 
       importProjectJson: (raw) => {
@@ -859,6 +870,48 @@ export const useStudioStore = create<StudioState>()(
         }));
       },
 
+      setDesignPreference: (value) => set({ designPreference: value.trim().slice(0,2000) }),
+      toggleFavoriteSkill: (id) => set(s => ({
+        favoriteSkillIds: s.favoriteSkillIds.includes(id) ? s.favoriteSkillIds.filter(v=>v!==id) : [...s.favoriteSkillIds,id],
+      })),
+      updateCustomSkill: (id, skill) => set(s=>({
+        customSkills: s.customSkills.map(old=>old.id===id ? {...old,...skill,id,source:"custom"} : old),
+      })),
+      launchSkill: (skill, brief, projectId) => {
+        const state = get();
+        const existing = projectId ? state.projects.find(p=>p.id===projectId && !p.deleted) : undefined;
+        if (projectId && !existing) throw new Error("目标画布已移除");
+        const startX = existing?.nodes.length ? Math.max(...existing.nodes.map(n=>n.position.x))+400 : 60;
+        const graph = skillGraph(skill, {...brief, preference: brief.preference ?? state.designPreference}, startX);
+        if (existing) state.saveCanvasSnapshot(existing.id,"应用技能前");
+        const project = existing ?? state.createProject(brief.subject.trim().slice(0,42),graph.nodes,graph.edges);
+        if (existing) state.setProjectGraph(existing.id,[...existing.nodes,...graph.nodes],[...existing.edges,...graph.edges]);
+        else set(s=>({projects:s.projects.map(p=>p.id===project.id ? {...p,brandKitId:brief.brand?.id ?? null} : p)}));
+        state.appendMessage(project.id,{id:uid("brief"),role:"user",content:[brief.subject,brief.details].filter(Boolean).join("\n"),skillId:skill.id,createdAt:new Date().toISOString()});
+        state.appendMessage(project.id,{id:uid("plan"),role:"assistant",content:"已为「"+skill.name+"」建立制作简报与交付节点。可逐项修改，在媒体节点点击运行以生成样张。",appliedActions:graph.nodes.map(n=>n.data.label),createdAt:new Date().toISOString()});
+        state.incrementSkillUsage(skill.id);
+        return project.id;
+      },
+      addCommission: (entry) => set(s=>({commissions:[{...entry,id:uid("brief"),paused:false,runs:[]},...s.commissions]})),
+      pauseCommission: (id) => set(s=>({commissions:s.commissions.map(c=>c.id===id ? {...c,paused:!c.paused} : c)})),
+      runCommission: (id, scheduled=false) => {
+        const s=get();
+        const job=s.commissions.find(c=>c.id===id);
+        const skill=job && s.getAllSkills().find(sk=>sk.id===job.skillId);
+        if (!job || !skill || (scheduled && (job.paused || Date.parse(job.dueAt)>Date.now()))) return null;
+        const brand=s.brandKits.find(b=>b.id===job.brandKitId);
+        const projectId=s.launchSkill(skill,{subject:job.subject,details:job.details,brand});
+        const at=new Date().toISOString();
+        const next=new Date(job.dueAt);
+        if (job.cadence!=="once") {
+          const days=job.cadence==="weekly"?7:1;
+          do { next.setDate(next.getDate()+days); } while (next.getTime()<=Date.now());
+        }
+        set(state=>({commissions:state.commissions.map(c=>c.id===id ? {...c,
+          paused:job.cadence==="once" || c.paused, dueAt:next.toISOString(),runs:[{at,projectId},...c.runs]} : c)}));
+        return projectId;
+      },
+
       addCustomSkill: (skill) => {
         const created: SkillDefinition = {
           ...skill,
@@ -873,6 +926,9 @@ export const useStudioStore = create<StudioState>()(
       deleteCustomSkill: (id) =>
         set((s) => ({
           customSkills: s.customSkills.filter((sk) => sk.id !== id),
+          favoriteSkillIds: s.favoriteSkillIds.filter(v=>v!==id),
+          selectedSkillId: s.selectedSkillId===id ? null : s.selectedSkillId,
+          commissions: s.commissions.map(c=>c.skillId===id ? {...c,paused:true} : c),
         })),
 
       incrementSkillUsage: (id) =>
@@ -1023,6 +1079,7 @@ export const useStudioStore = create<StudioState>()(
     }),
     {
       name: "luminaflow-studio-v1",
+      storage:createJSONStorage(()=>{if(typeof window==="undefined")throw new Error("Browser storage only");return studioStorage;}),
       version: 3,
       migrate: (persistedState) => {
         const persisted = (persistedState || {}) as Partial<StudioState>;
@@ -1101,6 +1158,9 @@ export const useStudioStore = create<StudioState>()(
         inquiries: state.inquiries,
         projects: state.projects,
         customSkills: state.customSkills,
+        favoriteSkillIds: state.favoriteSkillIds,
+        designPreference: state.designPreference,
+        commissions: state.commissions,
         skillUsageOverrides: state.skillUsageOverrides,
         products: state.products,
         brandKits: state.brandKits,

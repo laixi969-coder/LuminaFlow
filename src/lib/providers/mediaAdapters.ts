@@ -1,4 +1,6 @@
 import crypto from "node:crypto";
+import { fetch as fetchUpstream, type RequestInit as UpstreamRequestInit } from "undici";
+import { checkAddress, publicConnection, localConnection } from "./addresses";
 import type {
   ExternalPollRef,
   ImageProviderProtocol,
@@ -27,6 +29,7 @@ const BLOCKED_HOSTS = new Set([
 
 export interface SafeUrlOptions {
   allowLocalhost?: boolean;
+  maxResponseBytes?: number;
   allowedHostSuffixes?: string[];
   expectedOrigin?: string;
   requiredPathPrefixes?: string[];
@@ -58,6 +61,7 @@ export function assertSafeUrl(
   const host =
     rawHost.startsWith("[") && rawHost.endsWith("]") ? rawHost.slice(1, -1) : rawHost;
 
+  checkAddress(host, options.allowLocalhost);
   if (
     BLOCKED_HOSTS.has(host) ||
     host.startsWith("169.254.") ||
@@ -117,7 +121,7 @@ export function assertSafeUrl(
 
 export async function fetchWithTimeout(
   url: string,
-  init: RequestInit = {},
+  init: UpstreamRequestInit = {},
   timeoutMs = 30000,
   safeUrlOptions?: SafeUrlOptions
 ): Promise<Response> {
@@ -127,16 +131,20 @@ export async function fetchWithTimeout(
 
   try {
     for (let hop = 0; hop <= maxRedirects; hop++) {
+      assertSafeUrl(currentUrl, safeUrlOptions);
       const remainingMs = Math.max(1000, deadline - Date.now());
-      const res = await fetch(currentUrl, {
+      const request = {
+        dispatcher: safeUrlOptions?.allowLocalhost ? localConnection : publicConnection,
         ...init,
-        redirect: "manual",
+        redirect: "manual" as const,
         signal: AbortSignal.timeout(remainingMs),
-      });
+      };
+      const res = await fetchUpstream(currentUrl, request);
 
       if (res.status >= 300 && res.status < 400) {
         const location = res.headers.get("location");
-        if (!location) return res;
+        await res.body?.cancel();
+        if (!location) throw new Error("上游返回了缺少目标地址的重定向");
         if (hop === maxRedirects) {
           throw new Error("上游重定向次数过多");
         }
@@ -150,7 +158,26 @@ export async function fetchWithTimeout(
         continue;
       }
 
-      return res;
+      const responseInit = {status:res.status, statusText:res.statusText, headers:Object.fromEntries(res.headers)};
+      if (!res.body) return new Response(null, responseInit);
+      const maxBytes = safeUrlOptions?.maxResponseBytes ?? 512 * 1024;
+      if (Number(res.headers.get("content-length")) > maxBytes) {
+        await res.body.cancel();
+        throw new Error("上游响应超过通道大小限制");
+      }
+      const reader=res.body.getReader();
+      const chunks:Uint8Array<ArrayBuffer>[]=[];
+      let size=0;
+      try {
+        for (;;) {
+          const next=await reader.read();
+          if (next.done) break;
+          size+=next.value.byteLength;
+          if (size>maxBytes) { await reader.cancel(); throw new Error("上游响应超过通道大小限制"); }
+          chunks.push(new Uint8Array(next.value));
+        }
+      } finally { reader.releaseLock(); }
+      return new Response(new Blob(chunks),responseInit);
     }
     throw new Error("上游重定向次数过多");
   } catch (err) {

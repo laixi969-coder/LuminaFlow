@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { planSkill } from "@/lib/skills/workflow";
+import { OFFICIAL_SKILLS } from "@/data/skills";
 import { resolveProviders } from "@/lib/providers";
 import { assertSafeUrl, fetchWithTimeout } from "@/lib/providers/mediaAdapters";
 import type { ApiProviderConfig, BrandKit, CanvasNodeType, ScriptShot, SkillDefinition } from "@/types/studio";
@@ -8,6 +10,8 @@ interface AgentRequestBody {
   skill?: SkillDefinition | null;
   brandKit?: BrandKit | null;
   manualConfirm?: boolean;
+  preference?: string;
+  referenceName?: string;
   existingNodes?: Array<{ id: string; label: string; nodeType: CanvasNodeType; content?: string }>;
   apiConfig?: Partial<ApiProviderConfig>;
 }
@@ -19,6 +23,26 @@ interface PlannedNodeAction {
   prompt?: string;
   shots?: ScriptShot[];
   connectToPrev?: boolean;
+  fromIndex?: number;
+  aspectRatio?: string;
+}
+
+const nodeTypes = new Set<CanvasNodeType>(["text", "script", "image", "video", "audio", "director", "image-editor", "video-compose", "upload"]);
+
+function readPlan(value: unknown): PlannedNodeAction[] {
+  if (!Array.isArray(value)) return [];
+  if (value.length > 96) throw new Error("工作计划过长");
+  return value.map((node, index) => {
+    if (!node || !nodeTypes.has(node.nodeType) || typeof node.label !== "string") throw new Error("节点格式不完整");
+    const plan: PlannedNodeAction = { nodeType: node.nodeType, label: node.label.slice(0,160) };
+    if (typeof node.content === "string") plan.content = node.content.slice(0,12000);
+    if (typeof node.prompt === "string") plan.prompt = node.prompt.slice(0,6000);
+    if (typeof node.connectToPrev === "boolean") plan.connectToPrev = node.connectToPrev;
+    if (Number.isInteger(node.fromIndex) && node.fromIndex >= 0 && node.fromIndex < index) plan.fromIndex = node.fromIndex;
+    if (typeof node.aspectRatio === "string" && /^\d{1,2}:\d{1,2}$/.test(node.aspectRatio)) plan.aspectRatio = node.aspectRatio;
+    if (Array.isArray(node.shots)) plan.shots = node.shots.filter((shot: ScriptShot) => shot && typeof shot.visual === "string").slice(0,48);
+    return plan;
+  });
 }
 
 function buildLlmRequestBody(model: string, system: string, user: string) {
@@ -42,7 +66,9 @@ export async function POST(req: Request) {
   try {
     const body = (await req.json()) as AgentRequestBody;
     const providers = resolveProviders(body.apiConfig);
-    const { skill, brandKit, manualConfirm = true, existingNodes = [] } = body;
+    const { brandKit, manualConfirm = true, existingNodes = [] } = body;
+    const skill = OFFICIAL_SKILLS.find(s=>s.id===body.skill?.id) || body.skill;
+    const preference=typeof body.preference==="string" ? body.preference.trim().slice(0,2000) : "";
     const prompt = (body.prompt || "").trim().slice(0, 6000);
 
     if (!prompt) {
@@ -52,7 +78,7 @@ export async function POST(req: Request) {
     const existingSummary =
       existingNodes.length > 0
         ? `当前画布已有节点：${existingNodes
-            .map((n) => `[${n.label} (${n.nodeType})]`)
+            .slice(0,80).map((n) => `[${n.label} (${n.nodeType})]${n.content ? " " + n.content.slice(0,320) : ""}`)
             .join("、")}`
         : "";
 
@@ -61,18 +87,21 @@ export async function POST(req: Request) {
       const systemLines = [
         "你是 LuminaFlow AI 视觉画布编排助手。你的任务是把用户的创作需求拆解为清晰的视觉执行方案，并返回 JSON 结构。",
         existingSummary,
+        preference && "用户设定的创作偏好 · "+preference,
         skill
           ? `【激活技能：${skill.name}】\n规则：${skill.systemPrompt}\n成本护栏：${skill.costGuardrail || "无"}`
           : "",
         brandKit
           ? `【品牌套件：${brandKit.name}】主色 ${brandKit.primaryColor}/${brandKit.secondaryColor}，调性：${brandKit.toneOfVoice}，固定模特：${brandKit.fixedModelName || "无"}，禁忌：${brandKit.forbiddenRules}`
           : "",
+        skill?.workflow && "按技能的交付物逐项创建节点并保留画幅。简报为第 0 个节点。并列交付物用 fromIndex 指向简报，视频指向对应关键帧。fromIndex 从 0 起，只能引用已列出的节点。",
         `请严格输出 JSON（不要用 markdown 代码块包裹）：
 {
   "reply": "给用户的中文回复说明（简洁、专业、列明已执行步骤）",
   "shouldAutoLayout": false,
   "plannedNodes": [
-    { "nodeType": "text|script|image|video|audio|director|image-editor|video-compose", "label": "节点名称", "content": "文案内容", "prompt": "生图/视频提示词", "connectToPrev": true }
+    { "nodeType": "text", "label": "制作简报", "content": "文案内容", "connectToPrev": false },
+    { "nodeType": "image", "label": "交付物名称", "prompt": "图像制作指令", "fromIndex": 0, "aspectRatio": "3:4" }
   ],
   "estimatedCredits": 11
 }`,
@@ -105,17 +134,23 @@ export async function POST(req: Request) {
       const data = await res.json();
       const msgObj = data?.choices?.[0]?.message;
       const rawContent: string = msgObj?.content || msgObj?.reasoning_content || "";
+      if (typeof rawContent !== "string" || !rawContent.trim()) {
+        return NextResponse.json({error:"编排通道未返回方案内容"}, {status:502});
+      }
       try {
         const cleaned = rawContent.replace(/^```json\s*/i, "").replace(/```\s*$/, "").trim();
         const parsed = JSON.parse(cleaned);
+        const plannedNodes = readPlan(parsed.plannedNodes);
+        const estimatedCredits = Number.isFinite(parsed.estimatedCredits) ? Math.max(0, parsed.estimatedCredits) :
+          plannedNodes.reduce((sum,node) => sum + (node.nodeType === "image" ? 11 : node.nodeType === "video" ? 28 : 0), 0);
         return NextResponse.json({
           providerMode: "live",
           model: providers.llm.model,
-          reply: parsed.reply || rawContent,
+          reply: typeof parsed.reply === "string" && parsed.reply ? parsed.reply : rawContent,
           shouldAutoLayout: Boolean(parsed.shouldAutoLayout),
-          plannedNodes: Array.isArray(parsed.plannedNodes) ? parsed.plannedNodes : [],
-          needsConfirmation: manualConfirm && (parsed.estimatedCredits || 0) > 0,
-          estimatedCredits: parsed.estimatedCredits || 11,
+          plannedNodes,
+          needsConfirmation: manualConfirm && estimatedCredits > 0,
+          estimatedCredits,
         });
       } catch {
         return NextResponse.json({
@@ -141,7 +176,7 @@ export async function POST(req: Request) {
       ? `已注入品牌套件「${brandKit.name}」（主色 ${brandKit.primaryColor}/${brandKit.secondaryColor}，禁忌：${brandKit.forbiddenRules}）。`
       : "";
 
-    const isOrganize = /理顺|整理|连线|排版/.test(prompt) && existingNodes.length > 0;
+    const isOrganize = !skill && /理顺|整理|连线|排版/.test(prompt) && existingNodes.length > 0;
     if (isOrganize) {
       return NextResponse.json({
         providerMode: "demo",
@@ -152,6 +187,15 @@ export async function POST(req: Request) {
         needsConfirmation: false,
         estimatedCredits: 0,
       });
+    }
+
+    if (skill?.workflow) {
+      const plannedNodes=planSkill(skill,{subject:prompt,details:"",brand:brandKit,preference,
+        reference:body.referenceName?{name:String(body.referenceName).slice(0,160),url:""}:undefined});
+      const estimatedCredits=plannedNodes.reduce((n,p)=>n+(p.nodeType==="image"?11:p.nodeType==="video"?28:0),0);
+      return NextResponse.json({providerMode:"demo",model:"local-workflow",plannedNodes,shouldAutoLayout:false,
+        estimatedCredits,needsConfirmation:manualConfirm && estimatedCredits>0,
+        reply:"已为「"+skill.name+"」编排 "+skill.workflow.deliverables.map(d=>d.name).join("、")+"。本地简报已就绪，可在画布逐项编辑和运行。"});
     }
 
     const isTextOnly = /写一段|文案|放进文字节点/.test(prompt) && !/视频节点|生成视频|出图/.test(prompt);

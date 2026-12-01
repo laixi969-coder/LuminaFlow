@@ -22,6 +22,7 @@ import {
   BookmarkPlus,
   Bot,
   Check,
+  ClipboardCheck,
   ChevronDown,
   Copy,
   Download,
@@ -58,8 +59,12 @@ import {
 } from "lucide-react";
 import { useStudioStore } from "@/store/useStudioStore";
 import { NODE_META, StudioNodeCard } from "./StudioNodeCard";
+import { ArtworkEditor } from "./ArtworkEditor";
+import { ProjectFiles } from "./ProjectFiles";
+import { CanvasReview } from "./CanvasReview";
 import { MediaPickerModal } from "@/components/modals/MediaPickerModal";
 import { TEMPLATES } from "@/data/templates";
+import { searchSkills, slashQuery } from "@/lib/skills/workflow";
 import type {
   CanvasNodeType,
   ExternalPollRef,
@@ -151,6 +156,9 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [zoomPercent, setZoomPercent] = useState(100);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [artNodeId,setArtNodeId]=useState<string|null>(null);
+  const [showFiles,setShowFiles]=useState(false);
+  const [showReview, setShowReview] = useState(false);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   const [pickingNodeId, setPickingNodeId] = useState<string | null>(null);
 
@@ -228,7 +236,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
   const allSkills = getAllSkills();
   const activeSkill = allSkills.find((s) => s.id === selectedSkillId) || null;
   const setActiveSkill = (sk: SkillDefinition | null) => setSelectedSkillId(sk?.id || null);
-  const activeBrandKit = brandKits.find((b) => b.id === activeBrandKitId) || null;
+  const activeBrandKit = brandKits.find((b) => b.id === (project?.brandKitId === undefined ? activeBrandKitId : project.brandKitId)) || null;
 
   const flashNotice = (msg: string) => {
     setSavedNotice(msg);
@@ -316,12 +324,15 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
       const currentProj = useStudioStore.getState().projects.find((p) => p.id === projectId);
       if (!currentProj) return;
       const targetNode = currentProj.nodes.find((n) => n.id === nodeId);
-      if (!targetNode) return;
+      if (!targetNode || targetNode.data.status==="running" || !mountedRef.current) return;
 
       const upstreamIds = currentProj.edges
         .filter((e) => e.target === nodeId)
         .map((e) => e.source);
       const upstreamNodes = currentProj.nodes.filter((n) => upstreamIds.includes(n.id));
+      if(upstreamNodes.some(n=>(n.data.nodeType==="image" || n.data.nodeType==="image-editor" || n.data.nodeType==="video") && (!n.data.outputUrl || n.data.status==="running" || n.data.status==="error"))){
+        updateNodeData(projectId,nodeId,{status:"error",outputNote:"请先完成上游媒体节点，再运行此节点。"});return;
+      }
       const upstreamText = upstreamNodes
         .map(
           (n) => n.data.content || n.data.prompt || `${n.data.label} (${n.data.focalLength || ""})`
@@ -350,6 +361,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
             }),
           });
           const data = await res.json();
+          if (!res.ok) throw new Error(data.error || "文字节点运行失败");
           updateNodeData(projectId, nodeId, {
             content: data.reply || targetNode.data.content,
             status: "done",
@@ -366,6 +378,14 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
           nt === "video" || nt === "video-compose" ? "video-generate" : "image-generate";
         const appName = NODE_META[nt]?.label || "AI 节点";
 
+        let referenceImageUrl=upstreamImage;
+        if(nt!=="video" && nt!=="video-compose" && referenceImageUrl && apiConfig.imageProtocol==="openai-compat" && !/^data:image\/(png|jpeg|webp);base64,/.test(referenceImageUrl)){
+          const {loadImage,newCanvas}=await import("@/lib/artwork/layout");
+          const img=await loadImage(referenceImageUrl), scale=Math.min(1,1600/Math.max(img.naturalWidth,img.naturalHeight));
+          const canvas=newCanvas(img.naturalWidth*scale,img.naturalHeight*scale);
+          canvas.getContext("2d")!.drawImage(img,0,0,canvas.width,canvas.height);
+          referenceImageUrl=canvas.toDataURL("image/webp",.9);
+        }
         const res = await fetch("/api/generate", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -377,7 +397,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
             aspectRatio: targetNode.data.aspectRatio || (nt === "video" ? "16:9" : "3:4"),
             quality: targetNode.data.quality || "2K",
             duration: targetNode.data.duration || "5s",
-            referenceImageUrl: upstreamImage,
+            referenceImageUrl,
             accentHex: activeBrandKit?.secondaryColor || "#e5a03b",
             apiConfig,
           }),
@@ -385,6 +405,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "生成失败");
 
+        if(data.status==="succeeded" && !data.outputUrl)throw new Error("生成通道未返回媒体文件");
         const cost = nt === "video" ? 28 : 11;
         const taskId = `task-${Date.now()}`;
         deductCredits(cost, `画布节点：${targetNode.data.label}`);
@@ -447,6 +468,16 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
     ]
   );
 
+  const runSequence=async(ids:string[])=>{
+    for(const id of ids){
+      if(!mountedRef.current)return;
+      await runSingleNode(id);
+      const status=()=>useStudioStore.getState().projects.find(p=>p.id===projectId && !p.deleted)?.nodes.find(n=>n.id===id)?.data.status;
+      while(mountedRef.current && status()==="running")await new Promise(resolve=>setTimeout(resolve,350));
+      if(!mountedRef.current || status()!=="done")return;
+    }
+  };
+
   const enrichedNodes = useMemo(() => {
     if (!project) return [];
     return project.nodes.map((n) => ({
@@ -465,6 +496,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
         onRun: () => runSingleNode(n.id),
         onPreview: (url: string) => setLightboxUrl(url),
         onPickMedia: () => setPickingNodeId(n.id),
+        onArtEdit: () => setArtNodeId(n.id),
       },
     }));
   }, [
@@ -562,8 +594,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
   // Global Keyboard Shortcuts (Undo / Redo / Auto Layout)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
         e.preventDefault();
         if (e.shiftKey) handleRedo();
@@ -670,6 +701,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
         body: JSON.stringify({
           prompt: text,
           skill: activeSkill,
+          preference: useStudioStore.getState().designPreference,
           brandKit: activeBrandKit,
           manualConfirm,
           existingNodes: project.nodes.map((n) => ({
@@ -703,6 +735,8 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
             prompt?: string;
             shots?: StudioNode["data"]["shots"];
             connectToPrev?: boolean;
+            fromIndex?: number;
+            aspectRatio?: string;
           },
           idx: number
         ) => {
@@ -717,18 +751,16 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
               label: p.label,
               content: p.content,
               prompt: p.prompt,
+              aspectRatio: p.aspectRatio,
               ...(p.shots ? { shots: p.shots } : {}),
               status: p.nodeType === "text" || p.nodeType === "script" ? "done" : "idle",
             }
           );
           createdIds.push(added.id);
-          if (prevId && p.connectToPrev !== false) {
-            newEdges.push({
-              id: `e-${prevId}-${added.id}-${Date.now()}`,
-              source: prevId,
-              target: added.id,
-              animated: true,
-            });
+          const parent = p.fromIndex !== undefined ? createdIds[p.fromIndex] : p.connectToPrev === false ? null : prevId;
+          if (parent) newEdges.push({id:"e-"+parent+"-"+added.id,source:parent,target:added.id,animated:true});
+          for (const ref of baseNodes.filter(n => n.data.outputUrl && n.data.outputMediaType !== "video" && (n.selected || text.includes("@["+n.data.label+"]")))) {
+            if ((p.nodeType==="image" || p.nodeType==="video" && !p.fromIndex) && ref.id!==parent) newEdges.push({id:"e-"+ref.id+"-"+added.id,source:ref.id,target:added.id,animated:true});
           }
           prevId = added.id;
         }
@@ -771,9 +803,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
       });
 
       if (!manualConfirm && mediaNodeIds.length > 0) {
-        for (const nid of mediaNodeIds) {
-          await runSingleNode(nid);
-        }
+        await runSequence(mediaNodeIds);
       }
     } catch (err) {
       if ((err as Error)?.name === "AbortError") return;
@@ -1011,6 +1041,8 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                 <Share2 className="h-3.5 w-3.5" strokeWidth={1.5} />
                 <span className="hidden md:inline">分享</span>
               </button>
+              <button className="studio-secondary" title="画布检查与修改意见" onClick={() => setShowReview(true)}><ClipboardCheck size={14}/><span className="hidden xl:inline">画布检查</span></button>
+              <button className="studio-secondary" title="项目交付文件" onClick={()=>setShowFiles(true)}><Download size={14}/><span className="hidden md:inline">交付文件</span></button>
               <button
                 onClick={handleSaveAsWorkflow}
                 className="flex h-7 items-center gap-1.5 rounded-lg px-2 text-xs text-[var(--ink-2)] hover:bg-[var(--panel-3)] hover:text-[var(--ink-1)]"
@@ -1530,11 +1562,14 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
             <div className="h-4 w-px bg-white/[0.08]" />
             <button
               onClick={async () => {
-                for (const n of project.nodes) {
-                  if (n.data.nodeType !== "upload") {
-                    await runSingleNode(n.id);
-                  }
+                const queued=new Set(project.nodes.filter(n=>n.data.nodeType!=="upload" && !(n.data.nodeType==="text" && n.data.status==="done")).map(n=>n.id));
+                const order:string[]=[];
+                while(queued.size){
+                  const ready=[...queued].filter(id=>!project.edges.some(e=>e.target===id && queued.has(e.source)));
+                  if(!ready.length){flashNotice("连线形成循环，请先调整依赖关系");return;}
+                  ready.forEach(id=>{order.push(id);queued.delete(id);});
                 }
+                await runSequence(order);
               }}
               className="flex h-7 items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 text-xs font-medium text-[var(--on-accent)] hover:bg-white"
             >
@@ -1745,6 +1780,8 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                   </button>
                 </div>
                 <div className="flex-1 space-y-2 overflow-y-auto p-3.5">
+                  <a className="studio-secondary mb-2" href={"/skills?project="+encodeURIComponent(projectId)}>在此画布使用工作流</a>
+                  {project.messages.length>0 && <a className="studio-secondary mb-2 ml-1" href={"/skills?from="+encodeURIComponent(projectId)}>将对话存为技能</a>}
                   {allSkills.map((sk) => (
                     <button
                       key={sk.id}
@@ -1876,9 +1913,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                                 <button
                                   onClick={async () => {
                                     markMessageConfirmed(projectId, msg.id);
-                                    for (const nid of msg.pendingConfirmation!.targetNodeIds) {
-                                      await runSingleNode(nid);
-                                    }
+                                    await runSequence(msg.pendingConfirmation!.targetNodeIds);
                                   }}
                                   className="lf-btn-primary h-8 flex-1 rounded-lg text-xs"
                                 >
@@ -1943,12 +1978,12 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                   {slashChatOpen && (
                     <div className="absolute bottom-28 left-3 right-3 z-30 max-h-44 overflow-y-auto rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] p-1.5 shadow-[var(--shadow-lg)]">
                       <div className="px-2 py-1 text-[11px] text-[var(--ink-3)]">调用专业技能</div>
-                      {allSkills.slice(0, 10).map((sk) => (
+                      {searchSkills(allSkills, slashQuery(chatInput) || "").slice(0, 18).map((sk) => (
                         <button
                           key={sk.id}
                           onClick={() => {
                             setActiveSkill(sk);
-                            setChatInput((prev) => prev.replace(/\/$/, ""));
+                            setChatInput((prev) => prev.replace(/\/[^/\s]*$/, ""));
                             setSlashChatOpen(false);
                           }}
                           className="flex w-full flex-col rounded-lg px-2.5 py-1.5 text-left text-xs hover:bg-[var(--panel-2)]"
@@ -1980,7 +2015,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                       const v = e.target.value;
                       setChatInput(v);
                       setMentionOpen(v.endsWith("@"));
-                      setSlashChatOpen(v.endsWith("/"));
+                      setSlashChatOpen(slashQuery(v) !== null);
                     }}
                     onKeyDown={(e) => {
                       if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
@@ -2033,6 +2068,20 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
         </>
       )}
 
+      {showReview && <CanvasReview project={project} onClose={() => setShowReview(false)} onGraphChange={pushUndoState}
+        onLocate={(id) => {
+          setShowReview(false);
+          void fitView({nodes:[{id}], padding:0.2, maxZoom:1.1, duration:260});
+        }}
+        onDraft={(instruction) => {
+          setChatInput(previous => [previous.trim(), instruction].filter(Boolean).join("\n"));
+          setAiOpen(true);
+          setAiTab("chat");
+          setShowReview(false);
+        }}
+      />}
+      {showFiles && <ProjectFiles project={project} onClose={()=>setShowFiles(false)}/>}
+      {artNodeId && project.nodes.filter(n=>n.id===artNodeId && n.data.outputUrl).map(n=><ArtworkEditor key={n.id} project={project} node={n} onClose={()=>setArtNodeId(null)}/>)}
       {/* Lightbox */}
       {lightboxUrl && (
         <div

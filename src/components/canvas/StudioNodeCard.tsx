@@ -51,6 +51,7 @@ interface StudioNodeCardProps extends NodeProps<StudioNode> {
     onDelete?: () => void;
     onDuplicate?: () => void;
     onRun?: () => void;
+    onArtEdit?: () => void;
     onPreview?: (url: string) => void;
     onPickMedia?: () => void;
   };
@@ -430,6 +431,8 @@ export function StudioNodeCard({ data, selected }: StudioNodeCardProps) {
             </div>
           </div>
         )}
+
+        {data.outputUrl && data.outputMediaType!=="video" && <button className="studio-secondary" onClick={()=>data.onArtEdit?.()}><Layers size={14}/>编辑图像与图层</button>}
 
         {/* Output Preview */}
         {data.outputUrl && data.nodeType !== "upload" && (

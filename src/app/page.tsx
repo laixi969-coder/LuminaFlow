@@ -23,6 +23,7 @@ import {
   Workflow,
   X,
 } from "lucide-react";
+import { searchSkills, slashQuery } from "@/lib/skills/workflow";
 import { AppShell } from "@/components/shell/AppShell";
 import { MediaPickerModal } from "@/components/modals/MediaPickerModal";
 import { TemplateRemakeModal } from "@/components/modals/TemplateRemakeModal";
@@ -56,6 +57,7 @@ export default function HomePage() {
 
   const {
     manualConfirm,
+    designPreference,
     setManualConfirm,
     activeBrandKitId,
     setActiveBrandKitId,
@@ -126,15 +128,15 @@ export default function HomePage() {
 
   const handlePromptChange = (val: string) => {
     setPrompt(val);
-    setSlashMenuOpen(val.endsWith("/"));
+    setSlashMenuOpen(slashQuery(val) !== null);
     setMentionMenuOpen(val.endsWith("@"));
   };
 
   const handlePickSkill = (sk: SkillDefinition) => {
     setSelectedSkill(sk);
     setSlashMenuOpen(false);
-    if (prompt.endsWith("/")) {
-      setPrompt(prompt.slice(0, -1));
+    if (slashQuery(prompt) !== null) {
+      setPrompt(prompt.replace(/\/[^/\s]*$/, ""));
     }
   };
 
@@ -197,6 +199,8 @@ export default function HomePage() {
           body: JSON.stringify({
             prompt,
             skill: selectedSkill,
+            preference: designPreference,
+            referenceName: refImage?.name,
             brandKit: activeBrandKit,
             manualConfirm,
             apiConfig,
@@ -235,6 +239,8 @@ export default function HomePage() {
               prompt?: string;
               shots?: StudioNode["data"]["shots"];
               connectToPrev?: boolean;
+              fromIndex?: number;
+              aspectRatio?: string;
             },
             idx: number
           ) => {
@@ -247,19 +253,16 @@ export default function HomePage() {
                 label: p.label,
                 content: p.content,
                 prompt: p.prompt,
+                aspectRatio: p.aspectRatio,
                 ...(p.shots ? { shots: p.shots } : {}),
                 status: p.nodeType === "text" || p.nodeType === "script" ? "done" : "idle",
               }
             );
             createdNodes.push(node);
-            if (prevId && p.connectToPrev !== false) {
-              createdEdges.push({
-                id: `edge-${prevId}-${node.id}`,
-                source: prevId,
-                target: node.id,
-                animated: true,
-              });
-            }
+            const parent = p.fromIndex !== undefined ? createdNodes[(refImage ? 1 : 0)+p.fromIndex]?.id : p.connectToPrev === false ? null : prevId;
+            const parents = new Set([parent]);
+            if (refImage && (idx===0 || p.nodeType==="image" || (p.nodeType==="video" && p.fromIndex===0))) parents.add(createdNodes[0].id);
+            for (const source of parents) if (source) createdEdges.push({id:"edge-"+source+"-"+node.id, source, target:node.id, animated:true});
             prevId = node.id;
           }
         );
@@ -301,7 +304,7 @@ export default function HomePage() {
         body: JSON.stringify({
           appSlug: isVid ? "video-generate" : "image-generate",
           appName: isVid ? "AI 生成视频" : "AI 生成图片",
-          prompt: selectedSkill ? `[${selectedSkill.name}] ${prompt}` : prompt,
+          prompt: [prompt,selectedSkill?.systemPrompt,designPreference].filter(Boolean).join("\n"),
           aspectRatio: isVid ? "16:9" : "3:4",
           referenceImageUrl: refImage?.url,
           accentHex: activeBrandKit?.secondaryColor || "#e5a03b",
@@ -475,7 +478,7 @@ export default function HomePage() {
                   选择技能 (/ 快捷唤起)
                 </div>
                 <div className="max-h-56 space-y-0.5 overflow-y-auto">
-                  {allSkills.slice(0, 12).map((sk) => (
+                  {searchSkills(allSkills, slashQuery(prompt) || "").slice(0, 18).map((sk) => (
                     <button
                       key={sk.id}
                       onClick={() => handlePickSkill(sk)}

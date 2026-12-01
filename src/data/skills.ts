@@ -1,7 +1,12 @@
 import type { SkillCategory, SkillDefinition } from "@/types/studio";
+import { DESIGN_WORKFLOWS } from "./designWorkflows";
 
 export const SKILL_CATEGORIES: SkillCategory[] = [
   "热门推荐",
+  "品牌设计",
+  "网站与界面",
+  "节日营销",
+  "影像编辑",
   "影视短片",
   "电商",
   "商业广告",
@@ -346,4 +351,5 @@ export const OFFICIAL_SKILLS: SkillDefinition[] = [
       "锁定角色外貌特征，设计 4-6 组夸张易读的表情动作与短句配文，适配社交聊天与评论区传播。",
     recommendedNodeTypes: ["upload", "image"],
   },
+  ...DESIGN_WORKFLOWS,
 ];

@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+import { usePathname } from "next/navigation";
 import React, { useMemo, useState } from "react";
 import { Plus, Search, ShieldCheck, Trash2, X } from "lucide-react";
 import { SKILL_CATEGORIES } from "@/data/skills";
@@ -11,6 +13,8 @@ interface SkillMarketplaceModalProps {
 }
 
 export function SkillMarketplaceModal({ onSelectSkill }: SkillMarketplaceModalProps) {
+  const pathname = usePathname();
+  const canvasId = pathname.match(/^\/canvas\/([^/]+)$/)?.[1];
   const {
     skillModalOpen,
     setSkillModalOpen,
@@ -241,6 +245,7 @@ export function SkillMarketplaceModal({ onSelectSkill }: SkillMarketplaceModalPr
                             <Trash2 className="h-4 w-4" strokeWidth={1.5} />
                           </button>
                         )}
+                        <Link className="studio-secondary" onClick={() => setSkillModalOpen(false)} href={"/skills?skill="+encodeURIComponent(sk.id)+(canvasId?"&project="+encodeURIComponent(canvasId):"")}>步骤与交付</Link>
                         <button
                           onClick={() => {
                             setSelectedSkillId(sk.id);

@@ -270,6 +270,19 @@ select:focus-visible {
   overflow: hidden;
 }
 
-.react-flow__attribution {
-  display: none;
+.studio-field {
+  display: block; width: 100%; padding: .55rem .75rem; border: 1px solid var(--border-strong);
+  color: var(--ink-1); background: var(--page); border-radius: .5rem; font-size: .84rem;
 }
+.studio-secondary {
+  display: inline-flex; gap: .4rem; align-items: center; justify-content: center;
+  padding: .48rem .7rem; border-radius: .5rem; border: 1px solid var(--border-strong);
+  background: var(--bg); color: var(--ink-2); font-size: .8rem;
+}
+.studio-secondary:hover, .skill-row:hover { background: var(--panel-2); color: var(--ink-1); }
+.studio-secondary[aria-pressed=true], .skill-row[aria-pressed=true] {
+  color: var(--accent); border-color: var(--accent); background: var(--accent-soft);
+}
+.skill-row { display: flex; align-items: center; gap: .7rem; width: 100%; text-align: left; padding: .7rem; border: 1px solid transparent; border-radius: .5rem; }
+.skill-author label { display: block; font-size: .78rem; color: var(--ink-2); }
+.skill-author label .studio-field { margin-top: .35rem; }

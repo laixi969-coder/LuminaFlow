@@ -88,7 +88,7 @@ export function CommandPalette() {
         id: "act-skills",
         group: "快捷操作",
         label: "浏览与新建技能目录",
-        hint: "26 个内置视觉与电商 Skill",
+        hint: "按简报和交付物查找制作方法",
         icon: SlidersHorizontal,
         run: () => {
           close();

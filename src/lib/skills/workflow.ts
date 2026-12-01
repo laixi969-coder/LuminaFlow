@@ -1,0 +1,384 @@
+import { SKILL_CATEGORIES } from "@/data/skills";
+import type {
+  BrandKit,
+  CanvasNodeType,
+  SkillDefinition,
+  SkillDeliverable,
+  SkillWorkflow,
+  StudioEdge,
+  StudioNode,
+} from "@/types/studio";
+
+export function getWorkflow(skill: SkillDefinition): SkillWorkflow {
+  if (skill.workflow) return skill.workflow;
+  const media = [
+    ...new Set(
+      skill.recommendedNodeTypes.filter((t) => t === "image" || t === "video"),
+    ),
+  ];
+  const deliverables: SkillDeliverable[] = [
+    { name: "制作说明", nodeType: "text", instruction: skill.systemPrompt },
+  ];
+  for (const type of media) {
+    deliverables.push({
+      name: type === "image" ? "视觉样张" : "动态镜头",
+      nodeType: type,
+      instruction: skill.systemPrompt,
+    });
+  }
+  return {
+    inputLabel: "项目目标与必要素材",
+    inputHint: skill.positiveTrigger,
+    steps: [skill.positiveTrigger, skill.systemPrompt],
+    deliverables,
+    checks: [skill.costGuardrail || "核对交付物与本次需求逐项对应"],
+  };
+}
+
+export function searchSkills(skills: SkillDefinition[], query: string) {
+  const words = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return skills;
+  return skills.filter((skill) => {
+    const content = [
+      skill.name,
+      skill.category,
+      skill.description,
+      skill.positiveTrigger,
+      ...(skill.workflow?.deliverables.map((d) => d.name) || []),
+    ]
+      .join(" ")
+      .toLocaleLowerCase();
+    return words.every((word) => content.includes(word));
+  });
+}
+
+export function slashQuery(value: string) {
+  return (
+    value.match(/(?:^|\s|[\u3000-\u9fff])\/([^/\s]*)$/u)?.[1] ??
+    (value.endsWith("/") ? "" : null)
+  );
+}
+
+export interface WorkflowBrief {
+  subject: string;
+  details: string;
+  brand?: BrandKit | null;
+  preference?: string;
+  reference?: { name: string; url: string } | null;
+}
+
+export interface WorkflowAction {
+  nodeType: "text" | "image" | "video" | "script";
+  label: string;
+  content?: string;
+  prompt?: string;
+  aspectRatio?: string;
+  fromIndex?: number;
+  connectToPrev?: boolean;
+}
+
+export function planSkill(
+  skill: SkillDefinition,
+  brief: WorkflowBrief,
+): WorkflowAction[] {
+  const workflow = getWorkflow(skill);
+  const brand = brief.brand;
+  const context = [
+    brief.subject.trim(),
+    brief.details.trim(),
+    brief.reference && "参考素材 · " + brief.reference.name,
+    brand &&
+      [
+        "品牌 " + brand.name,
+        brand.primaryColor,
+        brand.secondaryColor,
+        brand.fontFamily,
+        brand.toneOfVoice,
+        brand.fixedModelName && "固定主体 " + brand.fixedModelName,
+        brand.forbiddenRules && "禁忌 " + brand.forbiddenRules,
+      ]
+        .filter(Boolean)
+        .join(" / "),
+    brief.preference && "创作偏好 · " + brief.preference.trim(),
+  ]
+    .filter(Boolean)
+    .join("\n");
+  const plan: WorkflowAction[] = [
+    {
+      nodeType: "text",
+      label: skill.name + " · 制作简报",
+      connectToPrev: false,
+      content: [
+        context,
+        "制作步骤",
+        ...workflow.steps.map((s, i) => i + 1 + ". " + s),
+        "交付核对",
+        ...workflow.checks,
+      ].join("\n"),
+    },
+  ];
+  let keyframe = 0;
+  for (const output of workflow.deliverables) {
+    const directions = [
+      context,
+      ...(skill.source === "custom" ? [skill.systemPrompt] : []),
+      output.instruction,
+      "验收 · " + workflow.checks.join(" / "),
+    ].join("\n");
+    plan.push({
+      nodeType: output.nodeType,
+      label: output.name,
+      aspectRatio: output.aspectRatio,
+      fromIndex: output.nodeType === "video" ? keyframe : 0,
+      ...(output.nodeType === "image" || output.nodeType === "video"
+        ? { prompt: directions }
+        : { content: directions }),
+    });
+    if (output.nodeType === "image") keyframe = plan.length - 1;
+  }
+  return plan;
+}
+
+export function skillGraph(
+  skill: SkillDefinition,
+  brief: WorkflowBrief,
+  originX = 60,
+) {
+  const nodes: StudioNode[] = [];
+  const edges: StudioEdge[] = [];
+  const link = (from: string, to: string) =>
+    edges.push({
+      id: "edge-" + from + "-" + to,
+      source: from,
+      target: to,
+      animated: true,
+    });
+  const referenceId = brief.reference ? crypto.randomUUID() : undefined;
+  if (referenceId && brief.reference)
+    nodes.push({
+      id: referenceId,
+      type: "studioNode",
+      position: { x: originX, y: 100 },
+      data: {
+        nodeType: "upload",
+        label: brief.reference.name,
+        outputUrl: brief.reference.url,
+        outputMediaType: "image",
+        status: "done",
+      },
+    });
+  const plan = planSkill(skill, brief);
+  const ids = plan.map(() => crypto.randomUUID());
+  const levels = new Map<number, number>();
+  const rows = new Map<number, number>();
+  plan.forEach((entry, i) => {
+    const level =
+      entry.fromIndex === undefined
+        ? 0
+        : (levels.get(entry.fromIndex) ?? 0) + 1;
+    const row = rows.get(level) || 0;
+    levels.set(i, level);
+    rows.set(level, row + 1);
+    nodes.push({
+      id: ids[i],
+      type: "studioNode",
+      position: {
+        x: originX + ((referenceId ? 1 : 0) + level) * 380,
+        y: 100 + row * 460,
+      },
+      data: {
+        nodeType: entry.nodeType,
+        label: entry.label,
+        prompt: entry.prompt,
+        content: entry.content,
+        aspectRatio: entry.aspectRatio,
+        status:
+          entry.nodeType === "text" || entry.nodeType === "script"
+            ? "done"
+            : "idle",
+      },
+    });
+    if (entry.fromIndex !== undefined) link(ids[entry.fromIndex], ids[i]);
+    if (
+      referenceId &&
+      (i === 0 ||
+        entry.nodeType === "image" ||
+        (entry.nodeType === "video" && entry.fromIndex === 0))
+    )
+      link(referenceId, ids[i]);
+  });
+  return { nodes, edges };
+}
+
+const nodeTypes: CanvasNodeType[] = [
+  "text",
+  "image",
+  "video",
+  "script",
+  "upload",
+  "audio",
+  "video-compose",
+  "image-editor",
+  "director",
+];
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === "object" && !Array.isArray(value);
+function str(v: unknown, max = 6000): string {
+  if (typeof v !== "string" || !v.trim() || v.length > max)
+    throw new Error("技能文件包含空字段或文字过长");
+  return v.trim();
+}
+function lines(v: unknown): string[] {
+  if (!Array.isArray(v) || !v.length || v.length > 16)
+    throw new Error("技能步骤或检查项格式错误");
+  return v.map((x) => str(x, 1500));
+}
+export type CustomSkillInput = Omit<
+  SkillDefinition,
+  "id" | "source" | "usageCount"
+>;
+
+export function readSkillFile(raw: string, fileName = ""): CustomSkillInput {
+  if (raw.length > 131072) throw new Error("技能文件上限为 128 KB");
+  if (/\.md$/i.test(fileName)) {
+    const normalized = raw
+      .replace(/^\uFEFF/, "")
+      .replace(/\r\n/g, "\n")
+      .trim();
+    const header = normalized.match(/^---\n([\s\S]*?)\n---(?:\n|$)/);
+    const body = normalized.slice(header?.[0].length || 0).trim();
+    const meta = (key: string) =>
+      header?.[1]
+        .match(new RegExp("^" + key + ": +([^\\n]+)", "m"))?.[1]
+        ?.trim()
+        .replace(/^["']|["']$/g, "");
+    const name =
+      meta("name") ||
+      body.match(/^# +(.+)$/m)?.[1] ||
+      fileName.replace(/\.md$/i, "");
+    const desc = meta("description");
+    const folded = header?.[1]
+      .match(/^description: +[>|]-?\n((?:[ \t]+[^\n]*(?:\n|$))+)/m)?.[1]
+      ?.split("\n")
+      .map((x) => x.trim())
+      .join(" ")
+      .trim();
+    return {
+      name: str(name, 100),
+      category: "通用创作",
+      description: (folded || desc || name).slice(0, 2000),
+      positiveTrigger: "按简报调用导入的制作方法",
+      systemPrompt: str(body, 60000),
+      recommendedNodeTypes: ["text", "image"],
+    };
+  }
+  let data: unknown;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    throw new Error("请选择从技能目录导出的 JSON 文件");
+  }
+  if (
+    !isObject(data) ||
+    data.format !== "luminaflow-skill" ||
+    data.version !== 1 ||
+    !isObject(data.skill)
+  )
+    throw new Error("不支持的技能格式或版本");
+  const input = data.skill;
+  const category = SKILL_CATEGORIES.find(
+    (c) => c === input.category && c !== "热门推荐" && c !== "发现",
+  );
+  if (
+    !category ||
+    !Array.isArray(input.recommendedNodeTypes) ||
+    !input.recommendedNodeTypes.length ||
+    input.recommendedNodeTypes.some((t) => !nodeTypes.includes(t))
+  )
+    throw new Error("技能分类或节点类型无效");
+  const output: CustomSkillInput = {
+    name: str(input.name, 100),
+    category,
+    description: str(input.description, 2000),
+    positiveTrigger: str(input.positiveTrigger, 1500),
+    systemPrompt: str(input.systemPrompt, 60000),
+    recommendedNodeTypes: [
+      ...new Set(input.recommendedNodeTypes as CanvasNodeType[]),
+    ],
+    negativeTrigger: input.negativeTrigger
+      ? str(input.negativeTrigger, 1500)
+      : undefined,
+    costGuardrail: input.costGuardrail
+      ? str(input.costGuardrail, 1500)
+      : undefined,
+  };
+  if (input.workflow !== undefined) {
+    const w = input.workflow;
+    if (
+      !isObject(w) ||
+      !Array.isArray(w.deliverables) ||
+      !w.deliverables.length ||
+      w.deliverables.length > 16
+    )
+      throw new Error("工作流缺少有效交付物");
+    const deliverables = w.deliverables.map((d): SkillDeliverable => {
+      if (
+        !isObject(d) ||
+        !["text", "image", "video", "script"].includes(String(d.nodeType))
+      )
+        throw new Error("交付物类型无效");
+      if (
+        d.aspectRatio &&
+        !["1:1", "3:4", "9:16", "16:9", "4:3"].includes(String(d.aspectRatio))
+      )
+        throw new Error("画幅无效");
+      return {
+        name: str(d.name, 160),
+        nodeType: d.nodeType as SkillDeliverable["nodeType"],
+        instruction: str(d.instruction, 60000),
+        aspectRatio: d.aspectRatio as string | undefined,
+      };
+    });
+    output.workflow = {
+      inputLabel: str(w.inputLabel, 240),
+      inputHint: str(w.inputHint, 1500),
+      steps: lines(w.steps),
+      checks: lines(w.checks),
+      deliverables,
+    };
+  }
+  return output;
+}
+
+export function skillFile(skill: SkillDefinition) {
+  const {
+    name,
+    category,
+    description,
+    positiveTrigger,
+    negativeTrigger,
+    costGuardrail,
+    systemPrompt,
+    recommendedNodeTypes,
+    workflow,
+  } = skill;
+  return JSON.stringify(
+    {
+      format: "luminaflow-skill",
+      version: 1,
+      skill: {
+        name,
+        category,
+        description,
+        positiveTrigger,
+        negativeTrigger,
+        costGuardrail,
+        systemPrompt,
+        recommendedNodeTypes,
+        workflow,
+      },
+    },
+    null,
+    2,
+  );
+}

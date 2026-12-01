@@ -1,0 +1,710 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  Download,
+  Eye,
+  EyeOff,
+  ImagePlus,
+  Pencil,
+  Redo2,
+  RotateCw,
+  Type,
+  Undo2,
+  X,
+} from "lucide-react";
+import { useStudioStore } from "@/store/useStudioStore";
+import type { CanvasProject, StudioNode } from "@/types/studio";
+import {
+  composite,
+  loadImage,
+  newArtwork,
+  renderBase,
+  sourceStamp,
+  type Artwork,
+  type ArtLayer,
+  type Point,
+} from "@/lib/artwork/layout";
+import { exportArtwork } from "@/lib/artwork/export";
+
+export function artSource(project: CanvasProject, node: StudioNode) {
+  const stored = node.data.artwork,
+    source = stored && project.nodes.find((n) => n.id === stored.sourceId);
+  if (
+    stored &&
+    source?.data.outputUrl &&
+    sourceStamp(source.data.outputUrl) === stored.sourceStamp
+  )
+    return { source, layout: stored.layout };
+  return { source: node, layout: newArtwork() };
+}
+const labelOf = (l: ArtLayer) =>
+  l.kind === "text"
+    ? l.text.slice(0, 20) || "文字"
+    : l.kind === "rect"
+      ? "矩形"
+      : l.kind === "ellipse"
+        ? "椭圆"
+        : "画笔";
+const bound = (v: number, min: number, max: number) =>
+  Math.max(min, Math.min(max, v));
+type Mark = Point & { note: string };
+export function ArtworkEditor({
+  project,
+  node,
+  onClose,
+}: {
+  project: CanvasProject;
+  node: StudioNode;
+  onClose: () => void;
+}) {
+  const resolved = useMemo(() => artSource(project, node), [project, node]);
+  const [layout, setLayout] = useState<Artwork>(resolved.layout);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [tool, setTool] = useState<"move" | "mark" | "draw">("move");
+  const [marks, setMarks] = useState<Mark[]>([]);
+  const [im, setIm] = useState<HTMLImageElement | null>(null);
+  const [err, setErr] = useState("");
+  const [exporting, setExporting] = useState(false);
+  const [format, setFormat] = useState("png");
+  const [undo, setUndo] = useState<Artwork[]>([]),
+    [redo, setRedo] = useState<Artwork[]>([]);
+  const drawing = useRef<{ start: Point; layer: string; old: Artwork } | null>(
+    null,
+  );
+  const display = useRef<HTMLCanvasElement>(null);
+  const selectedLayer = layout.layers.find((l) => l.id === selected);
+  const src = resolved.source.data.outputUrl || "";
+  useEffect(() => {
+    let active = true;
+    setIm(null);
+    setErr("");
+    loadImage(src)
+      .then((i) => {
+        if (active) setIm(i);
+      })
+      .catch((e) => {
+        if (active) setErr(e.message);
+      });
+    return () => {
+      active = false;
+    };
+  }, [src]);
+  const base = useMemo(
+    () => (im ? renderBase(im, layout) : null),
+    [
+      im,
+      layout.ratio,
+      layout.zoom,
+      layout.panX,
+      layout.panY,
+      layout.turns,
+      layout.flipX,
+      layout.flipY,
+      layout.light,
+      layout.saturation,
+      layout.removeCorner,
+    ],
+  );
+  useEffect(() => {
+    if (!base || !display.current) return;
+    const view = display.current;
+    view.width = base.width;
+    view.height = base.height;
+    view.getContext("2d")!.drawImage(composite(base, layout.layers), 0, 0);
+  }, [base, layout.layers]);
+  function record(previous: Artwork) {
+    setUndo((items) => [...items.slice(-24), previous]);
+    setRedo([]);
+  }
+  function update(next: Artwork) {
+    record(layout);
+    setLayout(next);
+  }
+  function patch(part: Partial<Artwork>) {
+    update({ ...layout, ...part });
+  }
+  function editLayer(id: string, part: Partial<ArtLayer>) {
+    patch({
+      layers: layout.layers.map((l) => (l.id === id ? { ...l, ...part } : l)),
+    });
+  }
+  function add(kind: ArtLayer["kind"]) {
+    const layer: ArtLayer = {
+      id: crypto.randomUUID(),
+      kind,
+      x: 0.12,
+      y: 0.15,
+      width: kind === "text" ? 0.72 : 0.32,
+      height: kind === "text" ? 0.06 : 0.18,
+      color: kind === "text" ? "#ffffff" : "#e5a03b",
+      text: kind === "text" ? "标题" : "",
+    };
+    patch({ layers: [...layout.layers, layer] });
+    setSelected(layer.id);
+    setTool("move");
+  }
+  function getPoint(e: React.PointerEvent<HTMLCanvasElement>): Point {
+    const bounds = e.currentTarget.getBoundingClientRect();
+    return {
+      x: bound((e.clientX - bounds.left) / bounds.width, 0, 1),
+      y: bound((e.clientY - bounds.top) / bounds.height, 0, 1),
+    };
+  }
+  function start(e: React.PointerEvent<HTMLCanvasElement>) {
+    const p = getPoint(e);
+    if (tool === "mark") {
+      if (marks.length < 10) setMarks([...marks, { ...p, note: "" }]);
+      return;
+    }
+    e.currentTarget.setPointerCapture(e.pointerId);
+    if (tool === "draw") {
+      const l: ArtLayer = {
+        id: crypto.randomUUID(),
+        kind: "path",
+        x: 0,
+        y: 0,
+        width: 1,
+        height: 0.007,
+        color: "#e5a03b",
+        text: "",
+        points: [p],
+      };
+      record(layout);
+      setLayout({ ...layout, layers: [...layout.layers, l] });
+      setSelected(l.id);
+      drawing.current = { start: p, layer: l.id, old: layout };
+      return;
+    }
+    const hit = [...layout.layers]
+      .reverse()
+      .find(
+        (l) =>
+          !l.hidden &&
+          l.kind !== "path" &&
+          p.x >= l.x &&
+          p.x <= l.x + l.width &&
+          p.y >= l.y &&
+          p.y <=
+            l.y +
+              l.height *
+                (l.kind === "text" ? l.text.split("\n").length * 1.2 : 1),
+      );
+    const layer = hit || selectedLayer;
+    if (layer) {
+      setSelected(layer.id);
+      drawing.current = { start: p, layer: layer.id, old: layout };
+      record(layout);
+    }
+  }
+  function move(e: React.PointerEvent<HTMLCanvasElement>) {
+    const d = drawing.current;
+    if (!d) return;
+    const p = getPoint(e);
+    if (tool === "draw")
+      setLayout((prev) => ({
+        ...prev,
+        layers: prev.layers.map((l) =>
+          l.id === d.layer
+            ? { ...l, points: [...(l.points || []), p].slice(0, 3000) }
+            : l,
+        ),
+      }));
+    else {
+      const old = d.old.layers.find((l) => l.id === d.layer);
+      if (old)
+        setLayout((prev) => ({
+          ...prev,
+          layers: prev.layers.map((l) =>
+            l.id === d.layer
+              ? {
+                  ...l,
+                  x: bound(old.x + p.x - d.start.x, -0.9, 0.99),
+                  y: bound(old.y + p.y - d.start.y, -0.9, 0.99),
+                }
+              : l,
+          ),
+        }));
+    }
+  }
+  function save(annotate = false) {
+    if (
+      !base ||
+      (annotate && (!marks.length || marks.some((m) => !m.note.trim())))
+    )
+      return;
+    try {
+      const s = useStudioStore.getState(),
+        p = s.projects.find((p) => p.id === project.id && !p.deleted);
+      if (!p || !p.nodes.some((n) => n.id === node.id))
+        throw new Error("原节点已移除");
+      const url = composite(base, layout.layers).toDataURL("image/webp", 0.9);
+      const version: StudioNode = {
+        id: crypto.randomUUID(),
+        type: "studioNode",
+        position: {
+          x: node.position.x + 390,
+          y: Math.max(
+            node.position.y,
+            ...p.nodes
+              .filter(
+                (n) =>
+                  n.position.x > node.position.x + 200 &&
+                  n.position.x < node.position.x + 550,
+              )
+              .map((n) => n.position.y + 430),
+          ),
+        },
+        data: {
+          nodeType: "upload",
+          label: node.data.label + " · 编辑版",
+          outputUrl: url,
+          outputMediaType: "image",
+          status: "done",
+          artwork: {
+            sourceId: resolved.source.id,
+            sourceStamp: sourceStamp(src),
+            layout,
+          },
+        },
+      };
+      const nodes = [...p.nodes, version];
+      const edges = [
+        ...p.edges,
+        {
+          id: crypto.randomUUID(),
+          source: node.id,
+          target: version.id,
+          animated: true,
+        },
+      ];
+      if (annotate) {
+        const edit: StudioNode = {
+          id: crypto.randomUUID(),
+          type: "studioNode",
+          position: { x: version.position.x + 390, y: version.position.y },
+          data: {
+            nodeType: "image-editor",
+            label: "按标记修改",
+            status: "idle",
+            prompt: marks
+              .map(
+                (m, i) =>
+                  i +
+                  1 +
+                  ". 以图像左上角为原点，横向 " +
+                  Math.round(m.x * 100) +
+                  "%，纵向 " +
+                  Math.round(m.y * 100) +
+                  "% · " +
+                  m.note.trim(),
+              )
+              .join("\n"),
+          },
+        };
+        nodes.push(edit);
+        edges.push({
+          id: crypto.randomUUID(),
+          source: version.id,
+          target: edit.id,
+          animated: true,
+        });
+      }
+      s.setProjectGraph(p.id, nodes, edges);
+      s.pushToast(
+        annotate ? "已建立带位置说明的编辑节点" : "编辑版已存到画布",
+        "success",
+      );
+      onClose();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "保存失败");
+    }
+  }
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-2"
+      role="dialog"
+      aria-modal="true"
+      aria-label="图像编辑台"
+    >
+      <section className="flex max-h-[96vh] w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg)]">
+        <header className="flex items-center justify-between border-b border-[var(--border)] p-4">
+          <div>
+            <h2 className="font-semibold">图像编辑台</h2>
+            <p className="text-xs text-[var(--ink-3)]">{node.data.label}</p>
+          </div>
+          <button
+            aria-label="关闭图像编辑台"
+            className="studio-secondary"
+            onClick={onClose}
+          >
+            <X size={16} />
+          </button>
+        </header>
+        <div className="grid min-h-0 overflow-auto lg:grid-cols-[minmax(0,1fr)_290px]">
+          <div className="flex min-h-48 flex-col items-center justify-center gap-3 bg-[var(--page)] p-3">
+            {base ? (
+              <div
+                className="relative w-fit max-w-full"
+                style={{ lineHeight: 0 }}
+              >
+                <canvas
+                  ref={display}
+                  aria-label="编辑预览"
+                  className="block max-h-[58vh] max-w-full touch-none"
+                  style={{ cursor: tool === "move" ? "move" : "crosshair" }}
+                  onPointerDown={start}
+                  onPointerMove={move}
+                  onPointerUp={() => {
+                    drawing.current = null;
+                  }}
+                  onPointerCancel={() => {
+                    drawing.current = null;
+                  }}
+                />
+                {marks.map((m, i) => (
+                  <span
+                    key={i}
+                    className="pointer-events-none absolute grid h-5 w-5 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-[var(--accent)] text-[10px] font-semibold text-black"
+                    style={{ left: m.x * 100 + "%", top: m.y * 100 + "%" }}
+                  >
+                    {i + 1}
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <p className="text-sm text-[var(--ink-3)]">
+                {err || "读取图像中…"}
+              </p>
+            )}
+            <div className="flex flex-wrap justify-center gap-2">
+              <button
+                className="studio-secondary"
+                disabled={!undo.length}
+                aria-label="撤销编辑"
+                onClick={() => {
+                  setRedo([...redo, layout]);
+                  setLayout(undo.at(-1)!);
+                  setUndo(undo.slice(0, -1));
+                }}
+              >
+                <Undo2 size={14} />
+              </button>
+              <button
+                className="studio-secondary"
+                disabled={!redo.length}
+                aria-label="重做编辑"
+                onClick={() => {
+                  setUndo([...undo, layout]);
+                  setLayout(redo.at(-1)!);
+                  setRedo(redo.slice(0, -1));
+                }}
+              >
+                <Redo2 size={14} />
+              </button>
+              {(["move", "draw", "mark"] as const).map((m, i) => (
+                <button
+                  key={m}
+                  className="studio-secondary"
+                  aria-pressed={tool === m}
+                  onClick={() => setTool(m)}
+                >
+                  {["移动图层", "画笔", "标记修改"][i]}
+                </button>
+              ))}
+            </div>
+          </div>
+          <aside className="skill-author space-y-3 p-4">
+            <label>
+              画幅
+              <select
+                aria-label="画幅"
+                className="studio-field"
+                value={layout.ratio}
+                onChange={(e) => patch({ ratio: e.target.value })}
+              >
+                {["原图", "1:1", "3:4", "4:3", "9:16", "16:9"].map((v) => (
+                  <option key={v}>{v}</option>
+                ))}
+              </select>
+            </label>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                className="studio-secondary"
+                onClick={() => patch({ turns: (layout.turns + 1) % 4 })}
+              >
+                <RotateCw size={13} />
+                旋转
+              </button>
+              <button
+                className="studio-secondary"
+                aria-pressed={layout.flipX}
+                onClick={() => patch({ flipX: !layout.flipX })}
+              >
+                左右翻转
+              </button>
+              <button
+                className="studio-secondary"
+                aria-pressed={layout.flipY}
+                onClick={() => patch({ flipY: !layout.flipY })}
+              >
+                上下翻转
+              </button>
+            </div>
+            {(
+              [
+                ["zoom", "裁剪放大", 1, 3, 0.05],
+                ["panX", "横向取景", -1, 1, 0.02],
+                ["panY", "纵向取景", -1, 1, 0.02],
+                ["light", "亮度", 50, 150, 1],
+                ["saturation", "饱和度", 0, 160, 1],
+              ] as const
+            ).map(([key, label, min, max, step]) => (
+              <label
+                className="!flex items-center justify-between gap-2"
+                key={key}
+              >
+                {label}
+                <input
+                  aria-label={label}
+                  type="range"
+                  min={min}
+                  max={max}
+                  step={step}
+                  value={layout[key]}
+                  onChange={(e) => patch({ [key]: Number(e.target.value) })}
+                />
+              </label>
+            ))}
+            <button
+              className="studio-secondary"
+              aria-pressed={layout.removeCorner}
+              onClick={() => patch({ removeCorner: !layout.removeCorner })}
+            >
+              左上角取色去底
+            </button>
+            <div className="border-t border-[var(--border)] pt-3">
+              <h3 className="mb-2 text-sm">图层</h3>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  className="studio-secondary"
+                  onClick={() => add("text")}
+                >
+                  <Type size={13} />
+                  文字
+                </button>
+                <button
+                  className="studio-secondary"
+                  onClick={() => add("rect")}
+                >
+                  矩形
+                </button>
+                <button
+                  className="studio-secondary"
+                  onClick={() => add("ellipse")}
+                >
+                  椭圆
+                </button>
+              </div>
+            </div>
+            {layout.layers.map((l) => (
+              <div className="flex gap-1" key={l.id}>
+                <button
+                  className="studio-secondary flex-1"
+                  aria-pressed={l.id === selected}
+                  onClick={() => {
+                    setSelected(l.id);
+                    setTool("move");
+                  }}
+                >
+                  {labelOf(l)}
+                </button>
+                <button
+                  className="studio-secondary"
+                  aria-label="切换图层可见"
+                  onClick={() => editLayer(l.id, { hidden: !l.hidden })}
+                >
+                  {l.hidden ? <EyeOff size={13} /> : <Eye size={13} />}
+                </button>
+              </div>
+            ))}
+            {selectedLayer && (
+              <div className="space-y-2">
+                {selectedLayer.kind === "text" && (
+                  <label>
+                    文字内容
+                    <textarea
+                      className="studio-field"
+                      maxLength={500}
+                      value={selectedLayer.text}
+                      onChange={(e) =>
+                        editLayer(selectedLayer.id, { text: e.target.value })
+                      }
+                    />
+                  </label>
+                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    aria-label="图层颜色"
+                    type="color"
+                    value={selectedLayer.color}
+                    onChange={(e) =>
+                      editLayer(selectedLayer.id, { color: e.target.value })
+                    }
+                  />
+                  <button
+                    className="studio-secondary"
+                    onClick={() =>
+                      patch({
+                        layers: [
+                          ...layout.layers.filter((l) => l.id !== selected),
+                          selectedLayer,
+                        ],
+                      })
+                    }
+                  >
+                    置顶
+                  </button>
+                  <button
+                    className="studio-secondary"
+                    onClick={() => {
+                      patch({
+                        layers: layout.layers.filter((l) => l.id !== selected),
+                      });
+                      setSelected(null);
+                    }}
+                  >
+                    移除图层
+                  </button>
+                </div>
+                <label>
+                  图层高度
+                  <input
+                    className="ml-2"
+                    aria-label="图层高度"
+                    type="range"
+                    min=".005"
+                    max=".8"
+                    step=".005"
+                    value={selectedLayer.height}
+                    onChange={(e) =>
+                      editLayer(selectedLayer.id, {
+                        height: Number(e.target.value),
+                      })
+                    }
+                  />
+                </label>
+                <label>
+                  图层宽度
+                  <input
+                    className="ml-2"
+                    aria-label="图层宽度"
+                    type="range"
+                    min=".05"
+                    max="1"
+                    step=".01"
+                    value={selectedLayer.width}
+                    onChange={(e) =>
+                      editLayer(selectedLayer.id, {
+                        width: Number(e.target.value),
+                      })
+                    }
+                  />
+                </label>
+              </div>
+            )}
+            {(tool === "mark" || marks.length > 0) && (
+              <div className="space-y-2">
+                <p className="text-xs text-[var(--ink-2)]">
+                  点图定位，逐点填写修改要求。{marks.length}/10
+                </p>
+                {marks.map((m, i) => (
+                  <div className="flex gap-1" key={i}>
+                    <input
+                      className="studio-field"
+                      aria-label={"标记 " + (i + 1)}
+                      maxLength={300}
+                      placeholder={"标记 " + (i + 1) + " 的修改说明"}
+                      value={m.note}
+                      onChange={(e) =>
+                        setMarks(
+                          marks.map((a, j) =>
+                            i === j ? { ...a, note: e.target.value } : a,
+                          ),
+                        )
+                      }
+                    />
+                    <button
+                      aria-label="移除标记"
+                      onClick={() => setMarks(marks.filter((_, j) => j !== i))}
+                    >
+                      <X size={13} />
+                    </button>
+                  </div>
+                ))}
+                <button
+                  className="studio-secondary"
+                  disabled={
+                    !base || !marks.length || marks.some((m) => !m.note.trim())
+                  }
+                  onClick={() => save(true)}
+                >
+                  <Pencil size={13} />
+                  建立标记修改节点
+                </button>
+              </div>
+            )}
+          </aside>
+        </div>
+        {err && (
+          <p role="alert" className="px-4 text-sm text-[var(--down)]">
+            {err}
+          </p>
+        )}
+        <footer className="flex flex-wrap justify-end gap-2 border-t border-[var(--border)] p-3">
+          <select
+            aria-label="导出格式"
+            className="studio-field !w-auto"
+            value={format}
+            onChange={(e) => setFormat(e.target.value)}
+          >
+            {["png", "jpeg", "svg", "psd", "pptx", "html", "pdf"].map((f) => (
+              <option key={f} value={f}>
+                {f === "pdf" ? "打印 / PDF" : f.toUpperCase()}
+              </option>
+            ))}
+          </select>
+          <button
+            className="studio-secondary"
+            disabled={!base || exporting}
+            onClick={async () => {
+              if (!base) return;
+              setExporting(true);
+              setErr("");
+              try {
+                await exportArtwork(format, node.data.label, [
+                  { base, layers: layout.layers, name: node.data.label },
+                ]);
+              } catch (e) {
+                setErr(e instanceof Error ? e.message : "导出失败");
+              } finally {
+                setExporting(false);
+              }
+            }}
+          >
+            <Download size={14} />
+            导出文件
+          </button>
+          <button
+            className="lf-btn-primary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm"
+            disabled={!base}
+            onClick={() => save()}
+          >
+            <ImagePlus size={15} />
+            另存到画布
+          </button>
+        </footer>
+      </section>
+    </div>
+  );
+}

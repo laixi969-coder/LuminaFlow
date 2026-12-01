@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   Bell,
+  CalendarClock,
   BookOpen,
   Building2,
   Compass,
@@ -23,6 +24,7 @@ import {
   Workflow,
   X,
 } from "lucide-react";
+import { hasStudioStorageError } from "@/store/studioStorage";
 import { useStudioStore } from "@/store/useStudioStore";
 import { ApiConfigModal } from "@/components/modals/ApiConfigModal";
 import { SkillMarketplaceModal } from "@/components/modals/SkillMarketplaceModal";
@@ -31,6 +33,7 @@ import { DashboardModal } from "@/components/modals/DashboardModal";
 import { NotificationsPopover } from "@/components/modals/NotificationsPopover";
 import { AccountModal } from "@/components/modals/AccountModal";
 import { CommandPalette } from "@/components/modals/CommandPalette";
+import { CommissionClock } from "@/components/skills/CommissionClock";
 import { ToastHost } from "@/components/shell/ToastHost";
 
 interface AppShellProps {
@@ -73,7 +76,6 @@ export function AppShell({ children, hideSidebar = false, fullBleed = false }: A
     apiConfig,
     setApiModalOpen,
     setTasksDrawerOpen,
-    setSkillModalOpen,
     setDashboardModalOpen,
     setNotificationsOpen,
     setAccountModalOpen,
@@ -81,11 +83,29 @@ export function AppShell({ children, hideSidebar = false, fullBleed = false }: A
     createProject,
   } = useStudioStore();
 
+  const [ready,setReady]=useState(false);
+  const [storageError,setStorageError]=useState(false);
+  useEffect(()=>{
+    const unsubscribe=useStudioStore.persist.onFinishHydration(()=>setReady(true));
+    setReady(useStudioStore.persist.hasHydrated());
+    setStorageError(hasStudioStorageError());
+    const failed=()=>setStorageError(true);
+    window.addEventListener("luminaflow-storage-error",failed);
+    return ()=>{unsubscribe();window.removeEventListener("luminaflow-storage-error",failed);};
+  },[]);
+  const [serverLive,setServerLive]=useState(false);
+  useEffect(()=>{
+    const controller=new AbortController();
+    fetch("/api/env-status",{signal:controller.signal}).then(r=>r.ok?r.json():null).then(s=>{
+      if(s && !controller.signal.aborted)setServerLive(Boolean(s.llmConfigured||s.imageConfigured||s.videoConfigured));
+    }).catch(()=>{});
+    return ()=>controller.abort();
+  },[]);
   const activeProjects = projects.filter((p) => !p.deleted).slice(0, 8);
   const runningTasks = tasks.filter((t) => t.status === "running" || t.status === "queued").length;
   const unreadNotifs = notifications.filter((n) => !n.read).length;
   const hasLiveApi = Boolean(
-    apiConfig.llmApiKey ||
+    serverLive || apiConfig.llmApiKey ||
       apiConfig.imageApiKey ||
       apiConfig.videoApiKey ||
       apiConfig.imageProtocol === "comfyui" ||
@@ -104,6 +124,8 @@ export function AppShell({ children, hideSidebar = false, fullBleed = false }: A
   ];
 
   const createItems = [
+    { href: "/skills", label: "技能工作台", icon: SlidersHorizontal },
+    { href: "/commissions", label: "设计委托", icon: CalendarClock },
     { href: "/templates", label: "爆款模板", icon: Compass },
     { href: "/apps", label: "应用市场", icon: LayoutGrid },
     { href: "/learn", label: "学习中心", icon: BookOpen },
@@ -176,16 +198,7 @@ export function AppShell({ children, hideSidebar = false, fullBleed = false }: A
             </Link>
           );
         })}
-        <button
-          onClick={() => {
-            setMobileNavOpen(false);
-            setSkillModalOpen(true);
-          }}
-          className="flex h-9 w-full items-center gap-2.5 whitespace-nowrap rounded-lg px-2.5 text-[13.5px] text-[var(--ink-2)] transition-colors duration-150 hover:bg-[var(--bg)] hover:text-[var(--ink-1)]"
-        >
-          <SlidersHorizontal className="h-4 w-4 shrink-0 text-[var(--ink-3)]" strokeWidth={1.6} />
-          {!collapsed && <span className="truncate">技能目录</span>}
-        </button>
+
       </div>
 
       <div className="mt-6 space-y-0.5">
@@ -482,7 +495,8 @@ export function AppShell({ children, hideSidebar = false, fullBleed = false }: A
           id="main-content"
           className={`min-h-0 flex-1 ${fullBleed ? "overflow-hidden" : "overflow-y-auto"}`}
         >
-          {children}
+          {storageError&&<p role="alert" className="bg-[var(--bg)] p-2 text-sm text-[var(--down)]">{ready?"设备未能保存最新修改，请先导出画布文件。":"读取本地工作区失败，请检查浏览器存储后重新加载。"}</p>}
+          {ready?children:<div className="p-6 text-sm text-[var(--ink-3)]">{storageError?<button className="studio-secondary" onClick={()=>window.location.reload()}>重新加载</button>:"正在读取本地工作区…"}</div>}
         </main>
       </div>
 
@@ -494,6 +508,7 @@ export function AppShell({ children, hideSidebar = false, fullBleed = false }: A
       <NotificationsPopover />
       <AccountModal />
       <CommandPalette />
+      <CommissionClock />
       <ToastHost />
     </div>
   );

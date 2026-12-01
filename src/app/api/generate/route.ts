@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { FormData } from "undici";
 import { buildDemoVisualDataUrl, resolveProviders } from "@/lib/providers";
 import {
   assertSafeUrl,
@@ -181,24 +182,22 @@ export async function POST(req: Request) {
             ? "1024x1536"
             : "1024x1024";
 
-      const res = await fetchWithTimeout(
-        `${providers.image.baseUrl}/images/generations`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${providers.image.apiKey}`,
-          },
-          body: JSON.stringify({
-            model: modelToUse || "gpt-image-1.5",
-            prompt: cleanPrompt,
-            n: liveCount,
-            size,
-          }),
-        },
-        60000,
-        { allowLocalhost: true }
-      );
+      let path="/images/generations";
+      const headers:Record<string,string>={Authorization:"Bearer "+providers.image.apiKey};
+      let payload: string | FormData;
+      if(body.referenceImageUrl){
+        const match=body.referenceImageUrl.match(/^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/);
+        if(!match || match[2].length>12*1024*1024)return NextResponse.json({error:"此图像编辑通道需要 9 MB 以内的 PNG、JPEG 或 WebP 本地参考图"}, {status:400});
+        path="/images/edits";
+        const form=new FormData();
+        form.append("image",new Blob([new Uint8Array(Buffer.from(match[2],"base64"))],{type:match[1]}),"reference."+match[1].split("/")[1]);
+        form.append("model",modelToUse || "gpt-image-1.5");form.append("prompt",cleanPrompt);form.append("n",String(liveCount));form.append("size",size);
+        payload=form;
+      }else{
+        headers["Content-Type"]="application/json";
+        payload=JSON.stringify({model:modelToUse || "gpt-image-1.5",prompt:cleanPrompt,n:liveCount,size});
+      }
+      const res=await fetchWithTimeout(providers.image.baseUrl+path,{method:"POST",headers,body:payload},60000,{allowLocalhost:true,maxResponseBytes:32*1024*1024});
 
       if (!res.ok) {
         const errText = await res.text();
@@ -215,6 +214,7 @@ export async function POST(req: Request) {
         )
         .filter(Boolean);
 
+      if(!outputs.length)return NextResponse.json({error:"图像通道未返回媒体文件"},{status:502});
       return NextResponse.json({
         status: "succeeded",
         providerMode: "live",

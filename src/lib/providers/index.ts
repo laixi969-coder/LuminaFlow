@@ -45,17 +45,20 @@ export function resolveProviders(clientConfig?: Partial<ApiProviderConfig>): Res
     .trim()
     .replace(/\/+$/, "");
   const llmModel = (
-    clientConfig?.llmModel ||
+    (clientLlmKey && clientConfig?.llmModel) ||
     process.env.LLM_MODEL ||
+    clientConfig?.llmModel ||
     "gemini-2.5-flash"
   ).trim();
 
+  const clientImageKey = (clientConfig?.imageApiKey || "").trim();
+  const envImageKey = (process.env.IMAGE_API_KEY || "").trim();
+  const useClientImage = Boolean(clientImageKey) || !envImageKey || clientConfig?.imageProtocol === "comfyui";
   const imageProtocol: ImageProviderProtocol =
-    clientConfig?.imageProtocol ||
+    (useClientImage && clientConfig?.imageProtocol) ||
     (process.env.IMAGE_PROTOCOL as ImageProviderProtocol) ||
     "fal";
-  const clientImageKey = (clientConfig?.imageApiKey || "").trim();
-  const imageApiKey = clientImageKey || (process.env.IMAGE_API_KEY || "").trim();
+  const imageApiKey = imageProtocol === "comfyui" ? "" : clientImageKey || envImageKey;
   const imageSecretKey = (
     clientImageKey
       ? clientConfig?.imageSecretKey || ""
@@ -69,17 +72,20 @@ export function resolveProviders(clientConfig?: Partial<ApiProviderConfig>): Res
     .trim()
     .replace(/\/+$/, "");
   const imageModel = (
-    clientConfig?.imageModel ||
+    (useClientImage && clientConfig?.imageModel) ||
     process.env.IMAGE_MODEL ||
+    clientConfig?.imageModel ||
     "fal-ai/flux-2-pro"
   ).trim();
 
+  const clientVideoKey = (clientConfig?.videoApiKey || "").trim();
+  const envVideoKey = (process.env.VIDEO_API_KEY || "").trim();
+  const useClientVideo = Boolean(clientVideoKey) || !envVideoKey || clientConfig?.videoProtocol === "comfyui";
   const videoProtocol: VideoProviderProtocol =
-    clientConfig?.videoProtocol ||
+    (useClientVideo && clientConfig?.videoProtocol) ||
     (process.env.VIDEO_PROTOCOL as VideoProviderProtocol) ||
     "kling";
-  const clientVideoKey = (clientConfig?.videoApiKey || "").trim();
-  const videoApiKey = clientVideoKey || (process.env.VIDEO_API_KEY || "").trim();
+  const videoApiKey = videoProtocol === "comfyui" ? "" : clientVideoKey || envVideoKey;
   const videoSecretKey = (
     clientVideoKey
       ? clientConfig?.videoSecretKey || ""
@@ -93,8 +99,9 @@ export function resolveProviders(clientConfig?: Partial<ApiProviderConfig>): Res
     .trim()
     .replace(/\/+$/, "");
   const videoModel = (
-    clientConfig?.videoModel ||
+    (useClientVideo && clientConfig?.videoModel) ||
     process.env.VIDEO_MODEL ||
+    clientConfig?.videoModel ||
     "kling-v2-6"
   ).trim();
 
@@ -150,17 +157,18 @@ export function buildDemoVisualDataUrl(params: {
   accentHex?: string;
   badge?: string;
 }): string {
-  const ratio = params.aspectRatio || "3:4";
+  const ratio = ["3:4","4:3","1:1","9:16","16:9"].includes(params.aspectRatio || "") ? params.aspectRatio : "3:4";
   const [w, h] =
     ratio === "16:9"
       ? [960, 540]
       : ratio === "9:16"
         ? [540, 960]
+        : ratio === "4:3" ? [960,720]
         : ratio === "1:1"
           ? [768, 768]
           : [720, 960];
 
-  const accent = params.accentHex || "#e5a03b";
+  const accent = /^#[\da-f]{6}$/i.test(params.accentHex || "") ? params.accentHex : "#e5a03b";
   const safeTitle = escapeXml(params.title.slice(0, 32));
   const safeSub = escapeXml(params.subtitle.slice(0, 74));
   const badge = escapeXml(params.badge || "DEMO VIEWFINDER");
