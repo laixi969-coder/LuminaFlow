@@ -63,6 +63,8 @@ import { ArtworkEditor } from "./ArtworkEditor";
 import { ProjectFiles } from "./ProjectFiles";
 import { CanvasReview } from "./CanvasReview";
 import { MediaPickerModal } from "@/components/modals/MediaPickerModal";
+import { prepareRemake } from "@/lib/remake/recipe";
+import { runRemake } from "@/lib/remake/run";
 import { TEMPLATES } from "@/data/templates";
 import { searchSkills, skillExample, slashQuery } from "@/lib/skills/workflow";
 import type {
@@ -324,6 +326,10 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
       const currentProj = useStudioStore.getState().projects.find((p) => p.id === projectId);
       if (!currentProj) return;
       const targetNode = currentProj.nodes.find((n) => n.id === nodeId);
+      if (targetNode?.data.remake) {
+        if (["image","video","video-compose"].includes(targetNode.data.nodeType)) await runRemake(projectId,nodeId);
+        return;
+      }
       if (!targetNode || targetNode.data.status==="running" || !mountedRef.current) return;
 
       const upstreamIds = currentProj.edges
@@ -1307,7 +1313,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
 
               {(leftPopover === "templates" || leftPopover === "workflows") && (
                 <div className="space-y-2">
-                  {(leftPopover === "templates" ? TEMPLATES : savedWorkflows).map((wf) => (
+                  {(leftPopover === "templates" ? TEMPLATES.map(t => prepareRemake(t)) : savedWorkflows).map((wf) => (
                     <button
                       key={wf.id}
                       onClick={() => {
@@ -1581,6 +1587,10 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
             <div className="h-4 w-px bg-white/[0.08]" />
             <button
               onClick={async () => {
+                if (project.nodes.length && project.nodes.every(n=>n.data.remake)) {
+                  await runRemake(projectId);
+                  return;
+                }
                 const queued=new Set(project.nodes.filter(n=>n.data.nodeType!=="upload" && !(n.data.nodeType==="text" && n.data.status==="done")).map(n=>n.id));
                 const order:string[]=[];
                 while(queued.size){

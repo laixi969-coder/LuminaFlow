@@ -1,273 +1,386 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Loader2, Sparkles, Upload, Workflow, X } from "lucide-react";
-import { useStudioStore } from "@/store/useStudioStore";
+import { Download, Loader2, Play, Upload, Workflow, X } from "lucide-react";
+import { StudioImage } from "@/components/StudioImage";
 import { MediaPickerModal } from "./MediaPickerModal";
-import type { WorkflowTemplate } from "@/types/studio";
+import { useStudioStore } from "@/store/useStudioStore";
+import type { CatalogTemplate } from "@/data/templates";
+import originals from "@/data/templateCoverPrompts.json";
+import {
+  prepareRemake,
+  remakeInputs,
+  templateDirection,
+} from "@/lib/remake/recipe";
+import { checkRemakeChannels, runRemake } from "@/lib/remake/run";
+import { downloadRemakeProof } from "@/lib/remake/proof";
+import {
+  readReferenceFile,
+  styleImageTypes,
+} from "@/lib/skills/referenceStyle";
 
-interface TemplateRemakeModalProps {
-  template: WorkflowTemplate | null;
+interface Props {
+  template: CatalogTemplate | null;
   onClose: () => void;
+  initialProduct?: string | null;
+  initialHeadline?: string;
+  initialSelling?: string;
 }
 
-export function TemplateRemakeModal({ template, onClose }: TemplateRemakeModalProps) {
+export function TemplateRemakeModal({ template, onClose, ...initial }: Props) {
+  return template ? (
+    <RemakeForm
+      key={template.id}
+      template={template}
+      onClose={onClose}
+      {...initial}
+    />
+  ) : null;
+}
+
+function RemakeForm({
+  template,
+  onClose,
+  initialProduct,
+  initialHeadline,
+  initialSelling,
+}: Props & { template: CatalogTemplate }) {
   const router = useRouter();
-  const fileRef = useRef<HTMLInputElement>(null);
-  const {
-    createProjectFromTemplate,
-    apiConfig,
-    addTask,
-    addAsset,
-    deductCredits,
-    activeBrandKitId,
-    brandKits,
-  } = useStudioStore();
-
-  const [productImage, setProductImage] = useState<string | null>(null);
-  const [productLabel, setProductLabel] = useState("");
-  const [headline, setHeadline] = useState(template?.defaultHeadline || "");
-  const [sellingPoint, setSellingPoint] = useState(template?.defaultSellingPoint || "");
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const [generating, setGenerating] = useState(false);
-  const [resultUrl, setResultUrl] = useState<string | null>(null);
-  const [resultNote, setResultNote] = useState<string | null>(null);
-
-  if (!template) return null;
-
-  const activeBrand = brandKits.find((b) => b.id === activeBrandKitId) || null;
-
-  const handleUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setProductLabel(file.name);
-    const reader = new FileReader();
-    reader.onload = () => setProductImage(String(reader.result));
-    reader.readAsDataURL(file);
+  const store = useStudioStore();
+  const input = useRef<HTMLInputElement>(null);
+  const lock = useRef(false);
+  const [product, setProduct] = useState({
+    name: initialProduct ? "我的商品" : "",
+    url: initialProduct || "",
+  });
+  const [headline, setHeadline] = useState(
+    initialHeadline || template.defaultHeadline || "",
+  );
+  const [selling, setSelling] = useState(
+    initialSelling || template.defaultSellingPoint || "",
+  );
+  const [direction, setDirection] = useState(templateDirection(template));
+  const [picker, setPicker] = useState(false);
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const [preview, setPreview] = useState("");
+  useEffect(
+    () => () => {
+      if (preview) URL.revokeObjectURL(preview);
+    },
+    [preview],
+  );
+  const brand = store.brandKits.find((b) => b.id === store.activeBrandKitId);
+  const brief = {
+    productName: product.name,
+    productImage: product.url,
+    headline,
+    sellingPoint: selling,
+    direction,
+    brand,
   };
+  const plan = prepareRemake(template, brief);
+  const media = plan.nodes.filter((n) =>
+    ["image", "video", "video-compose"].includes(n.data.nodeType),
+  );
+  const images = media.filter((n) => n.data.nodeType === "image").length;
+  const videos = media.filter((n) => n.data.nodeType === "video").length;
+  const original = originals[template.cover as keyof typeof originals];
 
-  const handleQuickRemake = async () => {
-    if (generating) return;
-    setGenerating(true);
-    setResultNote(null);
+  async function act(mode: "live" | "canvas" | "proof") {
+    if (lock.current) return;
+    lock.current = true;
+    setBusy(mode);
+    setError("");
     try {
-      const prompt = `复刻模板「${template.name}」风格与构图（${template.description}），替换商品主体为「${
-        productLabel || "我的主打商品"
-      }」，主标题「${headline || template.defaultHeadline || template.name}」，核心卖点「${
-        sellingPoint || template.defaultSellingPoint || "高质感商业视觉"
-      }」`;
-
-      const appSlug = template.mediaType === "video" ? "video-remake" : "poster-remake";
-      const res = await fetch("/api/generate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          appSlug,
-          appName: `做同款 · ${template.name}`,
-          prompt,
-          aspectRatio: template.mediaType === "video" ? "9:16" : "3:4",
-          referenceImageUrl: productImage || undefined,
-          accentHex: activeBrand?.secondaryColor || "#e5a03b",
-          apiConfig,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "同款生成失败");
-
-      const cost = template.mediaType === "video" ? 30 : 15;
-      deductCredits(cost, `模板做同款：${template.name}`);
-      addTask({
-        id: `task-${Date.now()}`,
-        appSlug,
-        appName: `做同款 · ${template.name}`,
-        prompt,
-        status: data.status === "running" ? "running" : "succeeded",
-        creditsUsed: cost,
-        providerMode: data.providerMode,
-        providerLabel: data.providerLabel,
-        outputUrl: data.outputUrl,
-        outputMediaType: data.outputMediaType,
-        outputText: data.note,
-        externalPoll: data.externalPoll,
-        createdAt: new Date().toISOString(),
-      });
-      if (data.outputUrl) {
-        setResultUrl(data.outputUrl);
-        addAsset({
-          name: `${template.name} · 同款成片`,
-          type: data.outputMediaType === "video" ? "video" : "image",
-          url: data.outputUrl,
-          source: `模板同款：${template.name}`,
-        });
+      if (mode === "proof") {
+        setPreview(await downloadRemakeProof(template, brief));
+        return;
       }
-      setResultNote(data.note);
-    } catch (err) {
-      setResultNote(err instanceof Error ? err.message : "生成异常");
+      if (mode === "live")
+        await checkRemakeChannels(plan.nodes, store.apiConfig);
+      const proj = store.createProjectFromTemplate(plan);
+      if (mode === "live") void runRemake(proj.id);
+      onClose();
+      router.push("/canvas/" + proj.id);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "制作失败");
     } finally {
-      setGenerating(false);
+      lock.current = false;
+      setBusy("");
     }
-  };
-
-  const handleOpenCanvas = () => {
-    const proj = createProjectFromTemplate(template);
-    onClose();
-    router.push(`/canvas/${proj.id}`);
-  };
-
+  }
+  if (store.apiModalOpen) return null;
   return (
     <>
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-[2px]">
-        <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--bg)]">
-          <div
-            className="relative flex h-36 items-end justify-between p-5"
-            style={{ background: template.accentGradient }}
-          >
-            <button
-              onClick={onClose}
-              className="absolute right-4 top-4 flex h-8 w-8 items-center justify-center rounded-lg bg-black/55 text-[var(--ink-1)] hover:bg-black/75"
-            >
-              <X className="h-4 w-4" strokeWidth={1.5} />
-            </button>
-            <div>
-              <span className="rounded bg-black/55 px-2 py-0.5 text-[11px] text-[var(--ink-1)]">
-                {template.industry} · {template.format} · {template.nodes.length} 节点
-              </span>
-              <h2 className="mt-2 text-lg font-medium text-white">{template.name}</h2>
-            </div>
-          </div>
-
-          <div className="grid flex-1 grid-cols-1 gap-5 overflow-y-auto p-5 md:grid-cols-2">
-            {/* Left: Quick Remake Controls */}
-            <div className="space-y-3.5">
-              <div className="text-xs font-medium text-[var(--ink-1)]">一键做同款（替换商品与文案）</div>
-              <input
-                ref={fileRef}
-                type="file"
-                accept="image/*"
-                onChange={handleUpload}
-                className="hidden"
-              />
-              {productImage ? (
-                <div className="relative overflow-hidden rounded-xl border border-[var(--border)]">
-                  <img src={productImage} alt="product" className="h-32 w-full object-cover" />
-                  <button
-                    onClick={() => {
-                      setProductImage(null);
-                      setProductLabel("");
-                    }}
-                    className="absolute right-2 top-2 rounded bg-black/75 px-2 py-1 text-[11px] text-[var(--ink-1)]"
-                  >
-                    更换
-                  </button>
-                </div>
-              ) : (
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    onClick={() => fileRef.current?.click()}
-                    className="flex h-20 flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-white/[0.14] bg-[var(--panel-2)] text-xs text-[var(--ink-2)] hover:border-white/[0.3] hover:text-[var(--ink-1)]"
-                  >
-                    <Upload className="h-4 w-4" strokeWidth={1.5} />
-                    <span>上传我的商品图</span>
-                  </button>
-                  <button
-                    onClick={() => setPickerOpen(true)}
-                    className="flex h-20 flex-col items-center justify-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--panel-2)] text-xs text-[var(--ink-2)] hover:border-white/[0.2] hover:text-[var(--ink-1)]"
-                  >
-                    <Sparkles className="h-4 w-4" strokeWidth={1.5} />
-                    <span>从商品 / 素材选择</span>
-                  </button>
-                </div>
-              )}
-
-              <label className="block space-y-1 text-xs">
-                <span className="text-[var(--ink-3)]">主标题文案</span>
-                <input
-                  value={headline}
-                  onChange={(e) => setHeadline(e.target.value)}
-                  placeholder={template.defaultHeadline || "输入活动或商品主标题"}
-                  className="h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-3 text-xs text-[var(--ink-1)] outline-none focus:border-[var(--accent)]"
-                />
-              </label>
-
-              <label className="block space-y-1 text-xs">
-                <span className="text-[var(--ink-3)]">核心卖点</span>
-                <input
-                  value={sellingPoint}
-                  onChange={(e) => setSellingPoint(e.target.value)}
-                  placeholder={template.defaultSellingPoint || "输入 1-2 条核心差异化卖点"}
-                  className="h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-3 text-xs text-[var(--ink-1)] outline-none focus:border-[var(--accent)]"
-                />
-              </label>
-
-              <div className="flex gap-2 pt-1">
-                <button
-                  disabled={generating}
-                  onClick={handleQuickRemake}
-                  className="flex h-9 flex-1 items-center justify-center gap-1.5 rounded-lg bg-[var(--accent)] text-xs font-medium text-[var(--on-accent)] hover:bg-white disabled:opacity-50"
-                >
-                  {generating && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                  <span>{generating ? "生成同款中..." : "立即做同款"}</span>
-                </button>
-                <button
-                  onClick={handleOpenCanvas}
-                  className="flex h-9 items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--panel-2)] px-3.5 text-xs text-[var(--ink-1)] hover:bg-[var(--panel-3)]"
-                >
-                  <Workflow className="h-3.5 w-3.5 text-[var(--ink-3)]" />
-                  <span>载入节点画布</span>
-                </button>
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 backdrop-blur-[2px]">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="remake-title"
+          className="flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--bg)]"
+        >
+          <header className="relative grid shrink-0 grid-cols-[1fr_36%] overflow-hidden border-b border-[var(--border)] bg-[var(--panel-2)]">
+            <div className="p-4 sm:p-6">
+              <div className="mb-2 text-xs text-[var(--ink-2)]">
+                {template.industry} · {template.format}
               </div>
+              <h2 id="remake-title" className="text-lg font-medium">
+                {template.name}
+              </h2>
             </div>
-
-            {/* Right: Node Topology or Preview */}
-            <div className="space-y-3">
-              {resultUrl ? (
-                <div className="space-y-2">
-                  <div className="text-xs font-medium text-[var(--up)]">同款已生成</div>
-                  <img
-                    src={resultUrl}
-                    alt="remake result"
-                    className="max-h-64 w-full rounded-xl border border-[var(--border)] object-contain"
-                  />
-                  {resultNote && <div className="text-[11px] text-[var(--ink-3)]">{resultNote}</div>}
-                </div>
-              ) : (
-                <>
-                  <div className="text-xs font-medium text-[var(--ink-1)]">内置工作流节点拓扑</div>
-                  <p className="text-xs leading-relaxed text-[var(--ink-2)]">{template.description}</p>
-                  <div className="space-y-1.5">
-                    {template.nodes.map((n, idx) => (
-                      <div
-                        key={n.id}
-                        className="flex items-center justify-between rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-3 py-2 text-xs"
-                      >
-                        <span className="text-[var(--ink-1)]">
-                          <span className="mr-2 font-mono text-[var(--ink-3)]">0{idx + 1}</span>
-                          {n.data.label}
-                        </span>
-                        <span className="font-mono text-[11px] text-[var(--ink-3)]">
-                          {n.data.nodeType}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </>
+            <StudioImage
+              image={template.cover}
+              sizes="320px"
+              eager
+              className="h-28 w-full object-cover"
+            />
+            <button
+              aria-label="关闭模板预览"
+              disabled={!!busy}
+              onClick={onClose}
+              className="absolute right-3 top-3 rounded-md bg-black/65 p-2 text-white"
+            >
+              <X size={16} />
+            </button>
+          </header>
+          <div className="grid min-h-0 gap-5 overflow-y-auto p-4 sm:p-6 md:grid-cols-2">
+            <fieldset disabled={!!busy} className="min-w-0 space-y-3 text-sm">
+              <legend className="mb-2 font-medium">商品与文案</legend>
+              {product.url && (
+                <img
+                  src={product.url}
+                  alt={product.name}
+                  className="h-24 w-full rounded-lg object-contain bg-[var(--page)]"
+                />
               )}
-            </div>
+              <p className="text-xs text-[var(--ink-2)]">
+                {product.name || "当前使用封面示例商品"}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  className="studio-secondary"
+                  onClick={() => input.current?.click()}
+                >
+                  <Upload size={14} />
+                  上传商品图
+                </button>
+                <button
+                  className="studio-secondary"
+                  onClick={() => setPicker(true)}
+                >
+                  从商品 / 素材选择
+                </button>
+                {product.url && (
+                  <button
+                    className="studio-secondary"
+                    onClick={() => setProduct({ name: "", url: "" })}
+                  >
+                    用示例商品
+                  </button>
+                )}
+              </div>
+              <input
+                hidden
+                ref={input}
+                type="file"
+                accept={styleImageTypes.join(",")}
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = "";
+                  if (!file) return;
+                  setBusy("upload");
+                  setError("");
+                  try {
+                    setProduct({
+                      name: file.name,
+                      url: await readReferenceFile(file),
+                    });
+                  } catch {
+                    setError("请选择可读取的 JPG、PNG 或 WebP 商品图。");
+                  } finally {
+                    setBusy("");
+                  }
+                }}
+              />
+              <label className="block">
+                主标题文案
+                <input
+                  className="studio-field mt-1"
+                  value={headline}
+                  maxLength={120}
+                  onChange={(e) => setHeadline(e.target.value)}
+                />
+              </label>
+              <label className="block">
+                核心卖点
+                <input
+                  className="studio-field mt-1"
+                  value={selling}
+                  maxLength={240}
+                  onChange={(e) => setSelling(e.target.value)}
+                />
+              </label>
+              <label className="block">
+                本次视觉提示词
+                <textarea
+                  rows={5}
+                  className="studio-field mt-1"
+                  value={direction}
+                  maxLength={1600}
+                  onChange={(e) => setDirection(e.target.value)}
+                />
+              </label>
+              <details className="rounded-lg border border-[var(--border)] p-3 text-xs">
+                <summary className="cursor-pointer">查看封面原始提示词</summary>
+                <p
+                  lang="en"
+                  className="mt-2 select-text leading-relaxed text-[var(--ink-2)]"
+                >
+                  {original}
+                </p>
+              </details>
+            </fieldset>
+            <section className="min-w-0 space-y-2">
+              <h3 className="text-sm font-medium">制作流程</h3>
+              <p className="text-xs leading-relaxed text-[var(--ink-2)]">
+                {images} 张{videos ? "首帧" : "成图"}
+                {videos
+                  ? " · " +
+                    videos +
+                    " 段视频 · " +
+                    (
+                      plan.nodes.find((n) => n.data.nodeType === "script")?.data
+                        .shots || []
+                    ).reduce((sum, s) => sum + parseInt(s.duration), 0) +
+                    " 秒"
+                  : ""}{" "}
+                · {media[0].data.aspectRatio}
+              </p>
+              {plan.nodes.map((node, i) => {
+                const data = node.data;
+                const { prompt, parents } = remakeInputs(
+                  node,
+                  plan.nodes,
+                  plan.edges,
+                );
+                return (
+                  <details
+                    key={node.id}
+                    className="rounded-lg border border-[var(--border)] bg-[var(--panel-2)] p-3 text-xs"
+                  >
+                    <summary className="cursor-pointer font-medium">
+                      {i + 1}. {data.label}
+                    </summary>
+                    {parents.length > 0 && (
+                      <p className="mt-2 text-[var(--ink-3)]">
+                        输入 · {parents.map((p) => p.data.label).join("、")}
+                      </p>
+                    )}
+                    <p className="mt-2 whitespace-pre-line break-words leading-relaxed text-[var(--ink-2)]">
+                      {data.nodeType === "upload"
+                        ? product.name || "模板示例商品图"
+                        : data.nodeType === "script"
+                          ? data.shots
+                              ?.map((s) =>
+                                [
+                                  s.shot,
+                                  s.duration,
+                                  s.visual,
+                                  s.camera,
+                                  s.voiceover,
+                                ].join(" · "),
+                              )
+                              .join("\n")
+                          : prompt}
+                    </p>
+                  </details>
+                );
+              })}
+              {preview &&
+                (videos ? (
+                  <video
+                    src={preview}
+                    controls
+                    className="max-h-60 w-full rounded-lg"
+                  />
+                ) : (
+                  <img
+                    src={preview}
+                    alt="本地排版样张"
+                    className="max-h-60 w-full object-contain"
+                  />
+                ))}
+            </section>
           </div>
+          <footer className="space-y-3 border-t border-[var(--border)] p-4">
+            {error && (
+              <div role="alert" className="text-sm text-[var(--warn)]">
+                {error}{" "}
+                {error.includes("API 配置") && (
+                  <button
+                    className="underline"
+                    onClick={() => {
+                      setError("");
+                      store.setApiModalOpen(true);
+                    }}
+                  >
+                    打开 API 配置
+                  </button>
+                )}
+              </div>
+            )}
+            <p className="text-xs text-[var(--ink-2)]">
+              模型生成预计消耗 {images * 11 + videos * 28} 积分。本地
+              {videos
+                ? "分镜样片使用商品静帧、镜头移动和字幕"
+                : "样张使用商品原图排版"}
+              。运行同款将调用已配置的{videos ? "图像和视频" : "图像"}
+              模型，结果保存到画布与素材库。
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                disabled={!!busy}
+                className="lf-btn-primary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs"
+                onClick={() => act("live")}
+              >
+                <Play size={14} />
+                立即做同款
+              </button>
+              <button
+                disabled={!!busy}
+                className="studio-secondary"
+                onClick={() => act("canvas")}
+              >
+                <Workflow size={14} />
+                载入节点画布
+              </button>
+              <button
+                disabled={!!busy}
+                className="studio-secondary"
+                onClick={() => act("proof")}
+              >
+                {busy === "proof" ? (
+                  <Loader2 className="animate-spin" size={14} />
+                ) : (
+                  <Download size={14} />
+                )}
+                导出本地{videos ? "分镜 MP4" : "样张 PNG"}
+              </button>
+            </div>
+          </footer>
         </div>
       </div>
-
       <MediaPickerModal
-        open={pickerOpen}
-        initialTab="products"
-        onClose={() => setPickerOpen(false)}
-        onSelect={(picked) => {
-          setProductImage(picked.url || null);
-          setProductLabel(picked.name);
-          if (picked.description && !sellingPoint) {
-            setSellingPoint(picked.description.slice(0, 60));
-          }
+        open={picker}
+        onClose={() => setPicker(false)}
+        imagesOnly
+        onSelect={(p) => {
+          if (p.url) {
+            setProduct({ name: p.name, url: p.url });
+            setError("");
+          } else setError("这个商品还没有图片，请上传商品图。");
         }}
       />
     </>

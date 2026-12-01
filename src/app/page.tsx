@@ -25,31 +25,20 @@ import {
   X,
 } from "lucide-react";
 import { searchSkills, skillExample, slashQuery } from "@/lib/skills/workflow";
+import { StudioImage } from "@/components/StudioImage";
+import { studioImageUrl } from "@/data/studioImages";
 import { AppShell } from "@/components/shell/AppShell";
 import { MediaPickerModal } from "@/components/modals/MediaPickerModal";
 import { TemplateRemakeModal } from "@/components/modals/TemplateRemakeModal";
 import { AI_APPS } from "@/data/apps";
-import { TEMPLATES } from "@/data/templates";
+import { TEMPLATES, type CatalogTemplate } from "@/data/templates";
 import { useStudioStore } from "@/store/useStudioStore";
 import type {
   CreationMode,
   SkillDefinition,
   StudioEdge,
   StudioNode,
-  WorkflowTemplate,
 } from "@/types/studio";
-
-function makeDemoProductSvg(): string {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400" viewBox="0 0 400 400">
-    <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#12151c"/><stop offset="100%" stop-color="#292116"/></linearGradient></defs>
-    <rect width="400" height="400" fill="url(#g)"/>
-    <circle cx="200" cy="185" r="82" fill="none" stroke="#e5a03b" stroke-width="9"/>
-    <rect x="108" y="175" width="38" height="84" rx="18" fill="#191d26" stroke="#e5a03b" stroke-width="2.5"/>
-    <rect x="254" y="175" width="38" height="84" rx="18" fill="#191d26" stroke="#e5a03b" stroke-width="2.5"/>
-    <text x="200" y="335" text-anchor="middle" fill="#eef0f6" font-family="sans-serif" font-size="16">Lumina Air Pro</text>
-  </svg>`;
-  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
-}
 
 export default function HomePage() {
   const router = useRouter();
@@ -102,7 +91,7 @@ export default function HomePage() {
 
   const [tplFilter, setTplFilter] = useState<string>("精选");
   const [tplQuery, setTplQuery] = useState("");
-  const [remakeTemplate, setRemakeTemplate] = useState<WorkflowTemplate | null>(null);
+  const [remakeTemplate, setRemakeTemplate] = useState<CatalogTemplate | null>(null);
 
   const allSkills = getAllSkills();
   const selectedSkill = allSkills.find((s) => s.id === selectedSkillId) || null;
@@ -165,7 +154,7 @@ export default function HomePage() {
   };
 
   const handleUseDemoProduct = () => {
-    setRefImage({ name: "Lumina Air Pro 示例商品.svg", url: makeDemoProductSvg() });
+    setRefImage({ name: "Lumina Air Pro 示例商品", url: studioImageUrl("cyber-audio") });
     setPrompt(
       "为这款磨砂深空灰无线降噪耳机规划一套 3:4 电商主图与 5 秒质感短视频开场，强调阳极氧化金属光泽与静谧空间感"
     );
@@ -884,13 +873,15 @@ export default function HomePage() {
                   key={app.slug}
                   href={`/apps/${app.slug}`}
                   className="lf-surface-interactive group relative flex flex-col justify-between overflow-hidden rounded-2xl p-6"
-                  style={{
-                    background:
-                      idx === 0
-                        ? "radial-gradient(320px 180px at 95% 0%, rgba(229,160,59,0.12), transparent 68%), var(--bg)"
-                        : "radial-gradient(320px 180px at 95% 0%, rgba(47,211,197,0.10), transparent 68%), var(--bg)",
-                  }}
                 >
+                  <div className="relative -mx-6 -mt-6 mb-5 aspect-[3/1] overflow-hidden bg-[var(--page)]">
+                    <StudioImage
+                      image={app.cover}
+                      className="h-full w-full object-cover object-[center_40%]"
+                      sizes="(min-width: 1024px) 46vw, 100vw"
+                      eager
+                    />
+                  </div>
                   <div>
                     <div className="flex items-center justify-between gap-3">
                       <div className="flex items-center gap-3">
@@ -951,15 +942,20 @@ export default function HomePage() {
                 href={`/apps/${app.slug}`}
                 className="lf-surface-interactive group flex flex-col rounded-2xl p-5"
               >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-medium text-[var(--ink-1)]">{app.name}</span>
-                  <span className="font-mono text-[11px] text-[var(--ink-3)] tabular-nums">
-                    {app.estimatedCredits} 额度
-                  </span>
+                <div className="flex items-start gap-3">
+                  <StudioImage image={app.cover} sizes="76px" className="h-16 w-[76px] shrink-0 rounded-lg object-cover" />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-medium text-[var(--ink-1)]">{app.name}</span>
+                      <span className="shrink-0 font-mono text-[11px] text-[var(--ink-3)] tabular-nums">
+                        {app.estimatedCredits} 额度
+                      </span>
+                    </div>
+                    <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-[var(--ink-2)]">
+                      {app.tagline}
+                    </p>
+                  </div>
                 </div>
-                <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-[var(--ink-2)]">
-                  {app.tagline}
-                </p>
                 <div className="mt-auto flex items-center justify-between border-t border-[var(--border)] pt-3.5 text-xs text-[var(--ink-3)]">
                   <span className="mt-3">{app.category}</span>
                   <span className="mt-3 flex items-center gap-1 transition-colors group-hover:text-[var(--accent)]">
@@ -1022,9 +1018,10 @@ export default function HomePage() {
                 className="lf-surface-interactive group flex cursor-pointer flex-col overflow-hidden rounded-2xl"
               >
                 <div
-                  className="relative flex h-40 flex-col justify-between p-4"
+                  className="lf-image-cover flex aspect-[16/10] flex-col justify-between p-4"
                   style={{ background: tpl.accentGradient }}
                 >
+                  <StudioImage image={tpl.cover} className="lf-cover-photo" />
                   <div className="flex items-center justify-between">
                     <span className="rounded-md bg-black/55 px-2 py-0.5 text-[11px] text-white backdrop-blur-xs">
                       {tpl.tag}
@@ -1059,20 +1056,19 @@ export default function HomePage() {
       </div>
 
       <MediaPickerModal
+        key={mediaPickerTab}
         open={mediaPickerTab !== null}
         initialTab={mediaPickerTab || "products"}
         onClose={() => setMediaPickerTab(null)}
         onSelect={(picked) => {
-          if (picked.url) {
-            setRefImage({ name: picked.name, url: picked.url });
-          }
+          setRefImage(picked.url ? { name: picked.name, url: picked.url } : null);
           if (picked.description && !prompt.trim()) {
             setPrompt(picked.description);
           }
         }}
       />
 
-      <TemplateRemakeModal template={remakeTemplate} onClose={() => setRemakeTemplate(null)} />
+      <TemplateRemakeModal key={remakeTemplate?.id} template={remakeTemplate} onClose={() => setRemakeTemplate(null)} />
     </AppShell>
   );
 }

@@ -3,10 +3,14 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Eraser, Paintbrush, RotateCcw, Square, Trash2 } from "lucide-react";
 
+import { StudioImage } from "@/components/StudioImage";
+import type { StudioImageKey } from "@/data/studioImages";
+
 export type RegionEditMode = "局部替换" | "智能填充" | "智能消除";
 
 interface RegionMaskStageProps {
   imageUrl: string | null;
+  sample: StudioImageKey;
   regionMode: RegionEditMode;
   onChangeRegionMode: (m: RegionEditMode) => void;
   onLoadSample: () => void;
@@ -15,6 +19,7 @@ interface RegionMaskStageProps {
 
 export function RegionMaskStage({
   imageUrl,
+  sample,
   regionMode,
   onChangeRegionMode,
   onLoadSample,
@@ -227,12 +232,13 @@ export function RegionMaskStage({
         {imageUrl ? (
           <img
             src={imageUrl}
-            alt="region-target"
+            alt="局部精修原图"
             className="pointer-events-none h-full w-full select-none object-contain"
           />
         ) : (
-          <div className="flex h-full w-full flex-col items-center justify-center gap-3 text-center">
-            <p className="text-xs text-[var(--ink-3)]">请从左侧上传或选择原图，也可以先载入示例图体验画笔蒙版</p>
+          <div className="lf-image-cover flex h-full w-full flex-col items-center justify-end gap-2 p-4 text-center">
+            <StudioImage image={sample} sizes="(min-width: 768px) 670px, 100vw" className="lf-cover-photo" />
+            <p className="text-xs text-white">选择自己的原图，或用这张茶礼图试画蒙版。</p>
             <button
               onClick={onLoadSample}
               className="h-8 rounded-lg border border-[var(--border-strong)] bg-[var(--panel-2)] px-3.5 text-xs text-[var(--ink-1)] hover:bg-[var(--panel-3)]"
@@ -250,7 +256,7 @@ export function RegionMaskStage({
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerLeave={handlePointerUp}
-          className="absolute inset-0 h-full w-full cursor-crosshair touch-none"
+          className={`absolute inset-0 h-full w-full ${imageUrl ? "cursor-crosshair touch-none" : "pointer-events-none"}`}
         />
       </div>
 

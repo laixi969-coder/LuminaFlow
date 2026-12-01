@@ -1067,7 +1067,14 @@ function WorkspaceContent() {
                       <div>
                         字体：{bk.fontFamily} · 调性：{bk.toneOfVoice}
                       </div>
-                      {bk.fixedModelName && <div>固定模特：{bk.fixedModelName}</div>}
+                      {bk.fixedModelName && (
+                        <div className="flex items-center gap-2">
+                          {bk.fixedModelImage && (
+                            <img src={bk.fixedModelImage} alt={bk.fixedModelName} loading="lazy" className="h-12 w-16 rounded-md object-cover object-right" />
+                          )}
+                          <span>固定模特 · {bk.fixedModelName}</span>
+                        </div>
+                      )}
                       <div className="text-[var(--ink-3)]">禁忌：{bk.forbiddenRules}</div>
                     </div>
                   </div>

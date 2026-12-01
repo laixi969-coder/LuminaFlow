@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { fetch as fetchUpstream, type RequestInit as UpstreamRequestInit } from "undici";
+import { FormData, fetch as fetchUpstream, type RequestInit as UpstreamRequestInit } from "undici";
 import { checkAddress, publicConnection, localConnection } from "./addresses";
 import type {
   ExternalPollRef,
@@ -219,6 +219,20 @@ export function buildKlingBearerToken(accessKey: string, secretKey?: string): st
  */
 function normalizeKlingImageInput(imageInput: string): string {
   return imageInput.replace(/^data:image\/[^;]+(?:;[^;,]+)*;base64,/i, "").trim();
+}
+
+export async function referenceBlob(url: string): Promise<Blob> {
+  const maxBytes = 9 * 1024 * 1024;
+  const imageType = /^image\/(png|jpeg|webp)$/;
+  if (url.startsWith("data:")) {
+    const match = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/.exec(url);
+    if (!match || match[2].length > maxBytes * 4 / 3) throw new Error("参考图需要 9 MB 以内的 PNG、JPEG 或 WebP");
+    return new Blob([new Uint8Array(Buffer.from(match[2], "base64"))], { type: match[1] });
+  }
+  const response = await fetchWithTimeout(url, {}, 30000, { maxResponseBytes: maxBytes });
+  const blob = await response.blob();
+  if (!response.ok || !imageType.test(blob.type)) throw new Error("无法读取参考图，请上传 PNG、JPEG 或 WebP");
+  return blob;
 }
 
 function mapAspectToDimensions(aspectRatio: string): {
@@ -644,11 +658,13 @@ export async function runFalAdapter(params: {
   aspectRatio: string;
   duration?: string;
   referenceImageUrl?: string;
+  styleReferenceUrl?: string;
+  requireReference?: boolean;
   count?: number;
 }): Promise<MediaAdapterResult> {
   const base = (params.baseUrl || "https://queue.fal.run").replace(/\/+$/, "");
   assertSafeUrl(base, { allowLocalhost: false, allowedHostSuffixes: ["fal.run", "fal.ai"] });
-  const modelPath = (
+  let modelPath = (
     params.model ||
     (params.kind === "image"
       ? "fal-ai/flux-2-pro"
@@ -657,6 +673,11 @@ export async function runFalAdapter(params: {
     .replace(/^\/+/, "")
     .replace(/\.\./g, "");
 
+  if (params.referenceImageUrl) {
+    if (["fal-ai/flux-2-pro", "fal-ai/flux-2"].includes(modelPath)) modelPath += "/edit";
+    if (params.requireReference && (modelPath.includes("/imagen4/") || modelPath.endsWith("/motion-control") || modelPath === "fal-ai/veo3")) throw new Error("此模型不支持当前同款参考图流程，请切换到 FLUX 图像编辑或 Kling 图生视频模型");
+    if (modelPath.endsWith("/text-to-video")) modelPath = modelPath.replace(/text-to-video$/, "image-to-video");
+  }
   const { falSize } = mapAspectToDimensions(params.aspectRatio);
   const headers = {
     "Content-Type": "application/json",
@@ -669,13 +690,13 @@ export async function runFalAdapter(params: {
           prompt: params.prompt,
           image_size: falSize,
           num_images: Math.min(Math.max(params.count || 1, 1), 4),
-          ...(params.referenceImageUrl ? { image_url: params.referenceImageUrl } : {}),
+          ...(params.referenceImageUrl ? { [modelPath.endsWith("/edit") ? "image_urls" : "image_url"]: modelPath.endsWith("/edit") ? [params.referenceImageUrl, params.styleReferenceUrl].filter(Boolean) : params.referenceImageUrl } : {}),
         }
       : {
           prompt: params.prompt,
           aspect_ratio: params.aspectRatio || "16:9",
           duration: (params.duration || "5").replace(/s$/i, ""),
-          ...(params.referenceImageUrl ? { image_url: params.referenceImageUrl } : {}),
+          ...(params.referenceImageUrl ? { [modelPath.includes("/kling-video/") ? "start_image_url" : "image_url"]: params.referenceImageUrl } : {}),
         };
 
   const submitRes = await fetchWithTimeout(
@@ -791,6 +812,7 @@ export async function runComfyUIAdapter(params: {
   kind: "image" | "video";
   baseUrl: string;
   workflowJson?: string;
+  referenceImageUrl?: string;
   prompt: string;
   aspectRatio: string;
 }): Promise<MediaAdapterResult> {
@@ -814,6 +836,21 @@ export async function runComfyUIAdapter(params: {
   });
 
   const graph = substituted as Record<string, { class_type?: string; inputs?: Record<string, unknown> }>;
+
+  if (params.referenceImageUrl) {
+    const loaders = Object.values(graph).filter(n => n.class_type === "LoadImage" && n.inputs);
+    const loader = loaders.find(n => n.inputs?.image === "{{REFERENCE_IMAGE}}") ?? (loaders.length === 1 ? loaders[0] : undefined);
+    if (!loader?.inputs) throw new Error("同款需要连接到生成节点的 LoadImage。多个 LoadImage 时，请将商品输入的 image 设为 {{REFERENCE_IMAGE}}。");
+    const blob = await referenceBlob(params.referenceImageUrl);
+    const fileName = "remake-" + crypto.randomUUID() + "." + blob.type.split("/")[1];
+    const upload = new FormData();
+    upload.append("image", blob, fileName);
+    const uploaded = await fetchWithTimeout(base + "/upload/image", { method: "POST", body: upload }, 30000, { allowLocalhost: true });
+    if (!uploaded.ok) throw new Error("ComfyUI 未能接收商品参考图");
+    const stored = await uploaded.json();
+    if (!stored.name) throw new Error("ComfyUI 未返回参考图文件名");
+    loader.inputs.image = [stored.subfolder, stored.name].filter(Boolean).join("/");
+  }
 
   // Smart fallback injection when user pasted an exported API JSON without {{PROMPT}} tokens
   if (!replacedPrompt && graph && typeof graph === "object") {
@@ -852,7 +889,7 @@ export async function runComfyUIAdapter(params: {
 
   for (let i = 0; i < 12; i++) {
     await sleep(1500);
-    const poll = await pollComfyUITask({ baseUrl: base, promptId, kind: params.kind });
+    const poll = await pollComfyUITask({ baseUrl: base, promptId, kind: params.kind, inlineOutput: !!params.referenceImageUrl });
     if (poll.status === "succeeded") return poll;
   }
 
@@ -874,6 +911,7 @@ export async function runComfyUIAdapter(params: {
 export async function pollComfyUITask(params: {
   baseUrl: string;
   promptId: string;
+  inlineOutput?: boolean;
   kind: "image" | "video";
 }): Promise<MediaAdapterResult> {
   const base = params.baseUrl.replace(/\/+$/, "");
@@ -896,14 +934,16 @@ export async function pollComfyUITask(params: {
   }
 
   const urls: string[] = [];
-  let detectedType: "image" | "video" = params.kind;
+  if (entry.status?.status_str === "error") throw new Error("ComfyUI 工作流执行失败，请查看本地队列日志");
   for (const nodeOut of Object.values(entry.outputs || {}) as Array<{
     images?: Array<{ filename: string; subfolder?: string; type?: string }>;
     gifs?: Array<{ filename: string; subfolder?: string; type?: string }>;
+    videos?: Array<{ filename: string; subfolder?: string; type?: string }>;
   }>) {
-    const list = [...(nodeOut.images || []), ...(nodeOut.gifs || [])];
+    const list = [...(nodeOut.images || []), ...(nodeOut.gifs || []), ...(nodeOut.videos || [])];
     for (const file of list) {
-      if (/\.(mp4|webm|mov)$/i.test(file.filename)) detectedType = "video";
+      const matches = params.kind === "video" ? /\.(mp4|webm|mov)$/i : /\.(png|jpe?g|webp)$/i;
+      if (!matches.test(file.filename)) continue;
       const qs = new URLSearchParams({
         filename: file.filename,
         subfolder: file.subfolder || "",
@@ -913,14 +953,22 @@ export async function pollComfyUITask(params: {
     }
   }
 
-  if (urls.length > 0 || entry.status?.completed) {
+  if (entry.status?.completed && !urls.length) throw new Error("ComfyUI 工作流没有输出所需的" + (params.kind === "image" ? "图片" : "视频"));
+  if (urls.length > 0) {
+    if (params.inlineOutput) {
+      const media = await fetchWithTimeout(urls[0], {}, 30000, { allowLocalhost:true, expectedOrigin:base, maxResponseBytes:params.kind==="image"?9*1024*1024:32*1024*1024 });
+      if (!media.ok) throw new Error("读取 ComfyUI 成品失败");
+      const ext = new URL(urls[0]).searchParams.get("filename")?.split(".").at(-1)?.toLowerCase();
+      const mime = params.kind==="video" ? ext==="webm"?"video/webm":ext==="mov"?"video/quicktime":"video/mp4" : ext==="webp"?"image/webp":ext==="png"?"image/png":"image/jpeg";
+      urls[0] = "data:"+mime+";base64," + Buffer.from(await media.arrayBuffer()).toString("base64");
+    }
     return {
       status: "succeeded",
       providerMode: "live",
       providerLabel: "ComfyUI 本地",
       outputUrl: urls[0],
       outputs: urls,
-      outputMediaType: detectedType,
+      outputMediaType: params.kind,
       note: "本地 ComfyUI 工作流渲染完成",
     };
   }

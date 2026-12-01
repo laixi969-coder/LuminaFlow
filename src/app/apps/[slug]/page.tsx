@@ -23,6 +23,10 @@ import {
   Wand2,
   Workflow,
 } from "lucide-react";
+import { TEMPLATES, type CatalogTemplate } from "@/data/templates";
+import { TemplateRemakeModal } from "@/components/modals/TemplateRemakeModal";
+import { StudioImage } from "@/components/StudioImage";
+import { studioImageUrl } from "@/data/studioImages";
 import { AppShell } from "@/components/shell/AppShell";
 import { MediaPickerModal } from "@/components/modals/MediaPickerModal";
 import { LightingSphereStage } from "@/components/apps/LightingSphereStage";
@@ -105,18 +109,6 @@ function expandBatchPrompts(template: string, maxVariants = 4): string[] {
   return expanded;
 }
 
-function makeSampleCanvasDataUrl(): string {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600" viewBox="0 0 800 600">
-    <defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#0d0f14"/><stop offset="100%" stop-color="#191d26"/></linearGradient></defs>
-    <rect width="800" height="600" fill="url(#bg)"/>
-    <ellipse cx="400" cy="465" rx="220" ry="36" fill="rgba(0,0,0,0.48)"/>
-    <rect x="285" y="155" width="230" height="295" rx="34" fill="#191d26" stroke="#e5a03b" stroke-width="2.5"/>
-    <circle cx="400" cy="285" r="56" fill="#12151c" stroke="#2fd3c5" stroke-width="2"/>
-    <text x="400" y="535" text-anchor="middle" fill="#b4bac8" font-family="sans-serif" font-size="18">示例商品静物图 · 可直接涂抹局部区域测试</text>
-  </svg>`;
-  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
-}
-
 export default function SingleAppWorkbenchPage() {
   const params = useParams<{ slug: string }>();
   const router = useRouter();
@@ -148,6 +140,11 @@ export default function SingleAppWorkbenchPage() {
   const [rewriting, setRewriting] = useState(false);
   const [refImage, setRefImage] = useState<string | null>(null);
   const [secondaryImage, setSecondaryImage] = useState<string | null>(null);
+  const [chosenTemplate, setChosenTemplate] = useState<CatalogTemplate | null>(null);
+  const [remakeOpen, setRemakeOpen] = useState(false);
+  const remakeApp = app?.slug === "poster-remake" || app?.slug === "video-remake";
+  const exampleRecipe = remakeApp ? TEMPLATES.find(t => t.cover === app.cover) : undefined;
+  const selectedRecipe = !refImage ? exampleRecipe ?? null : chosenTemplate && refImage === studioImageUrl(chosenTemplate.cover) && chosenTemplate.mediaType === (app?.slug === "video-remake" ? "video" : "image") ? chosenTemplate : null;
   const [pickerTarget, setPickerTarget] = useState<null | "primary" | "secondary">(null);
   const [model, setModel] = useState(
     (isVideoApp ? apiConfig.videoModel : apiConfig.imageModel) || modelCatalog[0].id
@@ -414,6 +411,10 @@ export default function SingleAppWorkbenchPage() {
   };
 
   const handleGenerate = async () => {
+    if (selectedRecipe && (app.slug === "poster-remake" || app.slug === "video-remake")) {
+      setRemakeOpen(true);
+      return;
+    }
     if (running) return;
     if (needsPortraitConsent && !portraitAuthorized) {
       setResultNote("请先勾选「肖像与声音使用授权」确认框");
@@ -667,10 +668,10 @@ export default function SingleAppWorkbenchPage() {
 
   return (
     <AppShell hideSidebar>
-      <div className="flex h-full min-h-[calc(100vh-56px)] flex-col lg:flex-row">
+      <div className="flex min-h-full flex-col lg:h-full lg:flex-row">
         {/* Left Inspector */}
         <aside className="flex w-full shrink-0 flex-col border-b border-[var(--border)] bg-[var(--bg)] lg:w-[356px] lg:border-b-0 lg:border-r">
-          <div className="flex-1 space-y-5 overflow-y-auto p-5">
+          <div className="flex-1 space-y-5 p-5 lg:overflow-y-auto">
             <div>
               <Link
                 href="/apps"
@@ -1591,11 +1592,11 @@ export default function SingleAppWorkbenchPage() {
                 className="lf-btn-primary flex h-10 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-lg text-xs"
               >
                 {running && <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} />}
-                <span>{running ? "提交渲染中" : "立即生成"}</span>
-                <span className="font-mono text-[11px] opacity-75 tabular-nums">
+                <span>{running ? "提交渲染中" : selectedRecipe ? "打开同款流程" : "立即生成"}</span>
+                {!selectedRecipe && <span className="font-mono text-[11px] opacity-75 tabular-nums">
                   · 预估 {estimatedTotalCredits}
                   {batchEnabled && expandedPreviewCount > 1 ? ` (${expandedPreviewCount} 组)` : ""}
-                </span>
+                </span>}
               </button>
             </div>
             {needsPortraitConsent && !portraitAuthorized && (
@@ -1607,7 +1608,7 @@ export default function SingleAppWorkbenchPage() {
         </aside>
 
         {/* Center Darkroom Stage */}
-        <section className="flex flex-1 flex-col items-center justify-center overflow-y-auto bg-[var(--page)] p-6">
+        <section className="flex min-w-0 flex-none flex-col items-center bg-[var(--page)] p-4 sm:p-6 lg:flex-1 lg:justify-center-safe lg:overflow-y-auto">
           {activePoll && (
             <div className="mb-4 flex w-full max-w-xl items-center justify-between rounded-xl border border-[var(--border-strong)] bg-[var(--panel-2)] px-4 py-3 text-xs">
               <span className="text-[var(--ink-1)]">{resultNote || "云端视频渲染中"}</span>
@@ -1737,9 +1738,10 @@ export default function SingleAppWorkbenchPage() {
           ) : app.slug === "region" ? (
             <RegionMaskStage
               imageUrl={refImage}
+              sample={app.cover}
               regionMode={regionMode}
               onChangeRegionMode={setRegionMode}
-              onLoadSample={() => setRefImage(makeSampleCanvasDataUrl())}
+              onLoadSample={() => setRefImage(studioImageUrl(app.cover))}
               onMaskChange={setHasMask}
             />
           ) : app.slug === "video-edit" ? (
@@ -1766,7 +1768,12 @@ export default function SingleAppWorkbenchPage() {
               onChangeAlignment={setExpandAlignment}
             />
           ) : (
-            <div className="max-w-lg text-center">
+            <div className="w-full max-w-lg text-center">
+              <figure className="relative mb-5 overflow-hidden rounded-xl border border-[var(--border)]">
+                <StudioImage image={app.cover} sizes="(min-width: 768px) 510px, 92vw" eager className="aspect-[2/1] w-full object-cover" />
+                <figcaption className="absolute bottom-2 left-2 rounded bg-black/65 px-2 py-0.5 text-[11px] text-white">应用示例</figcaption>
+                {exampleRecipe && <button className="absolute bottom-2 right-2 rounded-md bg-black/75 px-3 py-1.5 text-xs text-white" onClick={() => { setRefImage(studioImageUrl(exampleRecipe.cover)); setChosenTemplate(exampleRecipe); setRemakeOpen(true); }}>用此示例做同款</button>}
+              </figure>
               <h2 className="text-lg font-medium text-[var(--ink-1)]">{app.name}</h2>
               <p className="mt-1.5 text-xs text-[var(--ink-3)]">{app.tagline}</p>
               <div className="mt-6 grid grid-cols-1 gap-3 text-left sm:grid-cols-3">
@@ -1801,7 +1808,7 @@ export default function SingleAppWorkbenchPage() {
               <Info className="h-3 w-3 shrink-0" /> 成功永久保留 · 进行中 24h
             </p>
           </div>
-          <div className="flex-1 space-y-2.5 overflow-y-auto p-3.5">
+          <div className="flex-1 space-y-2.5 p-3.5 lg:overflow-y-auto">
             {appTasks.length === 0 ? (
               <div className="py-12 text-center text-xs text-[var(--ink-3)]">生成后，这里会出现任务</div>
             ) : (
@@ -1833,6 +1840,7 @@ export default function SingleAppWorkbenchPage() {
       </div>
 
       <MediaPickerModal
+        key={pickerTarget}
         open={pickerTarget !== null}
         initialTab={
           pickerTarget === "primary" &&
@@ -1840,11 +1848,15 @@ export default function SingleAppWorkbenchPage() {
             ? "templates"
             : "products"
         }
-        allowTemplates={app.slug === "poster-remake" || app.slug === "video-remake"}
+        allowTemplates={pickerTarget === "primary" && (app.slug === "poster-remake" || app.slug === "video-remake")}
+        templateMediaType={app.slug === "video-remake" ? "video" : "image"}
         onClose={() => setPickerTarget(null)}
         onSelect={(picked) => {
           if (pickerTarget === "primary") {
             setRefImage(picked.url || null);
+            const recipe = TEMPLATES.find(t => t.id === picked.templateId) || null;
+            setChosenTemplate(recipe);
+            if (recipe) setRemakeOpen(true);
           } else {
             setSecondaryImage(picked.url || null);
           }
@@ -1853,6 +1865,7 @@ export default function SingleAppWorkbenchPage() {
           }
         }}
       />
+      <TemplateRemakeModal template={remakeOpen ? selectedRecipe : null} initialProduct={secondaryImage} initialHeadline={posterTitle} initialSelling={posterSelling} onClose={() => setRemakeOpen(false)} />
     </AppShell>
   );
 }

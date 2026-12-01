@@ -1,5 +1,6 @@
 "use client";
 
+import { studioImageUrl } from "@/data/studioImages";
 import React from "react";
 
 export type ExpandAlignment = "center" | "left" | "right" | "top" | "bottom";
@@ -57,12 +58,9 @@ export function VideoExpandStage({
         <div className="pointer-events-none absolute left-2.5 top-2 text-[10px] font-mono text-[var(--accent)]">
           AI OUTPAINT ZONE
         </div>
-        <div className="flex h-3/5 w-3/5 items-center justify-center overflow-hidden rounded-lg border border-white/[0.2] bg-[var(--panel-2)]">
-          {refImage ? (
-            <img src={refImage} alt="source-frame" className="h-full w-full object-cover" />
-          ) : (
-            <span className="font-mono text-[11px] text-[var(--ink-3)]">原始画面区域</span>
-          )}
+        <div className="relative flex h-3/5 w-3/5 items-center justify-center overflow-hidden rounded-lg border border-white/[0.2] bg-[var(--panel-2)]">
+          <img src={refImage || studioImageUrl("outdoor-camping")} alt={refImage ? "原片画面" : "松林营地示例原片"} className="h-full w-full object-cover" />
+          {!refImage && <span className="absolute bottom-1 left-1 rounded bg-black/65 px-1.5 py-0.5 text-[10px] text-white">示例原片</span>}
         </div>
       </div>
 

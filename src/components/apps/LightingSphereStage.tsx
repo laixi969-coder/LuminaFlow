@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useRef, useState } from "react";
+import { studioImageUrl } from "@/data/studioImages";
 import type { LightSourceConfig } from "@/types/studio";
 
 interface LightingSphereStageProps {
@@ -101,7 +102,7 @@ export function LightingSphereStage({
           三光源球面布光舞台（支持直接拖拽光源球点调整方位）
         </div>
         <div className="text-xs text-[var(--ink-3)]">
-          点击或拖拽球面移动「{activeLight.label}」，亦可一键套用下方影棚布光预设
+          {!refImage && "示例商品 · "}点击或拖拽球面移动「{activeLight.label}」，亦可一键套用下方影棚布光预设
         </div>
       </div>
 
@@ -117,27 +118,15 @@ export function LightingSphereStage({
           if (dragging) moveLightToPointer(e);
         }}
         onPointerUp={() => setDragging(false)}
-        className="relative mx-auto h-80 w-80 cursor-grab overflow-hidden rounded-full border border-white/[0.15] bg-[var(--bg)] active:cursor-grabbing touch-none"
+        className="relative mx-auto aspect-square w-full max-w-80 cursor-grab overflow-hidden rounded-full border border-white/[0.15] bg-[var(--bg)] active:cursor-grabbing touch-none"
       >
-        {refImage ? (
-          <img
-            src={refImage}
-            alt="subject"
-            style={{ filter: `brightness(${0.55 + (ambientIntensity / 100) * 0.65})` }}
-            className="pointer-events-none h-full w-full select-none object-cover"
-          />
-        ) : (
-          <div
-            className="pointer-events-none flex h-full w-full items-center justify-center"
-            style={{
-              background: `radial-gradient(circle at 50% 45%, rgba(255,255,255,${
-                0.04 + (ambientIntensity / 100) * 0.14
-              }), #0a0b0e 72%)`,
-            }}
-          >
-            <div className="h-28 w-28 rounded-2xl border border-[var(--border-strong)] bg-[var(--panel-2)]/80 shadow-2xl" />
-          </div>
-        )}
+        <img
+          src={refImage || studioImageUrl("cyber-audio")}
+          alt={refImage ? "布光参考主体" : "布光示例耳机"}
+          draggable={false}
+          style={{ filter: `brightness(${0.55 + (ambientIntensity / 100) * 0.65})` }}
+          className="pointer-events-none h-full w-full select-none object-cover"
+        />
 
         {/* Longitude / Latitude Guides */}
         <div className="pointer-events-none absolute inset-6 rounded-full border border-dashed border-[var(--border)]" />

@@ -4,6 +4,7 @@ import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, BookOpen, Clock, Search } from "lucide-react";
 import { AppShell } from "@/components/shell/AppShell";
+import { StudioImage } from "@/components/StudioImage";
 import { TUTORIALS } from "@/data/tutorials";
 
 const CATEGORIES = ["全部", "实战案例", "提示词工程", "电商视觉", "短视频导演"] as const;
@@ -33,11 +34,11 @@ export default function LearnPage() {
     <AppShell>
       <div className="mx-auto max-w-[1360px] space-y-10 px-6 py-8 lg:px-8">
         {/* Featured Hero */}
-        <section
-          className="relative overflow-hidden rounded-2xl border border-[var(--border-strong)] p-7 sm:p-10"
-          style={{ background: featured.accentGradient }}
-        >
-          <div className="max-w-2xl space-y-4">
+        <section className="grid overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--bg)] md:grid-cols-[1.1fr_1fr]">
+          <div className="relative h-44 md:order-last md:h-auto" style={{ background: featured.accentGradient }}>
+            <StudioImage image={featured.cover} sizes="(min-width: 768px) 48vw, 100vw" eager className="absolute inset-0 h-full w-full object-cover object-[65%_center]" />
+          </div>
+          <div className="my-auto space-y-4 p-6 sm:p-8">
             <div className="inline-flex items-center gap-2 rounded-md bg-black/45 px-2.5 py-1 text-xs text-white/90">
               <BookOpen className="h-3.5 w-3.5" strokeWidth={1.5} />
               <span>精选实战 · {featured.category}</span>
@@ -122,9 +123,10 @@ export default function LearnPage() {
                   className="group flex flex-col overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--panel-2)] transition-colors duration-150 hover:border-[var(--border-strong)]"
                 >
                   <div
-                    className="flex h-32 flex-col justify-between p-4"
+                    className="lf-image-cover flex aspect-[2/1] flex-col justify-between p-4"
                     style={{ background: tut.accentGradient }}
                   >
+                    <StudioImage image={tut.cover} className="lf-cover-photo" />
                     <div className="flex items-center justify-between text-[11px]">
                       <span className="rounded bg-black/50 px-2 py-0.5 text-white/90">
                         {tut.category}

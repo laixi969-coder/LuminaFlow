@@ -3,11 +3,11 @@
 import React, { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Search, Sparkles, Workflow } from "lucide-react";
+import { StudioImage } from "@/components/StudioImage";
 import { AppShell } from "@/components/shell/AppShell";
 import { TemplateRemakeModal } from "@/components/modals/TemplateRemakeModal";
-import { TEMPLATE_INDUSTRIES, TEMPLATES } from "@/data/templates";
+import { TEMPLATE_INDUSTRIES, TEMPLATES, type CatalogTemplate } from "@/data/templates";
 import { useStudioStore } from "@/store/useStudioStore";
-import type { WorkflowTemplate } from "@/types/studio";
 
 export default function TemplatesPage() {
   const router = useRouter();
@@ -17,7 +17,7 @@ export default function TemplatesPage() {
   const [format, setFormat] = useState<string>("全部");
   const [industry, setIndustry] = useState<string>("精选");
   const [query, setQuery] = useState("");
-  const [activeTemplate, setActiveTemplate] = useState<WorkflowTemplate | null>(null);
+  const [activeTemplate, setActiveTemplate] = useState<CatalogTemplate | null>(null);
 
   const filtered = useMemo(() => {
     return TEMPLATES.filter((t) => {
@@ -36,7 +36,7 @@ export default function TemplatesPage() {
     });
   }, [mediaType, format, industry, query]);
 
-  const handleUseCanvas = (tpl: WorkflowTemplate) => {
+  const handleUseCanvas = (tpl: CatalogTemplate) => {
     const proj = createProjectFromTemplate(tpl);
     router.push(`/canvas/${proj.id}`);
   };
@@ -144,14 +144,15 @@ export default function TemplatesPage() {
                 className="group cursor-pointer overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--panel-2)] transition-colors hover:border-[var(--border-strong)]"
               >
                 <div
-                  className="relative flex h-44 flex-col justify-between p-4"
+                  className="lf-image-cover flex aspect-[16/10] flex-col justify-between p-4"
                   style={{ background: tpl.accentGradient }}
                 >
+                  <StudioImage image={tpl.cover} className="lf-cover-photo" />
                   <div className="flex items-center justify-between">
                     <span className="rounded bg-black/55 px-2 py-0.5 text-[11px] text-[var(--ink-1)]">
                       {tpl.format}
                     </span>
-                    <span className="font-mono text-[11px] text-white/80 tabular-nums">
+                    <span className="rounded bg-black/55 px-2 py-0.5 font-mono text-[11px] text-white/90 tabular-nums">
                       {tpl.nodes.length} 节点
                     </span>
                   </div>
@@ -190,7 +191,7 @@ export default function TemplatesPage() {
         )}
       </div>
 
-      <TemplateRemakeModal template={activeTemplate} onClose={() => setActiveTemplate(null)} />
+      <TemplateRemakeModal key={activeTemplate?.id} template={activeTemplate} onClose={() => setActiveTemplate(null)} />
     </AppShell>
   );
 }

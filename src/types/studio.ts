@@ -1,4 +1,5 @@
 import type { Edge, Node } from "@xyflow/react";
+import type { StudioImageKey } from "@/data/studioImages";
 import type { Artwork } from "@/lib/artwork/layout";
 
 export type CreationMode = "agent" | "image" | "video";
@@ -105,6 +106,12 @@ export interface StudioNodeData extends Record<string, unknown> {
   label: string;
   nodeType: CanvasNodeType;
   prompt?: string;
+  remake?: boolean;
+  remakeShot?: number;
+  remakeStyleImage?: string;
+  remakeNarration?: boolean;
+  remakeTask?: string;
+  remakeSignature?: string;
   content?: string;
   model?: string;
   aspectRatio?: string;
@@ -317,6 +324,7 @@ export interface TutorialStep {
 }
 
 export interface TutorialItem {
+  cover: StudioImageKey;
   id: string;
   title: string;
   subtitle: string;
@@ -379,6 +387,7 @@ export type AppWorkbenchType =
   | "video-remake";
 
 export interface AIAppDefinition {
+  cover: StudioImageKey;
   slug: AppWorkbenchType;
   name: string;
   category: "影片制作" | "影像处理";

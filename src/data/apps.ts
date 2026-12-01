@@ -3,6 +3,7 @@ import type { AIAppDefinition } from "@/types/studio";
 export const AI_APPS: AIAppDefinition[] = [
   {
     slug: "character",
+    cover: "character-portrait",
     name: "专属模特",
     category: "影像处理",
     featured: true,
@@ -19,6 +20,7 @@ export const AI_APPS: AIAppDefinition[] = [
   },
   {
     slug: "director",
+    cover: "director-camera",
     name: "3D 导演台",
     category: "影片制作",
     featured: true,
@@ -34,6 +36,7 @@ export const AI_APPS: AIAppDefinition[] = [
   },
   {
     slug: "lighting",
+    cover: "lighting-set",
     name: "灯光控制",
     category: "影像处理",
     featured: true,
@@ -50,6 +53,7 @@ export const AI_APPS: AIAppDefinition[] = [
   },
   {
     slug: "image-generate",
+    cover: "ice-oral-care",
     name: "AI 生成图片",
     category: "影像处理",
     featured: true,
@@ -65,6 +69,7 @@ export const AI_APPS: AIAppDefinition[] = [
   },
   {
     slug: "video-generate",
+    cover: "3c-cg-video",
     name: "AI 生成视频",
     category: "影片制作",
     featured: true,
@@ -80,6 +85,7 @@ export const AI_APPS: AIAppDefinition[] = [
   },
   {
     slug: "camera",
+    cover: "camera-lens",
     name: "电影摄影机",
     category: "影片制作",
     featured: true,
@@ -95,6 +101,7 @@ export const AI_APPS: AIAppDefinition[] = [
   },
   {
     slug: "video-edit",
+    cover: "edit-suite",
     name: "编辑视频",
     category: "影片制作",
     featured: true,
@@ -111,6 +118,7 @@ export const AI_APPS: AIAppDefinition[] = [
   },
   {
     slug: "region",
+    cover: "tea-gift",
     name: "识别替换填充",
     category: "影像处理",
     featured: true,
@@ -126,6 +134,7 @@ export const AI_APPS: AIAppDefinition[] = [
   },
   {
     slug: "ecommerce-kit",
+    cover: "coast-sunglasses",
     name: "电商套图",
     category: "影像处理",
     tagline: "上传 1 张商品图，按发布平台与语言自动成套生成白底主图、场景图与卖点图（共 9 张）",
@@ -140,6 +149,7 @@ export const AI_APPS: AIAppDefinition[] = [
   },
   {
     slug: "upscale",
+    cover: "denim-fashion",
     name: "图片放大",
     category: "影像处理",
     tagline: "无损超分放大至 2x/4x（最高 4K），增强材质纹理、边缘锐度与人像清晰度",
@@ -153,6 +163,7 @@ export const AI_APPS: AIAppDefinition[] = [
   },
   {
     slug: "face-swap",
+    cover: "beauty-portrait",
     name: "脸部替换",
     category: "影像处理",
     tagline: "支持图片与视频双模式，按保真度滑块将授权参考人像无缝融合到目标画面",
@@ -167,6 +178,7 @@ export const AI_APPS: AIAppDefinition[] = [
   },
   {
     slug: "subject-swap",
+    cover: "fashion-runway-video",
     name: "角色替换",
     category: "影像处理",
     tagline: "整体替换画面中的商品或人物主体，完整保留原场景构图、光影与透视关系",
@@ -180,6 +192,7 @@ export const AI_APPS: AIAppDefinition[] = [
   },
   {
     slug: "poster-remake",
+    cover: "lipstick-gold",
     name: "海报做同款",
     category: "影像处理",
     tagline: "以爆款海报为构图骨架，替换你的商品主体与活动标题卖点，版式照搬一键出图",
@@ -193,6 +206,7 @@ export const AI_APPS: AIAppDefinition[] = [
   },
   {
     slug: "video-expand",
+    cover: "outdoor-camping",
     name: "视频扩区域",
     category: "影片制作",
     tagline: "可视化框定原视频在目标画幅中的位置，横屏 16:9 与竖屏 9:16 自由无损扩图转换",
@@ -208,6 +222,7 @@ export const AI_APPS: AIAppDefinition[] = [
   },
   {
     slug: "color-grade",
+    cover: "road-still",
     name: "视频调色",
     category: "影片制作",
     tagline: "内置 8 套电影级 LUT 预设与曝光/对比度/饱和度/色温微调，实时前后对比预览",
@@ -223,6 +238,7 @@ export const AI_APPS: AIAppDefinition[] = [
   },
   {
     slug: "lipsync",
+    cover: "beauty-portrait",
     name: "对口型",
     category: "影片制作",
     tagline: "上传形象图或动作视频与口播脚本，选音色与语速一键生成唇形自然同步的说话视频",
@@ -237,6 +253,7 @@ export const AI_APPS: AIAppDefinition[] = [
   },
   {
     slug: "video-upscale",
+    cover: "night-dashcam",
     name: "视频超分",
     category: "影片制作",
     tagline: "提升低清视频清晰度至 2K/4K 并智能补帧至 60fps，消除压缩噪点与运动模糊",
@@ -251,6 +268,7 @@ export const AI_APPS: AIAppDefinition[] = [
   },
   {
     slug: "video-remake",
+    cover: "tiktok-hook-video",
     name: "视频做同款",
     category: "影片制作",
     tagline: "拆解爆款短视频镜头节奏与转场结构，替换为你的商品主体与核心卖点文案",

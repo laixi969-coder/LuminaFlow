@@ -1,5 +1,6 @@
 "use client";
 
+import { studioImageUrl } from "@/data/studioImages";
 import React, { useState } from "react";
 
 export interface ColorGradeConfig {
@@ -52,6 +53,7 @@ export const LUT_PRESETS: Array<{ name: string; filter: string; values: ColorGra
 export function ColorGradeStage({ refImage, config, onChange }: ColorGradeStageProps) {
   const [splitPercent, setSplitPercent] = useState(50);
 
+  const source = refImage || studioImageUrl("road-still");
   const cssFilter = `brightness(${config.exposure / 100}) contrast(${config.contrast / 100}) saturate(${
     config.saturation / 100
   }) sepia(${Math.max(0, config.warmth) / 100}) hue-rotate(${
@@ -67,41 +69,13 @@ export function ColorGradeStage({ refImage, config, onChange }: ColorGradeStageP
 
       {/* Split Comparison Preview */}
       <div className="relative aspect-[16/10] w-full overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg)]">
-        {refImage ? (
-          <>
-            {/* Original (Right) */}
-            <img src={refImage} alt="original" className="h-full w-full object-cover" />
-            {/* Graded (Left Clipped) */}
-            <div
-              className="absolute inset-0 overflow-hidden"
-              style={{ clipPath: `inset(0 ${100 - splitPercent}% 0 0)` }}
-            >
-              <img
-                src={refImage}
-                alt="graded"
-                style={{ filter: cssFilter }}
-                className="h-full w-full object-cover"
-              />
-            </div>
-          </>
-        ) : (
-          <>
-            <div
-              className="h-full w-full"
-              style={{
-                background: "linear-gradient(135deg, #1e293b 0%, #475569 50%, #94a3b8 100%)",
-              }}
-            />
-            <div
-              className="absolute inset-0"
-              style={{
-                clipPath: `inset(0 ${100 - splitPercent}% 0 0)`,
-                background: "linear-gradient(135deg, #1e293b 0%, #475569 50%, #94a3b8 100%)",
-                filter: cssFilter,
-              }}
-            />
-          </>
-        )}
+        <img src={source} alt="调色前的原片" className="h-full w-full object-cover" />
+        <div
+          className="absolute inset-0 overflow-hidden"
+          style={{ clipPath: `inset(0 ${100 - splitPercent}% 0 0)` }}
+        >
+          <img src={source} alt="应用当前调色的画面" style={{ filter: cssFilter }} className="h-full w-full object-cover" />
+        </div>
 
         <div
           className="pointer-events-none absolute inset-y-0 w-0.5 bg-white/80"
@@ -111,7 +85,7 @@ export function ColorGradeStage({ refImage, config, onChange }: ColorGradeStageP
           调色后 ({config.lut})
         </span>
         <span className="absolute right-3 top-3 rounded bg-black/60 px-2 py-0.5 text-[11px] text-white/80">
-          原片
+          {refImage ? "原片" : "示例原片"}
         </span>
 
         <input

@@ -13,6 +13,7 @@ export async function POST(req: Request) {
   try {
     const body = (await req.json()) as {
       externalPoll: ExternalPollRef;
+      remake?: boolean;
       apiConfig?: Partial<ApiProviderConfig>;
     };
     const providers = resolveProviders(body.apiConfig);
@@ -77,6 +78,7 @@ export async function POST(req: Request) {
     if (ref.protocol === "comfyui") {
       const result = await pollComfyUITask({
         baseUrl: providers.comfy.baseUrl,
+        inlineOutput: body.remake === true,
         promptId: ref.taskId,
         kind: ref.kind,
       });

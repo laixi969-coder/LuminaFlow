@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
+import { StudioImage } from "@/components/StudioImage";
 import { AppShell } from "@/components/shell/AppShell";
 import { AI_APPS } from "@/data/apps";
 
@@ -23,9 +24,12 @@ export default function AppsMarketPage() {
         <Link
           key={app.slug}
           href={`/apps/${app.slug}`}
-          className="group flex flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--panel-2)] p-5 transition-colors duration-150 hover:border-[var(--border-strong)] hover:bg-[#1e1e21]"
+          className="group flex flex-col overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--panel-2)] p-5 transition-colors duration-150 hover:border-[var(--border-strong)] hover:bg-[#1e1e21]"
         >
-          <div>
+          <div className="-mx-5 -mt-5 mb-4 aspect-[2/1] overflow-hidden bg-[var(--page)]">
+            <StudioImage image={app.cover} className="h-full w-full object-cover" />
+          </div>
+          <div className="flex-1">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <h3 className="text-sm font-medium text-[var(--ink-1)]">{app.name}</h3>

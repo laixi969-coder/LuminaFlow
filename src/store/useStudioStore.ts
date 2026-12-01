@@ -27,6 +27,8 @@ import type {
 import { studioStorage } from "./studioStorage";
 import { OFFICIAL_SKILLS } from "@/data/skills";
 import { skillExample, skillGraph, type WorkflowBrief, type CustomSkillInput } from "@/lib/skills/workflow";
+import { studioImageUrl } from "@/data/studioImages";
+import { prepareRemake } from "@/lib/remake/recipe";
 import { TEMPLATES } from "@/data/templates";
 import { DEFAULT_COMFYUI_WORKFLOW } from "@/data/models";
 
@@ -42,6 +44,7 @@ function copyGraph(nodes: StudioNode[], edges: StudioEdge[]) {
       id: ids.get(node.id)!,
       data: {
         ...node.data,
+        ...(node.data.remakeTask && {remakeTask: undefined, status: "idle" as const}),
         ...(node.data.artwork && {
           artwork: { ...node.data.artwork, sourceId: ids.get(node.data.artwork.sourceId) ?? node.data.artwork.sourceId },
         }),
@@ -115,6 +118,29 @@ const DEFAULT_PROJECT: CanvasProject = {
   historySnapshots: [],
 };
 
+const DEMO_PRODUCTS: ProductItem[] = [
+  {
+    id: "prod-demo-1",
+    name: "Lumina Air Pro 无线降噪耳机",
+    imageUrl: studioImageUrl("cyber-audio"),
+    spu: "SPU-2026-001",
+    sku: "SKU-GRY-01",
+    category: "3C数码",
+    sellingPoints: "48dB 深度降噪、液态阳极铝机身、42小时续航、空间音频",
+    createdAt: new Date().toISOString(),
+  },
+  {
+    id: "prod-demo-2",
+    name: "晨露清透氨基酸洁面乳",
+    imageUrl: studioImageUrl("green-cleanser"),
+    spu: "SPU-2026-002",
+    sku: "SKU-GRN-120ML",
+    category: "美妆个护",
+    sellingPoints: "三重氨基酸表活、绵密微米泡沫、敏肌安心洗净不紧绷",
+    createdAt: new Date().toISOString(),
+  },
+];
+
 const DEFAULT_BRAND_KIT: BrandKit = {
   id: "bk-default",
   name: "Lumina 极简科技示范套件",
@@ -125,6 +151,7 @@ const DEFAULT_BRAND_KIT: BrandKit = {
   fontFamily: "HarmonyOS Sans SC",
   logoText: "LUMINA",
   fixedModelName: "数字模特 · 林汐（清冷高级）",
+  fixedModelImage: studioImageUrl("character-portrait"),
   forbiddenRules: "禁止杂乱霓虹紫渐变、禁止廉价促销大红贴纸、禁止文字遮挡产品主体",
   toneOfVoice: "克制、精密、现代工业美学",
   updatedAt: new Date().toISOString(),
@@ -431,26 +458,7 @@ export const useStudioStore = create<StudioState>()(
       designPreference: "",
       commissions: [],
       skillUsageOverrides: {},
-      products: [
-        {
-          id: "prod-demo-1",
-          name: "Lumina Air Pro 无线降噪耳机",
-          spu: "SPU-2026-001",
-          sku: "SKU-GRY-01",
-          category: "3C数码",
-          sellingPoints: "48dB 深度降噪、液态阳极铝机身、42小时续航、空间音频",
-          createdAt: new Date().toISOString(),
-        },
-        {
-          id: "prod-demo-2",
-          name: "晨露清透氨基酸洁面乳",
-          spu: "SPU-2026-002",
-          sku: "SKU-GRN-120ML",
-          category: "美妆个护",
-          sellingPoints: "三重氨基酸表活、绵密微米泡沫、敏肌安心洗净不紧绷",
-          createdAt: new Date().toISOString(),
-        },
-      ],
+      products: DEMO_PRODUCTS,
       brandKits: [DEFAULT_BRAND_KIT],
       assets: [],
       tasks: [],
@@ -580,7 +588,9 @@ export const useStudioStore = create<StudioState>()(
       },
 
       createProjectFromTemplate: (template) => {
-        const { nodes, edges } = copyGraph(template.nodes, template.edges);
+        const catalog = TEMPLATES.find(item => item === template);
+        const plan = catalog ? prepareRemake(catalog) : template;
+        const { nodes, edges } = copyGraph(plan.nodes, plan.edges);
         return get().createProject(`${template.name}（同款）`, nodes, edges);
       },
 
@@ -1084,7 +1094,7 @@ export const useStudioStore = create<StudioState>()(
     {
       name: "luminaflow-studio-v1",
       storage:createJSONStorage(()=>{if(typeof window==="undefined")throw new Error("Browser storage only");return studioStorage;}),
-      version: 3,
+      version: 4,
       migrate: (persistedState) => {
         const persisted = (persistedState || {}) as Partial<StudioState>;
         const rawApi = (persisted.apiConfig || {}) as Record<string, unknown>;
@@ -1118,6 +1128,21 @@ export const useStudioStore = create<StudioState>()(
         return {
           ...persisted,
           ...(migratedProjects ? { projects: migratedProjects } : {}),
+          ...(Array.isArray(persisted.products) && {
+            products: persisted.products.map((product) => {
+              const sample = DEMO_PRODUCTS.find((p) => p.id === product.id && p.name === product.name);
+              return sample && !product.deleted && !product.imageUrl
+                ? { ...product, imageUrl: sample.imageUrl }
+                : product;
+            }),
+          }),
+          ...(Array.isArray(persisted.brandKits) && {
+            brandKits: persisted.brandKits.map((kit) =>
+              kit.id === DEFAULT_BRAND_KIT.id && kit.fixedModelName === DEFAULT_BRAND_KIT.fixedModelName && !kit.fixedModelImage
+                ? { ...kit, fixedModelImage: DEFAULT_BRAND_KIT.fixedModelImage }
+                : kit,
+            ),
+          }),
           teams: Array.isArray(persisted.teams) && persisted.teams.length > 0 ? persisted.teams : [DEFAULT_TEAM],
           activeTeamId: persisted.activeTeamId || DEFAULT_TEAM.id,
           notifications: Array.isArray(persisted.notifications) ? persisted.notifications : INITIAL_NOTIFICATIONS,

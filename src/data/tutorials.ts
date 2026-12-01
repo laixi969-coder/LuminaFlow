@@ -3,6 +3,7 @@ import type { TutorialItem } from "@/types/studio";
 export const TUTORIALS: TutorialItem[] = [
   {
     id: "tut-3c-cg-ad",
+    cover: "3c-cg-video",
     title: "AI 电商 3C 产品：一组静态图生成 15 秒 CG 广告实战教程",
     subtitle: "从一张产品白底图出发，通过 3D 导演台定机位、三光源重布光，再串联首尾帧输出电影级 15 秒 CG 广告片。",
     category: "实战案例",
@@ -39,6 +40,7 @@ export const TUTORIALS: TutorialItem[] = [
   },
   {
     id: "tut-prompt-reverse",
+    cover: "cyber-audio",
     title: "AI 提示词实战教程：反着写，画面反而更高级",
     subtitle: "告别堆砌「大师级、8K、超写实」无效修饰词，用负向约束与物理光学语言显著提升商业出图质感。",
     category: "提示词工程",
@@ -68,6 +70,7 @@ export const TUTORIALS: TutorialItem[] = [
   },
   {
     id: "tut-lighting-3d",
+    cover: "lighting-set",
     title: "用光塑造画面：三光源球面布光的三个核心维度",
     subtitle: "掌握主光方位、色温冷暖对比与轮廓光分离背景，不换构图直接把普通实拍图变成商业大片。",
     category: "电商视觉",
@@ -96,6 +99,7 @@ export const TUTORIALS: TutorialItem[] = [
   },
   {
     id: "tut-character-consistency",
+    cover: "character-portrait",
     title: "告别 AI 人物「一眼假」：3 个法则打造高一致专属模特",
     subtitle: "只用一张正脸参考照，锁定五官与骨相特征，跨服装、跨场景反复出图不换脸。",
     category: "电商视觉",
@@ -125,6 +129,7 @@ export const TUTORIALS: TutorialItem[] = [
   },
   {
     id: "tut-camera-language",
+    cover: "camera-lens",
     title: "镜头与视角指南：用电影摄影机语言教会 AI 怎么拍",
     subtitle: "拆解 24mm 广角张力、50mm 纪实视角、85mm 人像压缩与光圈景深在商业视觉中的精准用法。",
     category: "短视频导演",
@@ -153,6 +158,7 @@ export const TUTORIALS: TutorialItem[] = [
   },
   {
     id: "tut-ecommerce-kit-9",
+    cover: "coast-sunglasses",
     title: "电商上新提效 10 倍：1 张商品图一键生成 9 张全套商拍",
     subtitle: "白底主图 + 4 张场景图 + 4 张卖点图文卡全自动协同产出，适配国内及跨境多语言平台。",
     category: "电商视觉",
@@ -181,6 +187,7 @@ export const TUTORIALS: TutorialItem[] = [
   },
   {
     id: "tut-apparel-video-remake",
+    cover: "fashion-runway-video",
     title: "AI 服装视频复刻实操：三步把爆款走秀搬成自己的商品",
     subtitle: "拆解爆款镜头节奏，用「专属模特 + 角色替换 + 视频做同款」低成本日更短视频素材。",
     category: "实战案例",
@@ -209,6 +216,7 @@ export const TUTORIALS: TutorialItem[] = [
   },
   {
     id: "tut-lipsync-ugc",
+    cover: "beauty-portrait",
     title: "美妆与个护 UGC 口播视频：一张图 + 口播稿自然对口型",
     subtitle: "配合品牌固定数字人像与 AI 帮写种草脚本，批量生产高真实感口播投放素材。",
     category: "短视频导演",
@@ -238,6 +246,7 @@ export const TUTORIALS: TutorialItem[] = [
   },
   {
     id: "tut-batch-variables",
+    cover: "coffee-capsule",
     title: "批量变量生图实战：一条提示词并发测试 4 套场景与比例",
     subtitle: "用 `{灰岩台面|原木书桌|冰块水面}` 语法结合多比例开关，一轮出图快速赛马选出最佳点击率方案。",
     category: "提示词工程",
@@ -263,6 +272,7 @@ export const TUTORIALS: TutorialItem[] = [
   },
   {
     id: "tut-region-inpaint",
+    cover: "tea-gift",
     title: "局部精修秘籍：用识别替换填充挽救 90 分废片",
     subtitle: "出图整体很好但局部穿帮或想换道具？用画笔圈出局部，在替换、填充与消除间精准修正。",
     category: "电商视觉",
@@ -288,6 +298,7 @@ export const TUTORIALS: TutorialItem[] = [
   },
   {
     id: "tut-color-grade-lut",
+    cover: "edit-suite",
     title: "成片高级感最后一公里：商业短片电影级 LUT 调色法则",
     subtitle: "解决 AI 多镜头拼接色差问题，用统一 LUT 与色温微调让整条片子像同一台摄影机拍出来。",
     category: "短视频导演",
@@ -312,6 +323,7 @@ export const TUTORIALS: TutorialItem[] = [
   },
   {
     id: "tut-agent-canvas-sop",
+    cover: "storyboard",
     title: "无限节点画布 + Skill 编排：打造团队专属可复用 AI 生产线",
     subtitle: "学会用 / 调用技能规范、@ 引用上游节点与手动确认护栏，让整条视觉流水线沉淀为团队资产。",
     category: "实战案例",

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, Check, Clock, Copy, LayoutGrid, Workflow } from "lucide-react";
 import { AppShell } from "@/components/shell/AppShell";
+import { StudioImage } from "@/components/StudioImage";
 import { TUTORIALS } from "@/data/tutorials";
 import { TEMPLATES } from "@/data/templates";
 import { useStudioStore } from "@/store/useStudioStore";
@@ -51,43 +52,45 @@ export default function TutorialDetailPage() {
         </Link>
 
         {/* Header Banner */}
-        <div
-          className="rounded-2xl border border-[var(--border-strong)] p-7"
-          style={{ background: tutorial.accentGradient }}
-        >
-          <div className="flex flex-wrap items-center gap-2 text-xs text-white/85">
-            <span className="rounded bg-black/50 px-2.5 py-0.5">{tutorial.category}</span>
-            <span className="rounded bg-black/50 px-2.5 py-0.5">{tutorial.level}</span>
-            <span className="flex items-center gap-1 rounded bg-black/50 px-2.5 py-0.5 font-mono tabular-nums">
-              <Clock className="h-3.5 w-3.5" /> {tutorial.readMinutes} 分钟
-            </span>
+        <header className="grid overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--bg)] md:grid-cols-[1.2fr_1fr]">
+          <div className="relative h-44 md:order-last md:h-auto" style={{ background: tutorial.accentGradient }}>
+            <StudioImage image={tutorial.cover} sizes="(min-width: 768px) 390px, 100vw" eager className="absolute inset-0 h-full w-full object-cover object-[65%_center]" />
           </div>
-          <h1 className="mt-4 text-2xl font-medium leading-snug text-white">{tutorial.title}</h1>
-          <p className="mt-2.5 text-sm leading-relaxed text-white/80">{tutorial.summary}</p>
-          <div className="mt-5 flex flex-wrap gap-2.5">
-            {linkedTemplate && (
-              <button
-                onClick={() => {
-                  const proj = createProjectFromTemplate(linkedTemplate);
-                  router.push(`/canvas/${proj.id}`);
-                }}
-                className="flex h-9 items-center gap-1.5 rounded-lg lf-btn-primary px-4 text-xs"
-              >
-                <Workflow className="h-4 w-4" strokeWidth={1.5} />
-                <span>一键在画布中复现此工作流</span>
-              </button>
-            )}
-            {tutorial.relatedAppSlug && (
-              <Link
-                href={`/apps/${tutorial.relatedAppSlug}`}
-                className="flex h-9 items-center gap-1.5 rounded-lg border border-white/25 bg-black/35 px-4 text-xs font-medium text-white hover:bg-black/55"
-              >
-                <LayoutGrid className="h-4 w-4" strokeWidth={1.5} />
-                <span>打开对应垂直应用</span>
-              </Link>
-            )}
+          <div className="my-auto p-5 sm:p-7">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-white/85">
+              <span className="rounded bg-black/50 px-2.5 py-0.5">{tutorial.category}</span>
+              <span className="rounded bg-black/50 px-2.5 py-0.5">{tutorial.level}</span>
+              <span className="flex items-center gap-1 rounded bg-black/50 px-2.5 py-0.5 font-mono tabular-nums">
+                <Clock className="h-3.5 w-3.5" /> {tutorial.readMinutes} 分钟
+              </span>
+            </div>
+            <h1 className="mt-4 text-2xl font-medium leading-snug text-white">{tutorial.title}</h1>
+            <p className="mt-2.5 text-sm leading-relaxed text-white/80">{tutorial.summary}</p>
+            <div className="mt-5 flex flex-wrap gap-2.5">
+              {linkedTemplate && (
+                <button
+                  onClick={() => {
+                    const proj = createProjectFromTemplate(linkedTemplate);
+                    router.push(`/canvas/${proj.id}`);
+                  }}
+                  className="flex h-9 items-center gap-1.5 rounded-lg lf-btn-primary px-4 text-xs"
+                >
+                  <Workflow className="h-4 w-4" strokeWidth={1.5} />
+                  <span>一键在画布中复现此工作流</span>
+                </button>
+              )}
+              {tutorial.relatedAppSlug && (
+                <Link
+                  href={`/apps/${tutorial.relatedAppSlug}`}
+                  className="flex h-9 items-center gap-1.5 rounded-lg border border-white/25 bg-black/35 px-4 text-xs font-medium text-white hover:bg-black/55"
+                >
+                  <LayoutGrid className="h-4 w-4" strokeWidth={1.5} />
+                  <span>打开对应垂直应用</span>
+                </Link>
+              )}
+            </div>
           </div>
-        </div>
+        </header>
 
         {/* Steps */}
         <div className="space-y-4">

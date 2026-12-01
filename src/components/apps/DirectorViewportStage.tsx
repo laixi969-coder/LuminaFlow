@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useRef, useState } from "react";
+import { studioImageUrl, type StudioImageKey } from "@/data/studioImages";
 import { Check, Compass, RotateCcw } from "lucide-react";
 
 interface DirectorViewportStageProps {
@@ -17,6 +18,13 @@ interface DirectorViewportStageProps {
   onChangeCameraMove: (v: string) => void;
   onConfirmComposition: () => void;
 }
+
+const SUBJECT_IMAGES: Record<string, StudioImageKey> = {
+  产品静物: "cyber-audio",
+  人物模特: "character-portrait",
+  室内场景: "wood-rack",
+  汽车大件: "road-still",
+};
 
 const ANGLE_PRESETS = [
   { label: "平视标准", az: 0, el: 0, fl: "50mm" },
@@ -109,15 +117,14 @@ export function DirectorViewportStage({
             transformStyle: "preserve-3d",
           }}
         >
-          <div className="flex h-44 w-44 flex-col items-center justify-center overflow-hidden rounded-xl border border-[var(--accent)] bg-[var(--panel-2)] shadow-[0_24px_48px_rgba(0,0,0,0.65)]">
-            {refImage ? (
-              <img src={refImage} alt="3d-subject" className="h-full w-full object-cover" />
-            ) : (
-              <div className="space-y-1 text-center font-mono text-xs">
-                <div className="text-[var(--ink-1)]">{subjectType}</div>
-                <div className="text-[11px] text-[var(--accent)]">{focalLength}</div>
-              </div>
-            )}
+          <div className="relative flex h-44 w-44 flex-col items-center justify-center overflow-hidden rounded-xl border border-[var(--accent)] bg-[var(--panel-2)] shadow-[0_24px_48px_rgba(0,0,0,0.65)]">
+            <img
+              src={refImage || studioImageUrl(SUBJECT_IMAGES[subjectType] ?? "cyber-audio")}
+              alt={refImage ? "取景参考主体" : `${subjectType}取景示例`}
+              draggable={false}
+              className="pointer-events-none h-full w-full object-cover"
+            />
+            {!refImage && <span className="absolute bottom-2 left-2 rounded bg-black/65 px-1.5 py-0.5 text-[10px] text-white">示例 · {subjectType}</span>}
           </div>
         </div>
 
@@ -167,10 +174,9 @@ export function DirectorViewportStage({
             onChange={(e) => onChangeSubjectType(e.target.value)}
             className="h-8 rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-2 text-xs text-[var(--ink-1)] outline-none"
           >
-            <option value="产品静物">产品静物</option>
-            <option value="人物模特">人物模特</option>
-            <option value="室内场景">室内场景</option>
-            <option value="汽车大件">汽车大件</option>
+            {Object.keys(SUBJECT_IMAGES).map((subject) => (
+              <option key={subject} value={subject}>{subject}</option>
+            ))}
           </select>
           <select
             value={cameraMove}

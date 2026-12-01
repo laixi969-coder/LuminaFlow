@@ -1,3 +1,4 @@
+import type { StudioImageKey } from "./studioImages";
 import type { WorkflowTemplate } from "@/types/studio";
 
 export const TEMPLATE_INDUSTRIES = [
@@ -148,9 +149,12 @@ function quickVideoEdges(id: string): WorkflowTemplate["edges"] {
   ];
 }
 
-export const TEMPLATES: WorkflowTemplate[] = [
+export type CatalogTemplate = WorkflowTemplate & { cover: StudioImageKey };
+
+export const TEMPLATES: CatalogTemplate[] = [
   {
     id: "tpl-coast-sunglasses",
+    cover: "coast-sunglasses",
     name: "海岸光感 · 墨镜详情页套图",
     description: "高折射海水波纹背景 + 金属镜框轮廓光 + 3 屏核心卖点套图工作流",
     mediaType: "image",
@@ -170,6 +174,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
   },
   {
     id: "tpl-ice-oral-care",
+    cover: "ice-oral-care",
     name: "冰蓝水感 · 漱口水清透详情页",
     description: "水花飞溅动态质感 + 清爽透明瓶身透光布光方案",
     mediaType: "image",
@@ -189,6 +194,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
   },
   {
     id: "tpl-cyber-audio",
+    cover: "cyber-audio",
     name: "深空冷银 · 3C 旗舰数码海报",
     description: "精密金属拉丝工艺 + 体积光束 + 极简科技排版骨架",
     mediaType: "image",
@@ -232,6 +238,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
   },
   {
     id: "tpl-night-dashcam",
+    cover: "night-dashcam",
     name: "夜路冷光 · 行车记录仪详情页",
     description: "都市夜景散景光轨 + 超清广角微距质感 + 科技感卖点排版",
     mediaType: "image",
@@ -251,6 +258,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
   },
   {
     id: "tpl-steam-appliance",
+    cover: "steam-appliance",
     name: "暗房蒸汽 · 高端家电主图视频",
     description: "暗调质感布光 + 蒸汽粒子慢动作 + 5 秒环绕运镜视频流",
     mediaType: "video",
@@ -275,6 +283,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
   },
   {
     id: "tpl-tiktok-hook-video",
+    cover: "tiktok-hook-video",
     name: "爆款开箱 · 15秒桌面收纳带货视频",
     description: "痛点开场 + 资产先行 + 配音合片一体化节点流",
     mediaType: "video",
@@ -360,6 +369,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
   },
   {
     id: "tpl-lipstick-gold",
+    cover: "lipstick-gold",
     name: "黑金缎光 · 奢华口红详情页",
     description: "丝绒黑岩底座 + 金色流光边缘勾勒 + 膏体微距质感",
     mediaType: "image",
@@ -379,6 +389,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
   },
   {
     id: "tpl-green-cleanser",
+    cover: "green-cleanser",
     name: "清透绿调 · 氨基酸洗面奶详情页",
     description: "绵密泡沫微距 + 自然植物叶影 + 清新极简护肤视觉",
     mediaType: "image",
@@ -398,6 +409,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
   },
   {
     id: "tpl-denim-fashion",
+    cover: "denim-fashion",
     name: "靛蓝水洗 · 牛仔单品潮流详情页",
     description: "工业混凝土影棚 + 织物斜纹微距 + 复古街拍氛围",
     mediaType: "image",
@@ -417,6 +429,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
   },
   {
     id: "tpl-polo-knit",
+    cover: "polo-knit",
     name: "粉蓝织纹 · 轻商务 POLO 衫套图",
     description: "自然柔光人像 + 透气珠地棉面料特写 + 穿搭场景套图",
     mediaType: "image",
@@ -436,6 +449,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
   },
   {
     id: "tpl-outdoor-camping",
+    cover: "outdoor-camping",
     name: "林野橄榄 · 户外露营装备海报",
     description: "晨雾松林逆光氛围 + 户外机能材质细节",
     mediaType: "image",
@@ -455,6 +469,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
   },
   {
     id: "tpl-fitness-sport",
+    cover: "fitness-sport",
     name: "黑绿运动 · 能量冲剂视觉套图",
     description: "动感飞溅液体 + 暗黑荧光点缀 + 高张力运动海报",
     mediaType: "image",
@@ -474,6 +489,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
   },
   {
     id: "tpl-warm-pet",
+    cover: "warm-pet",
     name: "奶白绒感 · 宠物窝治愈系套图",
     description: "柔和奶油居家日光 + 织物绒毛微距质感",
     mediaType: "image",
@@ -494,6 +510,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
   },
   {
     id: "tpl-pet-fountain",
+    cover: "pet-fountain",
     name: "钢感水流 · 智能宠物喂水机详情",
     description: "流动活水特写 + 304 不锈钢金属质感 + 居家科技感",
     mediaType: "image",
@@ -513,6 +530,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
   },
   {
     id: "tpl-tea-gift",
+    cover: "tea-gift",
     name: "春山浅绿 · 新中式绿茶礼盒海报",
     description: "东方留白构图 + 宣纸青瓷肌理 + 雅致宋代美学",
     mediaType: "image",
@@ -532,6 +550,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
   },
   {
     id: "tpl-coffee-capsule",
+    cover: "coffee-capsule",
     name: "深蓝烘焙 · 精品咖啡胶囊详情页",
     description: "浓郁油脂拉丝微距 + 烘焙咖啡豆点缀 + 欧式摩登格调",
     mediaType: "image",
@@ -551,6 +570,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
   },
   {
     id: "tpl-baby-cream",
+    cover: "baby-cream",
     name: "奶黄云朵 · 婴儿保湿霜温情套图",
     description: "软萌云朵柔焦布景 + 柔和奶黄暖调 + 安全亲肤质感",
     mediaType: "image",
@@ -570,6 +590,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
   },
   {
     id: "tpl-baby-poster",
+    cover: "baby-poster",
     name: "温情成长 · 婴童活力海报模板",
     description: "明亮自然光 + 清晰卖点层级 + 母婴大促视觉规范",
     mediaType: "image",
@@ -589,6 +610,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
   },
   {
     id: "tpl-office-chair",
+    cover: "office-chair",
     name: "8小时久坐余裕 · 人体工学椅海报",
     description: "建筑感极简办公空间 + 材质透气网布微距 + 理性科技排版",
     mediaType: "image",
@@ -608,6 +630,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
   },
   {
     id: "tpl-wood-rack",
+    cover: "wood-rack",
     name: "原木暖阳 · 实木置物架家装套图",
     description: "侘寂风暖阳百叶窗光影 + 真实木纹肌理 + 居家场景搭配",
     mediaType: "image",
@@ -627,6 +650,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
   },
   {
     id: "tpl-hairdryer-soft",
+    cover: "hairdryer-soft",
     name: "暖紫柔光 · 高速吹风机详情页",
     description: "流动气流光带视觉化 + 莫兰迪紫金属漆面 + 柔和轮廓光",
     mediaType: "image",
@@ -646,6 +670,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
   },
   {
     id: "tpl-wallet-leather",
+    cover: "wallet-leather",
     name: "深棕皮韵 · 头层牛皮卡包详情页",
     description: "奢品皮具暗调微距 + 手工缝线细节 + 绅士桌面陈列",
     mediaType: "image",
@@ -665,6 +690,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
   },
   {
     id: "tpl-3c-cg-video",
+    cover: "3c-cg-video",
     name: "3C 数码 · 15秒悬浮 CG 广告片",
     description: "光束扫描开场 + 360° 悬浮爆炸图 + 金属高光收尾主图视频",
     mediaType: "video",
@@ -689,6 +715,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
   },
   {
     id: "tpl-beauty-ugc-video",
+    cover: "beauty-ugc-video",
     name: "美妆质地测评 · 爆款口播短视频",
     description: "水润质地微距钩子 + 真实肤感演示 + 竖屏高转化口播结构",
     mediaType: "video",
@@ -713,6 +740,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
   },
   {
     id: "tpl-fashion-runway-video",
+    cover: "fashion-runway-video",
     name: "服饰换装走秀 · 爆款街拍短视频",
     description: "自然光街头漫步 + 面料垂坠动态 + 高级感慢镜头转场",
     mediaType: "video",

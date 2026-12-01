@@ -1,9 +1,13 @@
 import { NextResponse } from "next/server";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { studioImages } from "@/data/studioImages";
 import { FormData } from "undici";
 import { buildDemoVisualDataUrl, resolveProviders } from "@/lib/providers";
 import {
   assertSafeUrl,
   fetchWithTimeout,
+  referenceBlob,
   runComfyUIAdapter,
   runFalAdapter,
   runJimengAdapter,
@@ -21,7 +25,9 @@ interface GenerateRequestBody {
   duration?: string;
   model?: string;
   count?: number;
+  requireLive?: boolean;
   referenceImageUrl?: string;
+  styleReferenceUrl?: string;
   accentHex?: string;
   extraMeta?: Record<string, unknown>;
   apiConfig?: Partial<ApiProviderConfig>;
@@ -85,6 +91,13 @@ function enrichPromptWithMeta(basePrompt: string, extraMeta?: Record<string, unk
   return parts.join(" · ").slice(0, 4000);
 }
 
+async function studioReference(url?: string) {
+  const key = url?.match(/^\/images\/studio\/([a-z0-9-]+)\.webp$/)?.[1];
+  if (!key || !Object.hasOwn(studioImages, key)) return undefined;
+  const bytes = await readFile(join(process.cwd(), "public/images/studio", key + ".webp"));
+  return "data:image/webp;base64," + bytes.toString("base64");
+}
+
 export async function POST(req: Request) {
   try {
     const body = (await req.json()) as GenerateRequestBody;
@@ -97,12 +110,15 @@ export async function POST(req: Request) {
       duration = "5s",
       accentHex = "#e5a03b",
       count = 1,
-      referenceImageUrl,
       extraMeta,
     } = body;
 
     const isVideoApp = VIDEO_APPS.has(appSlug);
-    const cleanPrompt = enrichPromptWithMeta(
+    const live = isVideoApp ? providers.video.isLive : providers.image.isLive;
+    if (body.requireLive && !live) return NextResponse.json({error:"请先配置本次生成需要的模型通道"},{status:409});
+    const referenceImageUrl = (live && await studioReference(body.referenceImageUrl)) || body.referenceImageUrl;
+    const styleReferenceUrl = live && !isVideoApp && body.styleReferenceUrl !== body.referenceImageUrl ? await studioReference(body.styleReferenceUrl) : undefined;
+    let cleanPrompt = enrichPromptWithMeta(
       (prompt || `${appName} commercial studio visual`).trim(),
       extraMeta
     );
@@ -119,6 +135,9 @@ export async function POST(req: Request) {
         protocol,
         LATEST_IMAGE_MODELS
       );
+      if (styleReferenceUrl && (protocol === "openai-compat" || (protocol === "fal" && modelToUse.includes("flux-2")))) {
+        cleanPrompt += "\n第一张图是本次商品，第二张图只参考布光、色彩与构图，以本次商品和文案为准。";
+      }
       const liveCount = Math.min(safeCount, 4);
 
       if (protocol === "fal") {
@@ -130,6 +149,8 @@ export async function POST(req: Request) {
           prompt: cleanPrompt,
           aspectRatio,
           referenceImageUrl,
+          styleReferenceUrl,
+          requireReference: body.requireLive,
           count: liveCount,
         });
         return NextResponse.json(result);
@@ -168,6 +189,7 @@ export async function POST(req: Request) {
           kind: "image",
           baseUrl: providers.comfy.baseUrl,
           workflowJson: providers.comfy.workflowJson,
+          referenceImageUrl: body.requireLive ? referenceImageUrl : undefined,
           prompt: cleanPrompt,
           aspectRatio,
         });
@@ -176,21 +198,23 @@ export async function POST(req: Request) {
 
       assertSafeUrl(providers.image.baseUrl, { allowLocalhost: true });
       const size =
-        aspectRatio === "16:9"
+        (aspectRatio === "16:9" || aspectRatio === "4:3")
           ? "1536x1024"
-          : aspectRatio === "9:16"
+          : (aspectRatio === "9:16" || aspectRatio === "3:4")
             ? "1024x1536"
             : "1024x1024";
 
       let path="/images/generations";
       const headers:Record<string,string>={Authorization:"Bearer "+providers.image.apiKey};
       let payload: string | FormData;
-      if(body.referenceImageUrl){
-        const match=body.referenceImageUrl.match(/^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/);
-        if(!match || match[2].length>12*1024*1024)return NextResponse.json({error:"此图像编辑通道需要 9 MB 以内的 PNG、JPEG 或 WebP 本地参考图"}, {status:400});
+      if(referenceImageUrl){
         path="/images/edits";
         const form=new FormData();
-        form.append("image",new Blob([new Uint8Array(Buffer.from(match[2],"base64"))],{type:match[1]}),"reference."+match[1].split("/")[1]);
+        for (const [index, ref] of [referenceImageUrl, styleReferenceUrl].entries()) {
+          if (!ref) continue;
+          const blob = await referenceBlob(ref);
+          form.append(styleReferenceUrl ? "image[]" : "image", blob, (index === 0 ? "product." : "style.") + blob.type.split("/")[1]);
+        }
         form.append("model",modelToUse || "gpt-image-1.5");form.append("prompt",cleanPrompt);form.append("n",String(liveCount));form.append("size",size);
         payload=form;
       }else{
@@ -277,6 +301,7 @@ export async function POST(req: Request) {
           aspectRatio,
           duration,
           referenceImageUrl,
+          requireReference: body.requireLive,
         });
         return NextResponse.json(result);
       }
@@ -286,6 +311,7 @@ export async function POST(req: Request) {
           kind: "video",
           baseUrl: providers.comfy.baseUrl,
           workflowJson: providers.comfy.workflowJson,
+          referenceImageUrl: body.requireLive ? referenceImageUrl : undefined,
           prompt: cleanPrompt,
           aspectRatio,
         });
@@ -322,6 +348,7 @@ export async function POST(req: Request) {
       }
       const data = await res.json();
       const videoUrl = data.video_url || data.url || data.outputUrl;
+      if (!videoUrl) return NextResponse.json({ error: "视频通道未返回媒体文件" }, { status: 502 });
       return NextResponse.json({
         status: "succeeded",
         providerMode: "live",

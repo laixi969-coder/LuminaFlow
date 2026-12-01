@@ -8,11 +8,12 @@ import {
   Check,
   ExternalLink,
   FolderOpen,
-  Images,
   ScanSearch,
   Upload,
 } from "lucide-react";
 import { AppShell } from "@/components/shell/AppShell";
+import { StudioImage } from "@/components/StudioImage";
+import { studioImageUrl, type StudioImageKey } from "@/data/studioImages";
 import { useStudioStore } from "@/store/useStudioStore";
 import {
   analyzeReferences,
@@ -37,6 +38,12 @@ const collectors = [
       "将小红书等站点的图片保存到 Lovart 灵感库。在 LuminaFlow 使用时，请导入图片文件。",
     url: "https://chromewebstore.google.com/detail/lovart-clipper-collect-we/bkaheknlfjbmlnmlkmdjkcnfklnjbgeg",
   },
+];
+
+const sampleReferences: { image: StudioImageKey; name: string }[] = [
+  { image: "coast-sunglasses", name: "海岸墨镜" },
+  { image: "ice-oral-care", name: "冰蓝薄荷" },
+  { image: "green-cleanser", name: "晨光洁面" },
 ];
 
 function InspirationStudio() {
@@ -297,9 +304,28 @@ function InspirationStudio() {
               })}
             </div>
           ) : (
-            <div className="rounded-lg border border-dashed border-[var(--border-strong)] px-4 py-7 text-center text-sm text-[var(--ink-3)]">
-              <Images size={22} className="mx-auto mb-2" />
-              导入下载好的参考图，或从素材库选图。
+            <div className="space-y-3 rounded-lg border border-[var(--border)] p-3">
+              <div className="grid grid-cols-3 gap-2">
+                {sampleReferences.map(({ image, name }) => (
+                  <figure key={image}>
+                    <StudioImage image={image} sizes="150px" className="aspect-[4/3] w-full rounded-md object-cover" />
+                    <figcaption className="mt-1.5 text-xs text-[var(--ink-2)]">{name}</figcaption>
+                  </figure>
+                ))}
+              </div>
+              <button
+                type="button"
+                className="studio-secondary"
+                disabled={!!busy}
+                onClick={() => {
+                  const examples = sampleReferences.map(({ image, name }) =>
+                    addAsset({ name, url: studioImageUrl(image), type: "image", source: "灵感参考 · 内置示例" }),
+                  );
+                  changeSelection(examples.map((asset) => asset.id));
+                }}
+              >
+                使用这 3 张示例图
+              </button>
             </div>
           )}
           <div className="flex flex-wrap items-center justify-between gap-2">

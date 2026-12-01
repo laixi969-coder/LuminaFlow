@@ -4,11 +4,14 @@ import React, { useState } from "react";
 import { Image as ImageIcon, Package, Search, X } from "lucide-react";
 import { useStudioStore } from "@/store/useStudioStore";
 import { TEMPLATES } from "@/data/templates";
+import { studioImageUrl } from "@/data/studioImages";
+import { StudioImage } from "@/components/StudioImage";
 
 export interface PickedMedia {
   name: string;
   url?: string;
   description?: string;
+  templateId?: string;
   sourceType: "product" | "asset" | "template";
 }
 
@@ -16,25 +19,18 @@ interface MediaPickerModalProps {
   open: boolean;
   initialTab?: "products" | "assets" | "templates";
   allowTemplates?: boolean;
+  imagesOnly?: boolean;
+  templateMediaType?: "image" | "video";
   onClose: () => void;
   onSelect: (media: PickedMedia) => void;
-}
-
-function makeProductFallbackPreview(title: string, subtitle: string): string {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
-    <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#12151c"/><stop offset="100%" stop-color="#222a3a"/></linearGradient></defs>
-    <rect width="512" height="512" fill="url(#g)"/>
-    <rect x="40" y="40" width="432" height="432" rx="24" fill="none" stroke="rgba(229,160,59,0.28)" stroke-width="2"/>
-    <text x="64" y="230" fill="#eef0f6" font-family="sans-serif" font-size="28" font-weight="600">${title.slice(0, 14)}</text>
-    <text x="64" y="275" fill="#b4bac8" font-family="sans-serif" font-size="16">${subtitle.slice(0, 26)}</text>
-  </svg>`;
-  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 
 export function MediaPickerModal({
   open,
   initialTab = "products",
   allowTemplates = false,
+  imagesOnly = false,
+  templateMediaType,
   onClose,
   onSelect,
 }: MediaPickerModalProps) {
@@ -52,13 +48,13 @@ export function MediaPickerModal({
         p.sellingPoints.toLowerCase().includes(query.toLowerCase()))
   );
   const activeAssets = assets.filter(
-    (a) => !a.deleted && (!query.trim() || a.name.toLowerCase().includes(query.toLowerCase()))
+    (a) => !a.deleted && (!imagesOnly || a.type === "image" || a.type === "character") && (!query.trim() || a.name.toLowerCase().includes(query.toLowerCase()))
   );
   const filteredTemplates = TEMPLATES.filter(
-    (t) =>
+    (t) => (!templateMediaType || t.mediaType === templateMediaType) && (
       !query.trim() ||
       t.name.toLowerCase().includes(query.toLowerCase()) ||
-      t.industry.toLowerCase().includes(query.toLowerCase())
+      t.industry.toLowerCase().includes(query.toLowerCase()))
   );
 
   return (
@@ -128,7 +124,7 @@ export function MediaPickerModal({
                     onClick={() => {
                       onSelect({
                         name: p.name,
-                        url: p.imageUrl || makeProductFallbackPreview(p.name, p.sellingPoints),
+                        url: p.imageUrl,
                         description: `${p.name}（${p.category}）：${p.sellingPoints}`,
                         sourceType: "product",
                       });
@@ -206,18 +202,20 @@ export function MediaPickerModal({
                   onClick={() => {
                     onSelect({
                       name: t.name,
-                      url: makeProductFallbackPreview(t.name, t.description),
+                      url: studioImageUrl(t.cover),
                       description: `${t.name}：${t.description}`,
                       sourceType: "template",
+                      templateId: t.id,
                     });
                     onClose();
                   }}
                   className="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--panel-2)] text-left transition-colors hover:border-[var(--accent)]"
                 >
                   <div
-                    className="flex h-24 items-end p-2.5"
+                    className="lf-image-cover flex aspect-[16/10] items-end p-2.5"
                     style={{ background: t.accentGradient }}
                   >
+                    <StudioImage image={t.cover} sizes="(min-width: 640px) 230px, 45vw" className="lf-cover-photo" />
                     <span className="rounded bg-black/55 px-1.5 py-0.5 text-[10px] text-white">
                       {t.format}
                     </span>
