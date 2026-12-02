@@ -24,7 +24,7 @@ import {
   Workflow,
   X,
 } from "lucide-react";
-import { searchSkills, skillExample, slashQuery } from "@/lib/skills/workflow";
+import { searchSkills, skillExample, skillInstructions, slashQuery } from "@/lib/skills/workflow";
 import { StudioImage } from "@/components/StudioImage";
 import { studioImageUrl } from "@/data/studioImages";
 import { AppShell } from "@/components/shell/AppShell";
@@ -294,6 +294,7 @@ export default function HomePage() {
       const skillAspect = selectedSkill?.workflow?.deliverables.find(
         (output) => output.nodeType === (isVid ? "video" : "image")
       )?.aspectRatio;
+      const generationPrompt = [prompt, selectedSkill && skillInstructions(selectedSkill), designPreference].filter(Boolean).join("\n");
       const res = await fetch("/api/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -301,7 +302,7 @@ export default function HomePage() {
         body: JSON.stringify({
           appSlug: isVid ? "video-generate" : "image-generate",
           appName: isVid ? "AI 生成视频" : "AI 生成图片",
-          prompt: [prompt,selectedSkill?.systemPrompt,designPreference].filter(Boolean).join("\n"),
+          prompt: generationPrompt,
           aspectRatio: skillAspect || (isVid ? "16:9" : "3:4"),
           referenceImageUrl: refImage?.url,
           accentHex: activeBrandKit?.secondaryColor || "#e5a03b",
@@ -317,7 +318,7 @@ export default function HomePage() {
         id: `task-${Date.now()}`,
         appSlug: isVid ? "video-generate" : "image-generate",
         appName: isVid ? "AI 生成视频" : "AI 生成图片",
-        prompt,
+        prompt: generationPrompt,
         status: data.status === "running" ? "running" : "succeeded",
         creditsUsed: cost,
         providerMode: data.providerMode,

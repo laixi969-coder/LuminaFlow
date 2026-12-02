@@ -1,4 +1,5 @@
 import { SKILL_CATEGORIES } from "@/data/skills";
+import { formatStyleProfile, readStyleProfile } from "./styleProfile";
 import type {
   AssetItem,
   BrandKit,
@@ -19,8 +20,15 @@ export function skillExamples(skill: SkillDefinition | null, assets: AssetItem[]
 }
 
 export function skillExample(skill: SkillDefinition | null, assets: AssetItem[]) {
+  if (skill?.styleProfile) return null;
   const first = skillExamples(skill, assets)[0];
   return first ? { name: first.name, url: first.url } : null;
+}
+
+export function skillInstructions(skill: SkillDefinition) {
+  return skill.styleProfile
+    ? [formatStyleProfile(skill.styleProfile), skill.systemPrompt].filter(Boolean).join("\n")
+    : skill.systemPrompt;
 }
 
 export function getWorkflow(skill: SkillDefinition): SkillWorkflow {
@@ -135,7 +143,7 @@ export function planSkill(
   for (const output of workflow.deliverables) {
     const directions = [
       context,
-      ...(skill.source === "custom" ? [skill.systemPrompt] : []),
+      ...(skill.source === "custom" ? [skillInstructions(skill)] : []),
       output.instruction,
       "验收 · " + workflow.checks.join(" / "),
     ].join("\n");
@@ -361,10 +369,12 @@ export function readSkillFile(raw: string, fileName = ""): CustomSkillInput {
       deliverables,
     };
   }
+  if (input.styleProfile !== undefined)
+    output.styleProfile = readStyleProfile(input.styleProfile);
   return output;
 }
 
-export function skillFile(skill: SkillDefinition) {
+export function skillFile(skill: CustomSkillInput) {
   const {
     name,
     category,
@@ -375,6 +385,7 @@ export function skillFile(skill: SkillDefinition) {
     systemPrompt,
     recommendedNodeTypes,
     workflow,
+    styleProfile,
   } = skill;
   return JSON.stringify(
     {
@@ -390,6 +401,7 @@ export function skillFile(skill: SkillDefinition) {
         systemPrompt,
         recommendedNodeTypes,
         workflow,
+        styleProfile,
       },
     },
     null,

@@ -21,11 +21,15 @@ import {
   getWorkflow,
   readSkillFile,
   searchSkills,
+  skillExample,
   skillExamples,
   skillFile,
+  skillInstructions,
   type CustomSkillInput,
 } from "@/lib/skills/workflow";
 import { readReferenceFile } from "@/lib/skills/referenceStyle";
+import { StyleProfileEditor } from "./StyleProfileEditor";
+import { readStyleRules, styleSubjectInstruction } from "@/lib/skills/styleProfile";
 import { useStudioStore } from "@/store/useStudioStore";
 import type { SkillCategory, SkillDefinition } from "@/types/studio";
 
@@ -62,12 +66,16 @@ function SkillAuthor({
       className="skill-author space-y-4"
       onSubmit={(e) => {
         e.preventDefault();
-        if (!draft.name.trim() || !draft.systemPrompt.trim()) return;
+        if (!draft.name.trim() || (!draft.styleProfile && !draft.systemPrompt.trim())) return;
         const updated = {
           ...draft,
           name: draft.name.trim(),
           description: draft.description.trim() || draft.name.trim(),
           positiveTrigger: draft.positiveTrigger.trim() || "按简报手动调用",
+          ...(draft.styleProfile && {
+            systemPrompt: draft.systemPrompt.trim() || styleSubjectInstruction,
+            styleProfile: { ...draft.styleProfile, rules: readStyleRules(draft.styleProfile.rules) },
+          }),
         };
         if (editId) {
           updateCustomSkill(editId, updated);
@@ -127,12 +135,17 @@ function SkillAuthor({
           }
         />
       </label>
+      {draft.styleProfile && (
+        <StyleProfileEditor profile={draft.styleProfile} onChange={(rules) =>
+          setDraft({ ...draft, styleProfile: { ...draft.styleProfile!, rules } })
+        } />
+      )}
       <label>
-        制作指令
+        {draft.styleProfile ? "补充制作要求" : "制作指令"}
         <textarea
           rows={6}
-          required
-          maxLength={60000}
+          required={!draft.styleProfile}
+          maxLength={draft.styleProfile ? 12000 : 60000}
           className={field}
           value={draft.systemPrompt}
           onChange={(e) => setDraft({ ...draft, systemPrompt: e.target.value })}
@@ -266,7 +279,7 @@ function RunBrief({
   );
   const [chosenRef, setRef] = useState<{ name: string; url: string } | null>();
   const examples = skillExamples(skill, assets);
-  const ref = chosenRef === undefined ? examples[0] ?? null : chosenRef;
+  const ref = chosenRef === undefined ? skillExample(skill, assets) : chosenRef;
   const [busy, setBusy] = useState(false);
   const file = useRef<HTMLInputElement>(null);
   const workflow = getWorkflow(skill);
@@ -310,9 +323,13 @@ function RunBrief({
       <h3 className="text-sm font-semibold">制作简报</h3>
       {examples.length > 0 && (
         <div>
-          <p className="mb-2 text-xs text-[var(--ink-2)]">这项 Skill 的参考图 · 点击切换本次示例</p>
+          <p className="mb-2 text-xs text-[var(--ink-2)]">
+            {skill.styleProfile ? "风格来源图 · 供对照" : "这项 Skill 的参考图 · 点击切换本次示例"}
+          </p>
           <div className="flex flex-wrap gap-2">
-            {examples.map(a => <button key={a.id} type="button" title={a.name} aria-label={"使用风格参考图 " + a.name}
+            {examples.map(a => skill.styleProfile ? (
+              <img key={a.id} src={a.url} alt={a.name} title={a.name} className="h-11 w-14 rounded-md object-cover"/>
+            ) : <button key={a.id} type="button" title={a.name} aria-label={"使用风格参考图 " + a.name}
               aria-pressed={ref?.url === a.url} onClick={() => setRef({name:a.name,url:a.url})}
               className={"overflow-hidden rounded-md border-2 " + (ref?.url === a.url ? "border-[var(--accent)]" : "border-transparent")}>
               <img src={a.url} alt="" className="h-11 w-14 object-cover"/>
@@ -360,7 +377,7 @@ function RunBrief({
           </select>
         </label>
         <label>
-          素材库参考
+          {skill.styleProfile ? "本次主体图（可选）" : "素材库参考"}
           <select
             className={field}
             value={assets.find((a) => a.url === ref?.url)?.id || ""}
@@ -369,7 +386,7 @@ function RunBrief({
               setRef(a ? { name: a.name, url: a.url } : null);
             }}
           >
-            <option value="">选择参考图</option>
+            <option value="">{skill.styleProfile ? "仅使用风格规则" : "选择参考图"}</option>
             {assets
               .filter(
                 (a) =>
@@ -400,7 +417,7 @@ function RunBrief({
           onClick={() => file.current?.click()}
         >
           <ImageIcon size={14} />
-          {busy ? "读取中…" : "上传参考图"}
+          {busy ? "读取中…" : skill.styleProfile ? "上传本次主体图" : "上传参考图"}
         </button>
         {ref && (
           <button
@@ -619,6 +636,14 @@ export function SkillWorkbench() {
               </p>
             ))}
           </div>
+          {selectedSkill.styleProfile && (
+            <details className="rounded-lg border border-[var(--border)] p-3 text-sm">
+              <summary className="cursor-pointer">生成时使用的风格规则</summary>
+              <p className="mt-2 whitespace-pre-line leading-relaxed text-[var(--ink-2)]">
+                {skillInstructions(selectedSkill)}
+              </p>
+            </details>
+          )}
           <RunBrief
             key={selectedSkill.id + (projectId || "")}
             skill={selectedSkill}

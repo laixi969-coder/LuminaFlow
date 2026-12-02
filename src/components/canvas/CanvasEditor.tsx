@@ -732,7 +732,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
       const baseNodes = currentProj?.nodes || [];
       const baseEdges = currentProj?.edges || [];
       const createdIds: string[] = [];
-      let prevId = baseNodes.length > 0 ? baseNodes[baseNodes.length - 1].id : null;
+      let prevId = !activeSkill?.styleProfile && baseNodes.length ? baseNodes[baseNodes.length - 1].id : null;
       const newEdges = [...baseEdges];
 
       const planned = Array.isArray(data.plannedNodes) ? data.plannedNodes : [];

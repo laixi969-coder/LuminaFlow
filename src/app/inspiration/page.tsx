@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
   Check,
+  Download,
   ExternalLink,
   FolderOpen,
   ScanSearch,
@@ -13,7 +14,11 @@ import {
 } from "lucide-react";
 import { AppShell } from "@/components/shell/AppShell";
 import { StudioImage } from "@/components/StudioImage";
+import { StyleProfileEditor } from "@/components/skills/StyleProfileEditor";
 import { studioImageUrl, type StudioImageKey } from "@/data/studioImages";
+import { downloadLocal } from "@/lib/download";
+import { skillFile } from "@/lib/skills/workflow";
+import { fillStyleRules, readStyleRules, styleSubjectInstruction, type StyleRules } from "@/lib/skills/styleProfile";
 import { useStudioStore } from "@/store/useStudioStore";
 import {
   analyzeReferences,
@@ -56,7 +61,7 @@ function InspirationStudio() {
   const [ids, setIds] = useState<string[]>([]);
   const selected = ids.flatMap((id) => library.filter((a) => a.id === id));
   const [analysis, setAnalysis] = useState<ReferenceAnalysis | null>(null);
-  const [rules, setRules] = useState("");
+  const [instructions, setInstructions] = useState(styleSubjectInstruction);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState<"import" | "analyze" | "vision" | null>(
     null,
@@ -84,7 +89,7 @@ function InspirationStudio() {
     }
     setIds(next);
     setAnalysis(null);
-    setRules("");
+    setInstructions(styleSubjectInstruction);
     setVisionModel("");
     setError("");
   }
@@ -132,7 +137,6 @@ function InspirationStudio() {
     try {
       const report = await analyzeReferences(selected);
       setAnalysis(report);
-      setRules(report.rules);
       setVisionModel("");
       setName(
         selected[0].name.replace(/\.[^.]+$/, "").slice(0, 65) + " · 视觉风格",
@@ -163,9 +167,9 @@ function InspirationStudio() {
         signal: request.signal,
       });
       const data = await response.json();
-      if (!response.ok || !data.rules)
+      if (!response.ok || !data.styleRules)
         throw new Error(data.error || "视觉分析暂不可用");
-      setRules((previous) => previous.trim() + "\n\n" + data.rules);
+      updateRules(fillStyleRules(current.profile, readStyleRules(data.styleRules)));
       setVisionModel(data.model);
     } catch (e) {
       if (!request.signal.aborted)
@@ -175,10 +179,17 @@ function InspirationStudio() {
     }
   }
 
-  function save() {
-    if (!current || !rules.trim() || !name.trim() || busy) return;
-    const skill = addCustomSkill(createReferenceSkill(name, rules, current));
-    router.push("/skills?skill=" + encodeURIComponent(skill.id));
+  function updateRules(rules: StyleRules) {
+    setAnalysis((report) => report && ({
+      ...report, profile: { ...report.profile, rules },
+    }));
+  }
+
+  function save(asFile = false) {
+    if (!current || !name.trim() || busy) return;
+    const draft = createReferenceSkill(name, instructions, current);
+    if (asFile) downloadLocal(skillFile(draft), "style.json");
+    else router.push("/skills?skill=" + encodeURIComponent(addCustomSkill(draft).id));
   }
 
   return (
@@ -255,7 +266,7 @@ function InspirationStudio() {
             }}
           />
           <p className="text-xs leading-relaxed text-[var(--ink-2)]">
-            选择 1 至 4 张。第一张将在生成新设计时用作默认参考图。
+            选择 1 至 4 张。多张图片等权采样，第一张决定建议画幅。
           </p>
           {library.length ? (
             <div className="grid max-h-[365px] grid-cols-3 gap-2 overflow-y-auto">
@@ -353,7 +364,7 @@ function InspirationStudio() {
               <div>
                 <h3 className="mb-2 text-xs text-[var(--ink-2)]">参考色板</h3>
                 <div className="flex flex-wrap gap-2">
-                  {current.colors.map((hex) => (
+                  {current.profile.measurements.colors.map(({ hex, percent }) => (
                     <span
                       key={hex}
                       className="inline-flex items-center gap-1.5 font-mono text-xs"
@@ -363,10 +374,13 @@ function InspirationStudio() {
                         className="h-5 w-5 rounded border border-[var(--border-strong)]"
                         style={{ backgroundColor: hex }}
                       />
-                      {hex}
+                      {hex} · {percent}%
                     </span>
                   ))}
                 </div>
+                <p className="mt-2 text-xs text-[var(--ink-3)]">
+                  占比按各参考图的可见像素等权估算，最多显示五种颜色。
+                </p>
               </div>
               <div className="divide-y divide-[var(--border)]">
                 {current.samples.map((s) => (
@@ -391,16 +405,6 @@ function InspirationStudio() {
                   </div>
                 ))}
               </div>
-              <label className="block text-sm">
-                可复用的风格规则
-                <textarea
-                  className="studio-field mt-1.5"
-                  rows={6}
-                  maxLength={12000}
-                  value={rules}
-                  onChange={(e) => setRules(e.target.value)}
-                />
-              </label>
               <details className="rounded-lg border border-[var(--border)] p-3 text-xs text-[var(--ink-2)]">
                 <summary className="cursor-pointer font-medium text-[var(--ink-1)]">
                   用视觉模型细化字体、构图和材质
@@ -430,6 +434,14 @@ function InspirationStudio() {
                   </p>
                 )}
               </details>
+              <StyleProfileEditor profile={current.profile} onChange={updateRules} disabled={!!busy} />
+              <label className="block text-sm">
+                补充制作要求
+                <textarea
+                  className="studio-field mt-1.5" rows={2} maxLength={12000}
+                  value={instructions} onChange={(e) => setInstructions(e.target.value)}
+                />
+              </label>
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -447,13 +459,19 @@ function InspirationStudio() {
                     onChange={(e) => setName(e.target.value)}
                   />
                 </label>
-                <button
-                  disabled={!name.trim() || !rules.trim() || !!busy}
-                  className="lf-btn-primary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm"
-                >
-                  保存风格 Skill
-                  <ArrowRight size={15} />
-                </button>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    disabled={!name.trim() || !!busy}
+                    className="lf-btn-primary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm"
+                  >
+                    保存风格 Skill
+                    <ArrowRight size={15} />
+                  </button>
+                  <button type="button" className="studio-secondary"
+                    disabled={!name.trim() || !!busy} onClick={() => save(true)}>
+                    <Download size={15} /> 导出 style.json
+                  </button>
+                </div>
               </form>
             </>
           ) : (

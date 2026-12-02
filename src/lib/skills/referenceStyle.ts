@@ -1,6 +1,7 @@
 import { loadImage, newCanvas } from "@/lib/artwork/layout";
 import type { AssetItem } from "@/types/studio";
 import type { CustomSkillInput } from "./workflow";
+import { measuredStyleSeed, readStyleRules, styleSubjectInstruction, type StyleProfile } from "./styleProfile";
 
 export const maxStyleReferences = 4;
 export const styleImageTypes = ["image/jpeg", "image/png", "image/webp"];
@@ -12,11 +13,13 @@ function scaledCanvas(
   width: number,
   height: number,
   limit: number,
+  smooth = true,
 ) {
   const scale = Math.min(1, limit / Math.max(width, height));
   const canvas = newCanvas(width * scale, height * scale);
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("浏览器无法读取图像");
+  ctx.imageSmoothingEnabled = smooth;
   ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
   return canvas;
 }
@@ -36,11 +39,10 @@ export async function readReferenceFile(file: File) {
 }
 
 function palette(colors: Color[]) {
+  const distance = (a: Color, b: Color) => Math.hypot(a.r - b.r, a.g - b.g, a.b - b.b);
   const groups: Color[] = [];
   for (const c of [...colors].sort((a, b) => b.weight - a.weight)) {
-    const match = groups.find(
-      (g) => Math.hypot(g.r - c.r, g.g - c.g, g.b - c.b) < 46,
-    );
+    const match = groups.find((g) => distance(g, c) < 46);
     if (match) {
       const sum = match.weight + c.weight;
       match.r = (match.r * match.weight + c.r * c.weight) / sum;
@@ -53,17 +55,27 @@ function palette(colors: Color[]) {
   // Thin antialiased boundaries should not displace the reference's main colors.
   const totalWeight = groups.reduce((sum, color) => sum + color.weight, 0);
   const minWeight = Math.min(totalWeight * 0.01, (groups[0]?.weight ?? 0) * 0.1);
-  return groups
-    .filter((color) => color.weight >= minWeight)
-    .slice(0, 5)
-    .map(
-      (c) =>
-        "#" +
-        [c.r, c.g, c.b]
-          .map((v) => Math.round(v).toString(16).padStart(2, "0"))
-          .join("")
-          .toUpperCase(),
-    );
+  const selected = groups.filter((color) => color.weight >= minWeight).slice(0, 5);
+  const chromatic = (c: Color) => Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b) >= 64;
+  // A neutral poster can have more gray levels than swatch slots and still rely on a thin accent.
+  const accent = !selected.some(chromatic) &&
+    groups.find((c) => chromatic(c) && c.weight >= totalWeight * 0.002);
+  if (accent) {
+    if (selected.length === 5) {
+      const contribution = (c: Color) => c.weight * Math.min(
+        ...selected.filter((other) => other !== c).map((other) => distance(c, other) ** 2),
+      );
+      const redundant = selected.slice(1).reduce((a, b) => contribution(a) < contribution(b) ? a : b);
+      selected.splice(selected.indexOf(redundant), 1);
+    }
+    selected.push(accent);
+  }
+  return selected.sort((a, b) => b.weight - a.weight).map((c) => ({
+    hex: "#" + [c.r, c.g, c.b]
+      .map((v) => Math.round(v).toString(16).padStart(2, "0"))
+      .join("").toUpperCase(),
+    percent: Math.round(c.weight / totalWeight * 1000) / 10,
+  }));
 }
 
 function closestAspect(width: number, height: number) {
@@ -81,7 +93,8 @@ async function sample(reference: Reference) {
   const image = await loadImage(reference.url);
   const width = image.naturalWidth,
     height = image.naturalHeight;
-  const canvas = scaledCanvas(image, width, height, 64);
+  // Sample source pixels directly so fine colored type and lines keep their hue.
+  const canvas = scaledCanvas(image, width, height, 256, false);
   const { data } = canvas
     .getContext("2d")!
     .getImageData(0, 0, canvas.width, canvas.height);
@@ -133,8 +146,9 @@ async function sample(reference: Reference) {
   const median = quantile(0.5),
     spread = quantile(0.9) - quantile(0.1);
   const tone = median < 85 ? "偏暗" : median > 172 ? "偏亮" : "中等明度";
-  const contrast =
-    spread < 65 ? "低反差" : spread > 150 ? "高反差" : "中等反差";
+  const contrast = spread < 65 && quantile(0.99) - quantile(0.01) > 150
+    ? "大面积低反差、局部高反差"
+    : spread < 65 ? "低反差" : spread > 150 ? "高反差" : "中等反差";
   const chroma =
     saturation / count < 0.22
       ? "低饱和"
@@ -180,22 +194,19 @@ export async function analyzeReferences(references: Reference[]) {
   const colors = palette(samples.flatMap((s) => s.colors));
   const pattern = (key: "tone" | "contrast" | "chroma" | "emphasis") =>
     [...new Set(samples.map((s) => s[key]))].join(" / ");
-  const aspect = samples[0].aspect;
-  const rules = [
-    "以 " + colors.join("、") + " 为参考色，优先采用排在前面的颜色。",
-    "明暗参考为" +
-      pattern("tone") +
-      "，明暗跨度为" +
-      pattern("contrast") +
-      "，色彩强度为" +
-      pattern("chroma") +
-      "。",
-    "按参考图安排画面疏密（" +
-      pattern("emphasis") +
-      "）。根据新主体的位置调整文字和留白。",
-    "以 " + aspect + " 为起始画幅，使用本次简报中的商品、人物和文案。",
-  ].join("\n");
-  return { samples, colors, rules, aspect };
+  const measurements: StyleProfile["measurements"] = {
+    colors,
+    tone: pattern("tone"),
+    contrast: pattern("contrast"),
+    saturation: pattern("chroma"),
+    detailDistribution: pattern("emphasis"),
+    aspectRatio: samples[0].aspect,
+  };
+  const profile: StyleProfile = {
+    measurements,
+    rules: readStyleRules({ reuse: { seed: measuredStyleSeed(measurements) } }),
+  };
+  return { samples, profile };
 }
 export type ReferenceAnalysis = Awaited<ReturnType<typeof analyzeReferences>>;
 
@@ -216,7 +227,7 @@ export async function visionThumbnail(reference: Reference) {
 
 export function createReferenceSkill(
   name: string,
-  rules: string,
+  instructions: string,
   analysis: ReferenceAnalysis,
 ): CustomSkillInput {
   return {
@@ -224,7 +235,8 @@ export function createReferenceSkill(
     category: "品牌设计",
     description: "沿用参考图的视觉规则，为新主题制作主视觉。",
     positiveTrigger: "需要沿用这组参考图的风格并更换主题、商品或文案时",
-    systemPrompt: rules.trim(),
+    systemPrompt: instructions.trim() || styleSubjectInstruction,
+    styleProfile: { ...analysis.profile, rules: readStyleRules(analysis.profile.rules) },
     recommendedNodeTypes: ["text", "image"],
     exampleAssetIds: analysis.samples.map((sample) => sample.reference.id),
     workflow: {
@@ -239,7 +251,7 @@ export function createReferenceSkill(
         {
           name: "同风格主视觉",
           nodeType: "image",
-          aspectRatio: analysis.aspect,
+          aspectRatio: analysis.profile.measurements.aspectRatio,
           instruction: "按本次简报创作一张新主视觉，执行已保存的风格规则。",
         },
       ],

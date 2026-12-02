@@ -1,6 +1,7 @@
 import type { Edge, Node } from "@xyflow/react";
 import type { StudioImageKey } from "@/data/studioImages";
 import type { Artwork } from "@/lib/artwork/layout";
+import type { StyleProfile } from "@/lib/skills/styleProfile";
 
 export type CreationMode = "agent" | "image" | "video";
 
@@ -67,6 +68,7 @@ export interface SkillDefinition {
   systemPrompt: string;
   recommendedNodeTypes: CanvasNodeType[];
   workflow?: SkillWorkflow;
+  styleProfile?: StyleProfile;
   /** Original reference set in this browser's asset library, in selection order. */
   exampleAssetIds?: string[];
 }

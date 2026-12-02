@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { planSkill } from "@/lib/skills/workflow";
+import { planSkill, skillInstructions } from "@/lib/skills/workflow";
+import { readStyleProfile } from "@/lib/skills/styleProfile";
 import { OFFICIAL_SKILLS } from "@/data/skills";
 import { resolveProviders } from "@/lib/providers";
 import { assertSafeUrl, fetchWithTimeout } from "@/lib/providers/mediaAdapters";
@@ -67,7 +68,14 @@ export async function POST(req: Request) {
     const body = (await req.json()) as AgentRequestBody;
     const providers = resolveProviders(body.apiConfig);
     const { brandKit, manualConfirm = true, existingNodes = [] } = body;
-    const skill = OFFICIAL_SKILLS.find(s=>s.id===body.skill?.id) || body.skill;
+    let skill = OFFICIAL_SKILLS.find(s=>s.id===body.skill?.id) || body.skill;
+    if (skill && skill.styleProfile !== undefined) {
+      try {
+        skill = { ...skill, styleProfile: readStyleProfile(skill.styleProfile) };
+      } catch (error) {
+        return NextResponse.json({ error: error instanceof Error ? error.message : "风格档案无效" }, { status: 400 });
+      }
+    }
     const preference=typeof body.preference==="string" ? body.preference.trim().slice(0,2000) : "";
     const prompt = (body.prompt || "").trim().slice(0, 6000);
 
@@ -84,17 +92,19 @@ export async function POST(req: Request) {
 
     if (providers.llm.isLive) {
       assertSafeUrl(providers.llm.baseUrl, { allowLocalhost: true });
+      const instructions = skill ? skillInstructions(skill) : "";
       const systemLines = [
         "你是 LuminaFlow AI 视觉画布编排助手。你的任务是把用户的创作需求拆解为清晰的视觉执行方案，并返回 JSON 结构。",
         existingSummary,
         preference && "用户设定的创作偏好 · "+preference,
         skill
-          ? `【激活技能：${skill.name}】\n规则：${skill.systemPrompt}\n成本护栏：${skill.costGuardrail || "无"}`
+          ? `【激活技能：${skill.styleProfile ? "参考图风格" : skill.name}】\n规则：${instructions}\n成本护栏：${skill.costGuardrail || "无"}`
           : "",
         brandKit
           ? `【品牌套件：${brandKit.name}】主色 ${brandKit.primaryColor}/${brandKit.secondaryColor}，调性：${brandKit.toneOfVoice}，固定模特：${brandKit.fixedModelName || "无"}，禁忌：${brandKit.forbiddenRules}`
           : "",
         skill?.workflow && "按技能的交付物逐项创建节点并保留画幅。简报为第 0 个节点。并列交付物用 fromIndex 指向简报，视频指向对应关键帧。fromIndex 从 0 起，只能引用已列出的节点。",
+        skill?.styleProfile && "媒体节点的提示词写本次主题、文案和动作，完整风格规则将由工作台自动附加。",
         `请严格输出 JSON（不要用 markdown 代码块包裹）：
 {
   "reply": "给用户的中文回复说明（简洁、专业、列明已执行步骤）",
@@ -141,6 +151,16 @@ export async function POST(req: Request) {
         const cleaned = rawContent.replace(/^```json\s*/i, "").replace(/```\s*$/, "").trim();
         const parsed = JSON.parse(cleaned);
         const plannedNodes = readPlan(parsed.plannedNodes);
+        if (skill?.styleProfile) {
+          for (const node of plannedNodes) {
+            if (node.nodeType === "image" || node.nodeType === "video") {
+              const content = node.prompt || prompt;
+              node.prompt = content.includes(instructions) ? content : content + "\n" + instructions;
+              node.aspectRatio ??= skill.workflow?.deliverables.find((d) => d.nodeType === node.nodeType)?.aspectRatio
+                ?? skill.styleProfile.measurements.aspectRatio;
+            }
+          }
+        }
         const estimatedCredits = Number.isFinite(parsed.estimatedCredits) ? Math.max(0, parsed.estimatedCredits) :
           plannedNodes.reduce((sum,node) => sum + (node.nodeType === "image" ? 11 : node.nodeType === "video" ? 28 : 0), 0);
         return NextResponse.json({
