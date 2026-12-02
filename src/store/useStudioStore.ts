@@ -24,7 +24,8 @@ import type {
   TeamWorkspace,
   WorkflowTemplate,
 } from "@/types/studio";
-import { studioStorage } from "./studioStorage";
+import { studioStorage, studioStorageKey } from "./studioStorage";
+import { validateCanvasGraph } from "@/lib/canvasGraph";
 import { OFFICIAL_SKILLS } from "@/data/skills";
 import { skillExample, skillGraph, type WorkflowBrief, type CustomSkillInput } from "@/lib/skills/workflow";
 import { studioImageUrl } from "@/data/studioImages";
@@ -427,6 +428,32 @@ export function createDefaultNodeData(nodeType: CanvasNodeType): StudioNode["dat
   }
 }
 
+export function selectWorkspaceData(state: StudioState) {
+  return {
+    locale: state.locale,
+    credits: state.credits,
+    creditHistory: state.creditHistory,
+    manualConfirm: state.manualConfirm,
+    activeBrandKitId: state.activeBrandKitId,
+    teams: state.teams,
+    activeTeamId: state.activeTeamId,
+    notifications: state.notifications,
+    inquiries: state.inquiries,
+    projects: state.projects,
+    customSkills: state.customSkills,
+    favoriteSkillIds: state.favoriteSkillIds,
+    designPreference: state.designPreference,
+    commissions: state.commissions,
+    skillUsageOverrides: state.skillUsageOverrides,
+    products: state.products,
+    brandKits: state.brandKits,
+    assets: state.assets,
+    tasks: state.tasks,
+    savedWorkflows: state.savedWorkflows,
+    apiConfig: state.apiConfig,
+  };
+}
+
 export const useStudioStore = create<StudioState>()(
   persist(
     (set, get) => ({
@@ -602,9 +629,10 @@ export const useStudioStore = create<StudioState>()(
       },
 
       importProjectJson: (raw) => {
-        const safeNodes = Array.isArray(raw.nodes) ? raw.nodes : [];
-        const safeEdges = Array.isArray(raw.edges) ? raw.edges : [];
-        return get().createProject(raw.name || "导入画布项目", safeNodes, safeEdges);
+        const { name, nodes = [], edges = [] } = raw;
+        if (name !== undefined && typeof name !== "string") throw new Error("画布名称格式无效");
+        validateCanvasGraph(nodes, edges);
+        return get().createProject(name || "导入画布项目", nodes, edges);
       },
 
       renameProject: (id, name) =>
@@ -1086,13 +1114,16 @@ export const useStudioStore = create<StudioState>()(
           savedWorkflows: s.savedWorkflows.filter((w) => w.id !== id),
         })),
 
-      importWorkflow: (wf) =>
+      importWorkflow: (wf) => {
+        const edges = wf.edges ?? [];
+        validateCanvasGraph(wf.nodes, edges);
         set((s) => ({
-          savedWorkflows: [{ ...wf, id: uid("wf") }, ...s.savedWorkflows],
-        })),
+          savedWorkflows: [{ ...wf, edges, id: uid("wf") }, ...s.savedWorkflows],
+        }));
+      },
     }),
     {
-      name: "luminaflow-studio-v1",
+      name: studioStorageKey,
       storage:createJSONStorage(()=>{if(typeof window==="undefined")throw new Error("Browser storage only");return studioStorage;}),
       version: 4,
       migrate: (persistedState) => {
@@ -1175,29 +1206,7 @@ export const useStudioStore = create<StudioState>()(
           },
         };
       },
-      partialize: (state) => ({
-        locale: state.locale,
-        credits: state.credits,
-        creditHistory: state.creditHistory,
-        manualConfirm: state.manualConfirm,
-        activeBrandKitId: state.activeBrandKitId,
-        teams: state.teams,
-        activeTeamId: state.activeTeamId,
-        notifications: state.notifications,
-        inquiries: state.inquiries,
-        projects: state.projects,
-        customSkills: state.customSkills,
-        favoriteSkillIds: state.favoriteSkillIds,
-        designPreference: state.designPreference,
-        commissions: state.commissions,
-        skillUsageOverrides: state.skillUsageOverrides,
-        products: state.products,
-        brandKits: state.brandKits,
-        assets: state.assets,
-        tasks: state.tasks,
-        savedWorkflows: state.savedWorkflows,
-        apiConfig: state.apiConfig,
-      }),
+      partialize: selectWorkspaceData,
     }
   )
 );

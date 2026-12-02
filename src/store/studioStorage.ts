@@ -1,5 +1,7 @@
 import type { StateStorage } from "zustand/middleware";
 
+export const studioStorageKey = "luminaflow-studio-v1";
+
 // Small workspaces keep their original synchronous format. Larger snapshots are committed
 // before publishing their pointer, so another tab always opens a complete revision.
 const prefix = "lf-idb:";
@@ -9,11 +11,11 @@ function openDb() {
     database = new Promise<IDBDatabase>((resolve, reject) => {
       const req = indexedDB.open("luminaflow-workspaces", 1);
       req.onupgradeneeded = () => req.result.createObjectStore("snapshots");
-      req.onerror = () => {
-        database = undefined;
-        reject(req.error);
-      };
+      req.onerror = () => reject(req.error);
       req.onsuccess = () => resolve(req.result);
+    }).catch((error) => {
+      database = undefined;
+      throw error;
     });
   return database;
 }
@@ -66,6 +68,7 @@ export const studioStorage: StateStorage = {
     if (value.length < 1800000 && !before?.startsWith(prefix)) {
       try {
         localStorage.setItem(name, value);
+        storageFailed = false;
         return;
       } catch {
         /* A full localStorage can still use IndexedDB. */
@@ -83,20 +86,20 @@ export const studioStorage: StateStorage = {
           tx.oncomplete = () => resolve();
           tx.onabort = () => reject(tx.error);
         });
-        if (epoch !== latest) {
-          db.transaction("snapshots", "readwrite")
-            .objectStore("snapshots")
-            .delete(key);
-          return;
+        // Retire the unpublished revision on replacement or a pointer-write failure.
+        let retired: string | null = key;
+        try {
+          if (epoch !== latest) return;
+          const previous = localStorage.getItem(name);
+          localStorage.setItem(name, key);
+          storageFailed = false;
+          retired = previous;
+        } finally {
+          if (retired?.startsWith(prefix))
+            db.transaction("snapshots", "readwrite").objectStore("snapshots").delete(retired);
         }
-        const previous = localStorage.getItem(name);
-        localStorage.setItem(name, key);
-        if (previous?.startsWith(prefix))
-          db.transaction("snapshots", "readwrite")
-            .objectStore("snapshots")
-            .delete(previous);
       })
-      .catch(notifyFailure);
+      .catch(() => { if (epoch === latest) notifyFailure(); });
     return writing;
   },
   removeItem(name) {
@@ -111,6 +114,11 @@ export const studioStorage: StateStorage = {
       });
   },
 };
-export function flushStudioStorage() {
-  return writing;
+export async function flushStudioStorage() {
+  let pending;
+  do {
+    pending = writing;
+    await pending;
+  } while (pending !== writing);
+  if (storageFailed) throw new Error("无法保存工作区，请检查浏览器存储空间");
 }

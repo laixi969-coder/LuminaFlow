@@ -1,3 +1,4 @@
+import { readJsonRequest } from "@/lib/api/request";
 import { NextResponse } from "next/server";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -5,7 +6,9 @@ import { studioImages } from "@/data/studioImages";
 import { FormData } from "undici";
 import { buildDemoVisualDataUrl, resolveProviders } from "@/lib/providers";
 import {
-  assertSafeUrl,
+  providerUrlOptions,
+  providerFailureMessage,
+  ProviderPolicyError,
   fetchWithTimeout,
   referenceBlob,
   runComfyUIAdapter,
@@ -100,7 +103,8 @@ async function studioReference(url?: string) {
 
 export async function POST(req: Request) {
   try {
-    const body = (await req.json()) as GenerateRequestBody;
+    const body = await readJsonRequest<GenerateRequestBody>(req, 32 * 1024 * 1024);
+    if (body instanceof Response) return body;
     const providers = resolveProviders(body.apiConfig);
     const {
       appSlug,
@@ -196,7 +200,7 @@ export async function POST(req: Request) {
         return NextResponse.json(result);
       }
 
-      assertSafeUrl(providers.image.baseUrl, { allowLocalhost: true });
+      const options = providerUrlOptions("image", providers.image.baseUrl);
       const size =
         (aspectRatio === "16:9" || aspectRatio === "4:3")
           ? "1536x1024"
@@ -221,12 +225,12 @@ export async function POST(req: Request) {
         headers["Content-Type"]="application/json";
         payload=JSON.stringify({model:modelToUse || "gpt-image-1.5",prompt:cleanPrompt,n:liveCount,size});
       }
-      const res=await fetchWithTimeout(providers.image.baseUrl+path,{method:"POST",headers,body:payload},60000,{allowLocalhost:true,maxResponseBytes:32*1024*1024});
+      const res=await fetchWithTimeout(providers.image.baseUrl+path,{method:"POST",headers,body:payload},60000,{...options,maxResponseBytes:32*1024*1024});
 
       if (!res.ok) {
-        const errText = await res.text();
+
         return NextResponse.json(
-          { error: `图像 API 请求失败 (${res.status}): ${errText.slice(0, 240)}` },
+          { error: providerFailureMessage("图像 API 请求失败", res.status) },
           { status: 502 }
         );
       }
@@ -318,7 +322,7 @@ export async function POST(req: Request) {
         return NextResponse.json(result);
       }
 
-      assertSafeUrl(providers.video.baseUrl, { allowLocalhost: true });
+      const options = providerUrlOptions("video", providers.video.baseUrl);
       const res = await fetchWithTimeout(
         `${providers.video.baseUrl}`,
         {
@@ -328,21 +332,21 @@ export async function POST(req: Request) {
             Authorization: `Bearer ${providers.video.apiKey}`,
           },
           body: JSON.stringify({
+            ...body.extraMeta,
             model: modelToUse,
             prompt: cleanPrompt,
             aspect_ratio: aspectRatio,
             duration,
             image_url: referenceImageUrl,
-            ...body.extraMeta,
           }),
         },
         60000,
-        { allowLocalhost: true }
+        options
       );
       if (!res.ok) {
-        const errText = await res.text();
+
         return NextResponse.json(
-          { error: `自定义视频 API 失败 (${res.status}): ${errText.slice(0, 240)}` },
+          { error: providerFailureMessage("自定义视频 API 失败", res.status) },
           { status: 502 }
         );
       }
@@ -364,7 +368,7 @@ export async function POST(req: Request) {
     // LOCAL DEMO MODE FALLBACK (Slot-aware for Ecommerce Kit & Character)
     // ===============================================================
     const slotLabels = Array.isArray(extraMeta?.slotLabels)
-      ? (extraMeta.slotLabels as string[]).slice(0, 9)
+      ? extraMeta.slotLabels.slice(0, 9).filter((slot): slot is string => typeof slot === "string").map(slot => slot.slice(0, 80))
       : null;
 
     const paletteCycle = [accentHex, "#e5a03b", "#2fd3c5", "#35c48b", "#d9822b", "#7c98b6"];
@@ -404,7 +408,7 @@ export async function POST(req: Request) {
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "生成请求异常" },
-      { status: 500 }
+      { status: err instanceof ProviderPolicyError ? 400 : 500 }
     );
   }
 }

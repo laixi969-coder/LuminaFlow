@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Database,
   Download,
@@ -12,6 +12,10 @@ import {
   X,
 } from "lucide-react";
 import { useStudioStore } from "@/store/useStudioStore";
+
+import { flushStudioStorage, studioStorage, studioStorageKey } from "@/store/studioStorage";
+import { exportWorkspaceBackup, restoreWorkspaceBackup } from "@/store/workspaceBackup";
+import { downloadLocal } from "@/lib/download";
 
 export function DashboardModal() {
   const {
@@ -26,27 +30,28 @@ export function DashboardModal() {
     tasks,
     brandKits,
     emptyRecycleBin,
-    addNotification,
   } = useStudioStore();
 
   const [tab, setTab] = useState<"credits" | "storage">("credits");
   const [notice, setNotice] = useState<string | null>(null);
   const importRef = useRef<HTMLInputElement>(null);
 
-  const storageBytes = useMemo(() => {
-    if (typeof window === "undefined") return 0;
-    try {
-      const raw = window.localStorage.getItem("luminaflow-studio-v1") || "";
-      return new Blob([raw]).size;
-    } catch {
-      return 0;
+  const [storageBytes, setStorageBytes] = useState<number | null>(null);
+  useEffect(() => {
+    if (!dashboardModalOpen) return;
+    let active = true;
+    async function measure() {
+      await flushStudioStorage();
+      const snapshot = await studioStorage.getItem(studioStorageKey);
+      if (active) setStorageBytes(new Blob([snapshot ?? ""]).size);
     }
-  }, [dashboardModalOpen, projects.length, assets.length, tasks.length]);
+    void measure().catch(() => { if (active) setStorageBytes(null); });
+    return () => { active = false; };
+  }, [dashboardModalOpen, projects, products, assets, tasks, brandKits]);
 
   if (!dashboardModalOpen) return null;
 
-  const storageKB = (storageBytes / 1024).toFixed(1);
-  const storagePercent = Math.min(100, Math.round((storageBytes / (5 * 1024 * 1024)) * 100));
+  const storageSize = storageBytes === null ? "—" : (storageBytes / 1024).toFixed(1) + " KB";
   const trashCount =
     projects.filter((p) => p.deleted).length +
     products.filter((p) => p.deleted).length +
@@ -54,57 +59,24 @@ export function DashboardModal() {
 
   const handleExportBackup = () => {
     try {
-      const raw = window.localStorage.getItem("luminaflow-studio-v1") || "{}";
-      const parsed = JSON.parse(raw);
-      // Strip secret keys when exporting shareable workspace backup unless user explicitly keeps them
-      if (parsed?.state?.apiConfig) {
-        parsed.state.apiConfig = {
-          ...parsed.state.apiConfig,
-          llmApiKey: "",
-          imageApiKey: "",
-          imageSecretKey: "",
-          videoApiKey: "",
-          videoSecretKey: "",
-        };
-      }
-      const blob = new Blob([JSON.stringify(parsed, null, 2)], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `luminaflow-backup-${new Date().toISOString().slice(0, 10)}.json`;
-      a.click();
-      URL.revokeObjectURL(url);
-      setNotice("已导出脱敏工作区备份（不含 API 密钥）");
+      const filename = `luminaflow-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      downloadLocal(exportWorkspaceBackup(), filename, "application/json");
+      setNotice("已导出工作区备份，API 配置与密钥仅保留在本机。");
     } catch {
       setNotice("导出备份失败");
     }
   };
 
-  const handleImportBackup = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImportBackup = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        const parsed = JSON.parse(String(reader.result));
-        if (!parsed?.state) throw new Error("无效备份格式");
-        const existingRaw = window.localStorage.getItem("luminaflow-studio-v1");
-        const existing = existingRaw ? JSON.parse(existingRaw) : null;
-        if (existing?.state?.apiConfig) {
-          parsed.state.apiConfig = existing.state.apiConfig;
-        }
-        window.localStorage.setItem("luminaflow-studio-v1", JSON.stringify(parsed));
-        addNotification({
-          title: "工作区备份已恢复",
-          body: "已导入本地备份数据，正在刷新界面。",
-          category: "system",
-        });
-        window.location.reload();
-      } catch {
-        setNotice("备份文件格式无效，请检查 JSON 文件");
-      }
-    };
-    reader.readAsText(file);
+    try {
+      await restoreWorkspaceBackup(await file.text());
+      setNotice("工作区已恢复，已保留本机 API 配置。");
+    } catch (error) {
+      setNotice(error instanceof Error && !(error instanceof SyntaxError) ? error.message : "备份文件格式无效，请检查 JSON 文件");
+    }
   };
 
   return (
@@ -146,7 +118,7 @@ export function DashboardModal() {
           <div className="rounded-xl border border-[var(--border)] bg-[var(--panel-2)] p-3">
             <div className="text-[11px] text-[var(--ink-3)]">本地存储占用</div>
             <div className="mt-1 font-mono text-lg font-medium text-[var(--ink-1)] tabular-nums">
-              {storageKB} KB
+              {storageSize}
             </div>
           </div>
         </div>
@@ -234,17 +206,11 @@ export function DashboardModal() {
                 <div className="flex items-center justify-between text-xs">
                   <span className="flex items-center gap-2 font-medium text-[var(--ink-1)]">
                     <Database className="h-4 w-4 text-[var(--ink-3)]" strokeWidth={1.5} />
-                    浏览器本地持久化配额
+                    本地工作区快照
                   </span>
                   <span className="font-mono text-[var(--ink-2)] tabular-nums">
-                    {storageKB} KB / 5120 KB ({storagePercent}%)
+                    {storageSize}
                   </span>
-                </div>
-                <div className="mt-2.5 h-2 overflow-hidden rounded-full bg-[var(--page)]">
-                  <div
-                    className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-200"
-                    style={{ width: `${Math.max(2, storagePercent)}%` }}
-                  />
                 </div>
                 <div className="mt-3 grid grid-cols-3 gap-2 font-mono text-[11px] text-[var(--ink-3)] tabular-nums">
                   <div>商品档案：{products.filter((p) => !p.deleted).length}</div>

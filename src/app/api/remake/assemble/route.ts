@@ -1,3 +1,4 @@
+import { readRequestBody } from "@/lib/api/request";
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -18,27 +19,9 @@ const ratios: Record<string, [number, number]> = {
 export async function POST(req: Request) {
   let dir: string | undefined;
   try {
-    if (Number(req.headers.get("content-length")) > limit)
-      throw new Error("本次素材超过 64 MB");
-    if (!req.body) throw new Error("缺少素材");
-    const reader = req.body.getReader();
-    const chunks: Uint8Array<ArrayBuffer>[] = [];
-    let received = 0;
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        received += value.byteLength;
-        if (received > limit) {
-          await reader.cancel();
-          throw new Error("本次素材超过 64 MB");
-        }
-        chunks.push(new Uint8Array(value));
-      }
-    } finally {
-      reader.releaseLock();
-    }
-    const form = await new Response(new Blob(chunks), {
+    const body = await readRequestBody(req, "multipart/form-data", limit);
+    if (body instanceof Response) return body;
+    const form = await new Response(body, {
       headers: { "Content-Type": req.headers.get("Content-Type") || "" },
     }).formData();
     const frames = form.get("kind") === "boards";

@@ -1,9 +1,9 @@
+import { readJsonRequest } from "@/lib/api/request";
 import { NextResponse } from "next/server";
-import { planSkill, skillInstructions } from "@/lib/skills/workflow";
-import { readStyleProfile } from "@/lib/skills/styleProfile";
+import { planSkill, readCustomSkill, skillInstructions } from "@/lib/skills/workflow";
 import { OFFICIAL_SKILLS } from "@/data/skills";
 import { resolveProviders } from "@/lib/providers";
-import { assertSafeUrl, fetchWithTimeout } from "@/lib/providers/mediaAdapters";
+import { ProviderPolicyError, providerFailureMessage, providerUrlOptions, fetchWithTimeout } from "@/lib/providers/mediaAdapters";
 import type { ApiProviderConfig, BrandKit, CanvasNodeType, ScriptShot, SkillDefinition } from "@/types/studio";
 
 interface AgentRequestBody {
@@ -29,6 +29,10 @@ interface PlannedNodeAction {
 }
 
 const nodeTypes = new Set<CanvasNodeType>(["text", "script", "image", "video", "audio", "director", "image-editor", "video-compose", "upload"]);
+
+function estimateMediaCredits(nodes: { nodeType: CanvasNodeType }[]) {
+  return nodes.reduce((sum, node) => sum + (node.nodeType === "image" ? 11 : node.nodeType === "video" ? 28 : 0), 0);
+}
 
 function readPlan(value: unknown): PlannedNodeAction[] {
   if (!Array.isArray(value)) return [];
@@ -65,15 +69,16 @@ function buildLlmRequestBody(model: string, system: string, user: string) {
 
 export async function POST(req: Request) {
   try {
-    const body = (await req.json()) as AgentRequestBody;
+    const body = await readJsonRequest<AgentRequestBody>(req, 16 * 1024 * 1024);
+    if (body instanceof Response) return body;
     const providers = resolveProviders(body.apiConfig);
     const { brandKit, manualConfirm = true, existingNodes = [] } = body;
-    let skill = OFFICIAL_SKILLS.find(s=>s.id===body.skill?.id) || body.skill;
-    if (skill && skill.styleProfile !== undefined) {
+    let skill = OFFICIAL_SKILLS.find(s => s.id === body.skill?.id);
+    if (!skill && body.skill) {
       try {
-        skill = { ...skill, styleProfile: readStyleProfile(skill.styleProfile) };
+        skill = { ...readCustomSkill(body.skill), id: body.skill.id, source: "custom", usageCount: 0 };
       } catch (error) {
-        return NextResponse.json({ error: error instanceof Error ? error.message : "风格档案无效" }, { status: 400 });
+        return NextResponse.json({ error: error instanceof Error ? error.message : "技能格式无效" }, { status: 400 });
       }
     }
     const preference=typeof body.preference==="string" ? body.preference.trim().slice(0,2000) : "";
@@ -91,7 +96,7 @@ export async function POST(req: Request) {
         : "";
 
     if (providers.llm.isLive) {
-      assertSafeUrl(providers.llm.baseUrl, { allowLocalhost: true });
+      const options = providerUrlOptions("llm", providers.llm.baseUrl);
       const instructions = skill ? skillInstructions(skill) : "";
       const systemLines = [
         "你是 LuminaFlow AI 视觉画布编排助手。你的任务是把用户的创作需求拆解为清晰的视觉执行方案，并返回 JSON 结构。",
@@ -112,8 +117,7 @@ export async function POST(req: Request) {
   "plannedNodes": [
     { "nodeType": "text", "label": "制作简报", "content": "文案内容", "connectToPrev": false },
     { "nodeType": "image", "label": "交付物名称", "prompt": "图像制作指令", "fromIndex": 0, "aspectRatio": "3:4" }
-  ],
-  "estimatedCredits": 11
+  ]
 }`,
       ]
         .filter(Boolean)
@@ -130,13 +134,13 @@ export async function POST(req: Request) {
           body: JSON.stringify(buildLlmRequestBody(providers.llm.model, systemLines, prompt)),
         },
         60000,
-        { allowLocalhost: true }
+        options
       );
 
       if (!res.ok) {
-        const errText = await res.text();
+
         return NextResponse.json(
-          { error: `LLM API 请求失败 (${res.status}): ${errText.slice(0, 240)}` },
+          { error: providerFailureMessage("LLM API 请求失败", res.status) },
           { status: 502 }
         );
       }
@@ -161,8 +165,7 @@ export async function POST(req: Request) {
             }
           }
         }
-        const estimatedCredits = Number.isFinite(parsed.estimatedCredits) ? Math.max(0, parsed.estimatedCredits) :
-          plannedNodes.reduce((sum,node) => sum + (node.nodeType === "image" ? 11 : node.nodeType === "video" ? 28 : 0), 0);
+        const estimatedCredits = estimateMediaCredits(plannedNodes);
         return NextResponse.json({
           providerMode: "live",
           model: providers.llm.model,
@@ -212,7 +215,7 @@ export async function POST(req: Request) {
     if (skill?.workflow) {
       const plannedNodes=planSkill(skill,{subject:prompt,details:"",brand:brandKit,preference,
         reference:body.referenceName?{name:String(body.referenceName).slice(0,160),url:""}:undefined});
-      const estimatedCredits=plannedNodes.reduce((n,p)=>n+(p.nodeType==="image"?11:p.nodeType==="video"?28:0),0);
+      const estimatedCredits = estimateMediaCredits(plannedNodes);
       return NextResponse.json({providerMode:"demo",model:"local-workflow",plannedNodes,shouldAutoLayout:false,
         estimatedCredits,needsConfirmation:manualConfirm && estimatedCredits>0,
         reply:"已为「"+skill.name+"」编排 "+skill.workflow.deliverables.map(d=>d.name).join("、")+"。本地简报已就绪，可在画布逐项编辑和运行。"});
@@ -226,7 +229,6 @@ export async function POST(req: Request) {
     const isDiagnostics = skill?.id === "result-diagnostics";
 
     let plannedNodes: PlannedNodeAction[] = [];
-    let estimatedCredits = 11;
 
     if (isDiagnostics) {
       plannedNodes = [
@@ -236,7 +238,6 @@ export async function POST(req: Request) {
           content: `针对「${prompt}」的诊断结论：\n1. 主体锚定：锁定参考图权重并简化背景修饰词。\n2. 下一次只改一处：仅将光影替换为「45° 柔光主光 + 弱轮廓光」，其余参数保持不变。`,
         },
       ];
-      estimatedCredits = 0;
     } else if (isTextOnly) {
       plannedNodes = [
         {
@@ -245,7 +246,6 @@ export async function POST(req: Request) {
           content: `【0-3s 钩子】还在为千篇一律的质感买单？\n【3-10s 核心卖点】针对「${prompt}」，实测细节材质与高级光影表现，一步到位。\n【10-15s 转化收尾】点击下方同款，即刻升级你的日常体验。\n${brandNote}`,
         },
       ];
-      estimatedCredits = 0;
     } else if (isVideo) {
       plannedNodes = [
         {
@@ -294,7 +294,6 @@ export async function POST(req: Request) {
           connectToPrev: true,
         },
       ];
-      estimatedCredits = 39;
     } else {
       plannedNodes = [
         {
@@ -311,9 +310,9 @@ export async function POST(req: Request) {
           connectToPrev: true,
         },
       ];
-      estimatedCredits = 11;
     }
 
+    const estimatedCredits = estimateMediaCredits(plannedNodes);
     const skillTag = skill ? `已调用技能 /${skill.name}。` : "";
     const confirmNote =
       manualConfirm && estimatedCredits > 0
@@ -332,7 +331,7 @@ export async function POST(req: Request) {
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Agent 请求异常" },
-      { status: 500 }
+      { status: err instanceof ProviderPolicyError ? 400 : 500 }
     );
   }
 }

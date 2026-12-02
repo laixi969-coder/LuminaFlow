@@ -1,42 +1,14 @@
+import { readJsonRequest } from "@/lib/api/request";
+import type { ApiProviderConfig } from "@/types/studio";
 import { NextResponse } from "next/server";
 import { resolveProviders } from "@/lib/providers";
-import { fetchWithTimeout } from "@/lib/providers/mediaAdapters";
+import { fetchWithTimeout, ProviderPolicyError, providerUrlOptions } from "@/lib/providers/mediaAdapters";
 import { formatStyleRules, readStyleRules } from "@/lib/skills/styleProfile";
 
-const maxBodyBytes = 1500000;
-
-async function readInput(req: Request) {
-  if (
-    !req.headers.get("content-type")?.startsWith("application/json") ||
-    !req.body
-  )
-    return null;
-  if (Number(req.headers.get("content-length")) > maxBodyBytes) return null;
-  const reader = req.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  try {
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > maxBodyBytes) {
-        await reader.cancel();
-        return null;
-      }
-      chunks.push(value);
-    }
-    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
-  } catch {
-    return null;
-  } finally {
-    reader.releaseLock();
-  }
-}
-
 export async function POST(req: Request) {
-  const data = await readInput(req);
-  const images: unknown = data?.images;
+  const data = await readJsonRequest<{ images?: unknown; apiConfig?: Partial<ApiProviderConfig> }>(req, 1500000);
+  if (data instanceof Response) return data;
+  const images = data.images;
   if (
     !Array.isArray(images) ||
     !images.length ||
@@ -103,7 +75,7 @@ export async function POST(req: Request) {
         }),
       },
       45000,
-      { allowLocalhost: true },
+      providerUrlOptions("llm", llm.baseUrl),
     );
     if (!response.ok)
       return NextResponse.json(
@@ -130,7 +102,8 @@ export async function POST(req: Request) {
         { status: 502 },
       );
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof ProviderPolicyError) return NextResponse.json({ error: error.message }, { status: 400 });
     return NextResponse.json(
       { error: "暂时无法连接视觉模型，请检查通道后重试。" },
       { status: 502 },

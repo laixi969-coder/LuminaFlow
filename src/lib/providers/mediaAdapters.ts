@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
-import { FormData, fetch as fetchUpstream, type RequestInit as UpstreamRequestInit } from "undici";
-import { checkAddress, publicConnection, localConnection } from "./addresses";
+import { FormData, Headers as UpstreamHeaders, fetch as fetchUpstream, type RequestInit as UpstreamRequestInit } from "undici";
+import { checkAddress, publicConnection, localConnection, ProviderPolicyError } from "./addresses";
+export { ProviderPolicyError };
 import type {
   ExternalPollRef,
   ImageProviderProtocol,
@@ -19,20 +20,54 @@ export interface MediaAdapterResult {
   externalPoll?: ExternalPollRef;
 }
 
-const BLOCKED_HOSTS = new Set([
-  "169.254.169.254",
-  "100.100.100.200",
-  "metadata.google.internal",
-  "metadata.goog",
-  "fd00:ec2::254",
-]);
+const metadataHosts = new Set(["metadata.google.internal", "metadata.goog"]);
 
 export interface SafeUrlOptions {
-  allowLocalhost?: boolean;
+  privateBase?: URL;
   maxResponseBytes?: number;
   allowedHostSuffixes?: string[];
   expectedOrigin?: string;
-  requiredPathPrefixes?: string[];
+  expectedPath?: string;
+  expectedSearch?: string;
+}
+
+type ProviderChannel = "llm" | "image" | "video" | "comfy";
+
+export function cloudMediaUrlOptions(base: string, protocol: "kling" | "jimeng" | "fal"): SafeUrlOptions {
+  const options = { expectedOrigin: base, allowedHostSuffixes: protocol === "fal" ? ["fal.run", "fal.ai"] : undefined };
+  const url = assertSafeUrl(base, options);
+  if (url.protocol !== "https:" || url.search || url.hash) throw new ProviderPolicyError("请填写云端通道的 HTTPS 基础地址");
+  return options;
+}
+
+export function providerFailureMessage(label: string, status: number) {
+  const hint = status === 401 || status === 403 ? "，请检查通道凭证和权限" : status === 429 ? "，请检查供应商配额或稍后重试" : "";
+  return `${label}（HTTP ${status}）${hint}`;
+}
+
+/** Private connections are granted to complete server-configured bases and the two local presets. */
+export function providerUrlOptions(channel: ProviderChannel, raw: string): SafeUrlOptions {
+  if (!URL.canParse(raw)) throw new ProviderPolicyError("无效的通道基础地址");
+  const base = new URL(raw);
+  if (base.hash || (base.search && channel !== "video")) throw new ProviderPolicyError("通道基础地址格式无效");
+  const path = base.pathname.replace(/\/+$/, "");
+  const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(base.hostname);
+  const localPreset = loopback && base.protocol === "http:" && !base.search && (
+    (channel === "llm" && base.port === "11434" && path === "/v1") ||
+    (channel === "comfy" && base.port === "8188" && path === "")
+  );
+  const configured = {
+    llm: process.env.LLM_BASE_URL,
+    image: process.env.IMAGE_API_BASE_URL,
+    video: process.env.VIDEO_API_BASE_URL,
+    comfy: process.env.COMFYUI_BASE_URL,
+  }[channel]?.trim();
+  const trusted = localPreset || (configured && URL.canParse(configured) &&
+    new URL(configured).href.replace(/\/+$/, "") === base.href.replace(/\/+$/, ""));
+  if (!trusted && base.protocol !== "https:") throw new ProviderPolicyError("自定义通道需要 HTTPS，私网服务请在服务端配置完整地址");
+  const opts = { expectedOrigin: base.origin, privateBase: trusted ? base : undefined };
+  assertSafeUrl(raw, opts);
+  return opts;
 }
 
 /**
@@ -46,75 +81,55 @@ export function assertSafeUrl(
   try {
     parsed = new URL(rawUrl);
   } catch {
-    throw new Error(`无效的目标 URL: ${rawUrl}`);
+    throw new ProviderPolicyError("无效的目标 URL");
   }
 
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-    throw new Error(`不允许的协议: ${parsed.protocol}`);
+    throw new ProviderPolicyError(`不允许的协议: ${parsed.protocol}`);
   }
 
   if (parsed.username || parsed.password) {
-    throw new Error("目标 URL 不允许包含内嵌凭证");
+    throw new ProviderPolicyError("目标 URL 不允许包含内嵌凭证");
   }
 
-  const rawHost = parsed.hostname.toLowerCase();
+  const rawHost = parsed.hostname.toLowerCase().replace(/\.$/, "");
   const host =
     rawHost.startsWith("[") && rawHost.endsWith("]") ? rawHost.slice(1, -1) : rawHost;
 
-  checkAddress(host, options.allowLocalhost);
-  if (
-    BLOCKED_HOSTS.has(host) ||
-    host.startsWith("169.254.") ||
-    host.startsWith("fe80:") ||
-    host.startsWith("::ffff:169.254.") ||
-    host.startsWith("::ffff:a9fe:") ||
-    host.startsWith("::ffff:100.100.100.200") ||
-    host.startsWith("::ffff:6464:64c8")
-  ) {
-    throw new Error("禁止访问云元数据或链路本地地址");
+  if (options.privateBase) {
+    const base = options.privateBase;
+    const path = base.pathname.replace(/\/+$/, "");
+    if (parsed.origin !== base.origin || (parsed.pathname !== path && !parsed.pathname.startsWith(path + "/"))) {
+      throw new ProviderPolicyError("目标超出服务端配置的通道范围");
+    }
   }
-
-  const isLocal =
-    host === "localhost" ||
-    host === "0.0.0.0" ||
-    host === "::" ||
-    host === "::1" ||
-    host.startsWith("127.") ||
-    host.startsWith("::ffff:127.") ||
-    host.startsWith("::ffff:7f") ||
-    host === "::ffff:0.0.0.0" ||
-    host === "::ffff:0:0";
-  if (isLocal && !options.allowLocalhost) {
-    throw new Error("当前通道不允许访问本地回环地址");
+  checkAddress(host, Boolean(options.privateBase));
+  if (metadataHosts.has(host)) throw new ProviderPolicyError("禁止访问云元数据地址");
+  if ((host === "localhost" || host.endsWith(".localhost")) && !options.privateBase) {
+    throw new ProviderPolicyError("当前通道不允许访问本地回环地址");
   }
 
   if (options.allowedHostSuffixes && options.allowedHostSuffixes.length > 0) {
     if (parsed.protocol !== "https:") {
-      throw new Error("远程 API 轮询 URL 必须使用 HTTPS");
+      throw new ProviderPolicyError("远程 API 轮询 URL 必须使用 HTTPS");
     }
     const matched = options.allowedHostSuffixes.some(
       (suffix) => host === suffix || host.endsWith(`.${suffix}`)
     );
     if (!matched) {
-      throw new Error(`轮询域名不在允许白名单内: ${host}`);
+      throw new ProviderPolicyError(`轮询域名不在允许白名单内: ${host}`);
     }
   }
 
   if (options.expectedOrigin) {
     const expected = new URL(options.expectedOrigin);
     if (parsed.origin !== expected.origin) {
-      throw new Error(`轮询地址与配置的端点域不一致: ${parsed.origin}`);
+      throw new ProviderPolicyError(`轮询地址与配置的端点域不一致: ${parsed.origin}`);
     }
   }
 
-  if (options.requiredPathPrefixes && options.requiredPathPrefixes.length > 0) {
-    const matchedPrefix = options.requiredPathPrefixes.some((prefix) =>
-      parsed.pathname.startsWith(prefix)
-    );
-    if (!matchedPrefix) {
-      throw new Error(`轮询路径不在允许范围内: ${parsed.pathname}`);
-    }
-  }
+  if (options.expectedPath && (parsed.pathname !== options.expectedPath || parsed.search !== (options.expectedSearch ?? "") || parsed.hash))
+    throw new ProviderPolicyError("轮询地址与当前任务不一致");
 
   return parsed;
 }
@@ -131,11 +146,14 @@ export async function fetchWithTimeout(
 
   try {
     for (let hop = 0; hop <= maxRedirects; hop++) {
-      assertSafeUrl(currentUrl, safeUrlOptions);
-      const remainingMs = Math.max(1000, deadline - Date.now());
+      const target = assertSafeUrl(currentUrl, safeUrlOptions);
+      if (target.protocol !== "https:" && !safeUrlOptions?.privateBase && new UpstreamHeaders(init.headers).has("authorization"))
+        throw new ProviderPolicyError("带有凭证的远程请求需要 HTTPS");
+      const remainingMs = deadline - Date.now();
+      if (remainingMs <= 0) throw new DOMException("Timeout", "TimeoutError");
       const request = {
-        dispatcher: safeUrlOptions?.allowLocalhost ? localConnection : publicConnection,
         ...init,
+        dispatcher: safeUrlOptions?.privateBase ? localConnection : publicConnection,
         redirect: "manual" as const,
         signal: AbortSignal.timeout(remainingMs),
       };
@@ -149,10 +167,10 @@ export async function fetchWithTimeout(
           throw new Error("上游重定向次数过多");
         }
         const nextUrl = new URL(location, currentUrl).toString();
-        assertSafeUrl(nextUrl, safeUrlOptions || { allowLocalhost: false });
+        assertSafeUrl(nextUrl, safeUrlOptions);
         // Prevent forwarding Authorization headers across origins on redirect
         if (new URL(nextUrl).origin !== new URL(currentUrl).origin) {
-          throw new Error("安全策略阻止跨源重定向携带请求凭证");
+          throw new ProviderPolicyError("安全策略阻止跨源重定向携带请求凭证");
         }
         currentUrl = nextUrl;
         continue;
@@ -259,9 +277,9 @@ async function sleep(ms: number) {
 }
 
 export function sanitizeSafeId(id: string, label: string): string {
-  const clean = id.trim();
-  if (!/^[a-zA-Z0-9._-]{1,128}$/.test(clean) || clean.includes("..")) {
-    throw new Error(`非法的 ${label}`);
+  const clean = typeof id === "string" ? id.trim() : "";
+  if (!/^[a-zA-Z0-9._-]{1,128}$/.test(clean) || clean === "." || clean.includes("..")) {
+    throw new ProviderPolicyError(`非法的 ${label}`);
   }
   return clean;
 }
@@ -272,15 +290,18 @@ export function sanitizeSafeId(id: string, label: string): string {
  */
 function substituteComfyTokens(
   value: unknown,
-  tokens: { prompt: string; seed: number; width: number; height: number }
+  tokens: { prompt: string; seed: number; width: number; height: number; promptBytes: number; remainingBytes: number }
 ): { value: unknown; replacedPrompt: boolean } {
   if (typeof value === "string") {
     if (value === "{{SEED}}") return { value: tokens.seed, replacedPrompt: false };
     if (value === "{{WIDTH}}") return { value: tokens.width, replacedPrompt: false };
     if (value === "{{HEIGHT}}") return { value: tokens.height, replacedPrompt: false };
     if (value.includes("{{PROMPT}}")) {
+      const parts = value.split("{{PROMPT}}");
+      tokens.remainingBytes -= (parts.length - 1) * Math.max(0, tokens.promptBytes - "{{PROMPT}}".length);
+      if (tokens.remainingBytes < 0) throw new ProviderPolicyError("ComfyUI 工作流展开后过大");
       return {
-        value: value.split("{{PROMPT}}").join(tokens.prompt),
+        value: parts.join(tokens.prompt),
         replacedPrompt: true,
       };
     }
@@ -297,7 +318,7 @@ function substituteComfyTokens(
   }
   if (value && typeof value === "object") {
     let replacedPrompt = false;
-    const out: Record<string, unknown> = {};
+    const out: Record<string, unknown> = Object.create(null);
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
       const res = substituteComfyTokens(v, tokens);
       if (res.replacedPrompt) replacedPrompt = true;
@@ -325,7 +346,7 @@ export async function runKlingAdapter(params: {
   count?: number;
 }): Promise<MediaAdapterResult> {
   const base = (params.baseUrl || "https://api-singapore.klingai.com").replace(/\/+$/, "");
-  assertSafeUrl(base, { allowLocalhost: false });
+  const options = cloudMediaUrlOptions(base, "kling");
   const token = buildKlingBearerToken(params.accessKey, params.secretKey);
   const headers = {
     "Content-Type": "application/json",
@@ -333,12 +354,8 @@ export async function runKlingAdapter(params: {
   };
 
   const isI2V = params.kind === "video" && Boolean(params.referenceImageUrl);
-  const endpoint =
-    params.kind === "image"
-      ? `${base}/v1/images/generations`
-      : isI2V
-        ? `${base}/v1/videos/image2video`
-        : `${base}/v1/videos/text2video`;
+  const videoMode = isI2V ? "image2video" : "text2video";
+  const endpoint = klingEndpoint(base, params.kind, videoMode);
 
   const klingImage = params.referenceImageUrl
     ? normalizeKlingImageInput(params.referenceImageUrl)
@@ -374,16 +391,17 @@ export async function runKlingAdapter(params: {
   const submitRes = await fetchWithTimeout(
     endpoint,
     { method: "POST", headers, body: JSON.stringify(body) },
-    30000
+    30000,
+    options
   );
   if (!submitRes.ok) {
-    const errText = await submitRes.text();
-    throw new Error(`可灵 Kling 提交失败 (${submitRes.status}): ${errText.slice(0, 220)}`);
+
+    throw new Error(providerFailureMessage("可灵 Kling 提交失败", submitRes.status));
   }
   const submitJson = await submitRes.json();
   const rawTaskId: string = submitJson?.data?.task_id || submitJson?.task_id || "";
   if (!rawTaskId) {
-    throw new Error(`可灵 Kling 未返回 task_id: ${JSON.stringify(submitJson).slice(0, 180)}`);
+    throw new Error("可灵 Kling 未返回 task_id");
   }
   const taskId = sanitizeSafeId(rawTaskId, "Kling task_id");
   const pollUrl = `${endpoint}/${taskId}`;
@@ -392,8 +410,9 @@ export async function runKlingAdapter(params: {
   for (let i = 0; i < maxAttempts; i++) {
     await sleep(2000);
     const poll = await pollKlingTask({
-      pollUrl,
-      expectedOrigin: base,
+      baseUrl: base,
+      taskId,
+      videoMode,
       accessKey: params.accessKey,
       secretKey: params.secretKey,
       kind: params.kind,
@@ -413,31 +432,35 @@ export async function runKlingAdapter(params: {
       statusUrl: pollUrl,
       baseUrl: base,
       kind: params.kind,
-      videoMode: isI2V ? "image2video" : "text2video",
+      videoMode,
     },
   };
 }
 
+function klingEndpoint(base: string, kind: "image" | "video", videoMode?: string) {
+  return base + (kind === "image" ? "/v1/images/generations" :
+    videoMode === "image2video" ? "/v1/videos/image2video" : "/v1/videos/text2video");
+}
+
 export async function pollKlingTask(params: {
-  pollUrl: string;
-  expectedOrigin: string;
+  baseUrl: string;
+  taskId: string;
+  statusUrl?: string;
+  videoMode?: string;
   accessKey: string;
   secretKey?: string;
   kind: "image" | "video";
 }): Promise<MediaAdapterResult> {
-  const basePath = new URL(params.expectedOrigin).pathname.replace(/\/+$/, "");
-  const safeOpts: SafeUrlOptions = {
-    allowLocalhost: false,
-    expectedOrigin: params.expectedOrigin,
-    requiredPathPrefixes:
-      params.kind === "image"
-        ? [`${basePath}/v1/images/generations/`]
-        : [`${basePath}/v1/videos/text2video/`, `${basePath}/v1/videos/image2video/`],
-  };
-  assertSafeUrl(params.pollUrl, safeOpts);
+  const taskId = sanitizeSafeId(params.taskId, "Kling task_id");
+  // Older video tasks may carry the generated status URL without a separate mode.
+  const imageToVideo = klingEndpoint(params.baseUrl, "video", "image2video") + "/" + taskId;
+  const videoMode = params.videoMode ?? (params.statusUrl === imageToVideo ? "image2video" : "text2video");
+  const pollUrl = klingEndpoint(params.baseUrl, params.kind, videoMode) + "/" + taskId;
+  const safeOpts = { expectedOrigin: params.baseUrl, expectedPath: new URL(pollUrl).pathname };
+  if (params.statusUrl !== undefined) assertSafeUrl(params.statusUrl, safeOpts);
   const token = buildKlingBearerToken(params.accessKey, params.secretKey);
   const res = await fetchWithTimeout(
-    params.pollUrl,
+    pollUrl,
     { headers: { Authorization: `Bearer ${token}` } },
     20000,
     safeOpts
@@ -448,7 +471,7 @@ export async function pollKlingTask(params: {
   const json = await res.json();
   const taskStatus = json?.data?.task_status || json?.task_status;
   if (taskStatus === "failed") {
-    throw new Error(`可灵任务失败: ${json?.data?.task_status_msg || "未知原因"}`);
+    throw new Error("可灵任务失败，请在供应商任务记录中查看详情");
   }
   if (taskStatus === "succeed" || taskStatus === "succeeded") {
     const result = json?.data?.task_result;
@@ -499,7 +522,7 @@ export async function runJimengAdapter(params: {
   referenceImageUrl?: string;
 }): Promise<MediaAdapterResult> {
   const base = (params.baseUrl || "https://ark.cn-beijing.volces.com/api/v3").replace(/\/+$/, "");
-  assertSafeUrl(base, { allowLocalhost: false });
+  const options = cloudMediaUrlOptions(base, "jimeng");
   const headers = {
     "Content-Type": "application/json",
     Authorization: `Bearer ${params.apiKey}`,
@@ -521,11 +544,12 @@ export async function runJimengAdapter(params: {
           ...(params.referenceImageUrl ? { image: params.referenceImageUrl } : {}),
         }),
       },
-      60000
+      60000,
+      options
     );
     if (!res.ok) {
-      const errText = await res.text();
-      throw new Error(`即梦 Seedream 生图失败 (${res.status}): ${errText.slice(0, 220)}`);
+
+      throw new Error(providerFailureMessage("即梦 Seedream 生图失败", res.status));
     }
     const json = await res.json();
     const urls: string[] = (json?.data || [])
@@ -565,23 +589,24 @@ export async function runJimengAdapter(params: {
         content,
       }),
     },
-    30000
+    30000,
+    options
   );
   if (!submitRes.ok) {
-    const errText = await submitRes.text();
-    throw new Error(`即梦 Seedance 创建任务失败 (${submitRes.status}): ${errText.slice(0, 220)}`);
+
+    throw new Error(providerFailureMessage("即梦 Seedance 创建任务失败", submitRes.status));
   }
   const submitJson = await submitRes.json();
   const rawTaskId: string = submitJson?.id || submitJson?.task_id || "";
   if (!rawTaskId) {
-    throw new Error(`即梦 Seedance 未返回任务 ID: ${JSON.stringify(submitJson).slice(0, 180)}`);
+    throw new Error("即梦 Seedance 未返回任务 ID");
   }
   const taskId = sanitizeSafeId(rawTaskId, "Jimeng task_id");
   const pollUrl = `${base}/contents/generations/tasks/${taskId}`;
 
   for (let i = 0; i < 2; i++) {
     await sleep(2000);
-    const poll = await pollJimengTask({ pollUrl, expectedOrigin: base, apiKey: params.apiKey });
+    const poll = await pollJimengTask({ baseUrl: base, taskId, apiKey: params.apiKey });
     if (poll.status === "succeeded") return poll;
   }
 
@@ -602,19 +627,16 @@ export async function runJimengAdapter(params: {
 }
 
 export async function pollJimengTask(params: {
-  pollUrl: string;
-  expectedOrigin: string;
+  baseUrl: string;
+  taskId: string;
+  statusUrl?: string;
   apiKey: string;
 }): Promise<MediaAdapterResult> {
-  const basePath = new URL(params.expectedOrigin).pathname.replace(/\/+$/, "");
-  const safeOpts: SafeUrlOptions = {
-    allowLocalhost: false,
-    expectedOrigin: params.expectedOrigin,
-    requiredPathPrefixes: [`${basePath}/contents/generations/tasks/`],
-  };
-  assertSafeUrl(params.pollUrl, safeOpts);
+  const pollUrl = params.baseUrl + "/contents/generations/tasks/" + sanitizeSafeId(params.taskId, "Jimeng task_id");
+  const safeOpts = { expectedOrigin: params.baseUrl, expectedPath: new URL(pollUrl).pathname };
+  if (params.statusUrl !== undefined) assertSafeUrl(params.statusUrl, safeOpts);
   const res = await fetchWithTimeout(
-    params.pollUrl,
+    pollUrl,
     { headers: { Authorization: `Bearer ${params.apiKey}` } },
     20000,
     safeOpts
@@ -623,7 +645,7 @@ export async function pollJimengTask(params: {
   const json = await res.json();
   const st = json?.status;
   if (st === "failed" || st === "cancelled") {
-    throw new Error(`即梦任务失败: ${json?.error?.message || st}`);
+    throw new Error(`即梦任务未完成（${st}）`);
   }
   if (st === "succeeded") {
     const videoUrl = json?.content?.video_url || json?.output?.video_url;
@@ -663,15 +685,15 @@ export async function runFalAdapter(params: {
   count?: number;
 }): Promise<MediaAdapterResult> {
   const base = (params.baseUrl || "https://queue.fal.run").replace(/\/+$/, "");
-  assertSafeUrl(base, { allowLocalhost: false, allowedHostSuffixes: ["fal.run", "fal.ai"] });
+  const queueOptions = cloudMediaUrlOptions(base, "fal");
   let modelPath = (
     params.model ||
     (params.kind === "image"
       ? "fal-ai/flux-2-pro"
       : "fal-ai/kling-video/v2.6/pro/text-to-video")
   )
-    .replace(/^\/+/, "")
-    .replace(/\.\./g, "");
+    .replace(/^\/+/, "");
+  if (!/^[\w-][\w.-]*(?:\/[\w-][\w.-]*)+$/.test(modelPath)) throw new ProviderPolicyError("Fal.ai 模型路径无效");
 
   if (params.referenceImageUrl) {
     if (["fal-ai/flux-2-pro", "fal-ai/flux-2"].includes(modelPath)) modelPath += "/edit";
@@ -702,16 +724,17 @@ export async function runFalAdapter(params: {
   const submitRes = await fetchWithTimeout(
     `${base}/${modelPath}`,
     { method: "POST", headers, body: JSON.stringify(payload) },
-    30000
+    30000,
+    { ...queueOptions, expectedPath: new URL(base + "/" + modelPath).pathname }
   );
   if (!submitRes.ok) {
-    const errText = await submitRes.text();
-    throw new Error(`Fal.ai 提交失败 (${submitRes.status}): ${errText.slice(0, 220)}`);
+
+    throw new Error(providerFailureMessage("Fal.ai 提交失败", submitRes.status));
   }
   const submitJson = await submitRes.json();
   const statusUrl: string = submitJson.status_url;
   const responseUrl: string = submitJson.response_url;
-  const requestId: string = submitJson.request_id || "fal-job";
+  const requestId = sanitizeSafeId(submitJson.request_id || "", "Fal request_id");
 
   if (!statusUrl || !responseUrl) {
     throw new Error("Fal.ai 未返回 status_url / response_url");
@@ -721,6 +744,8 @@ export async function runFalAdapter(params: {
   for (let i = 0; i < maxAttempts; i++) {
     await sleep(1800);
     const poll = await pollFalTask({
+      baseUrl: base,
+      taskId: requestId,
       statusUrl,
       responseUrl,
       apiKey: params.apiKey,
@@ -738,6 +763,7 @@ export async function runFalAdapter(params: {
     note: `Fal.ai 队列执行中（Request: ${requestId}），系统将自动拉取结果`,
     externalPoll: {
       protocol: "fal",
+      baseUrl: base,
       taskId: requestId,
       statusUrl,
       responseUrl,
@@ -747,29 +773,36 @@ export async function runFalAdapter(params: {
 }
 
 export async function pollFalTask(params: {
+  baseUrl: string;
+  taskId: string;
   statusUrl: string;
   responseUrl: string;
   apiKey: string;
   kind: "image" | "video";
   modelLabel?: string;
 }): Promise<MediaAdapterResult> {
-  // SSRF Guard: strictly allow fal.run / fal.ai HTTPS origins only
-  const falSafeOpts: SafeUrlOptions = {
-    allowLocalhost: false,
-    allowedHostSuffixes: ["fal.run", "fal.ai"],
-  };
-  assertSafeUrl(params.statusUrl, falSafeOpts);
-  assertSafeUrl(params.responseUrl, falSafeOpts);
+  const taskId = sanitizeSafeId(params.taskId, "Fal request_id");
+  const queueOptions = cloudMediaUrlOptions(params.baseUrl, "fal");
+  const result = assertSafeUrl(params.responseUrl, queueOptions);
+  const basePath = new URL(params.baseUrl).pathname.replace(/\/+$/, "") + "/";
+  const path = result.pathname.startsWith(basePath) ? result.pathname.slice(basePath.length) : "";
+  const match = /^(?:[\w-][\w.-]*\/)+requests\/([\w.-]+)$/.exec(path);
+  if (!match || match[1] !== taskId || result.search || result.hash)
+    throw new ProviderPolicyError("Fal.ai 结果地址与当前任务不一致");
+  const status = assertSafeUrl(params.statusUrl, queueOptions);
+  const expectedSearch = ["?logs=0", "?logs=1"].includes(status.search) ? status.search : "";
+  const statusOptions = { ...queueOptions, expectedPath: result.pathname + "/status", expectedSearch };
+  assertSafeUrl(params.statusUrl, statusOptions);
 
   const headers = { Authorization: `Key ${params.apiKey}` };
-  const stRes = await fetchWithTimeout(params.statusUrl, { headers }, 20000, falSafeOpts);
+  const stRes = await fetchWithTimeout(params.statusUrl, { headers }, 20000, statusOptions);
   if (!stRes.ok) throw new Error(`Fal.ai 状态查询失败 (${stRes.status})`);
   const stJson = await stRes.json();
   if (stJson.status === "FAILED") {
-    throw new Error(`Fal.ai 任务失败: ${stJson.error || "未知错误"}`);
+    throw new Error("Fal.ai 任务失败，请在供应商任务记录中查看详情");
   }
   if (stJson.status === "COMPLETED") {
-    const finalRes = await fetchWithTimeout(params.responseUrl, { headers }, 25000, falSafeOpts);
+    const finalRes = await fetchWithTimeout(params.responseUrl, { headers }, 25000, { ...queueOptions, expectedPath: result.pathname });
     if (!finalRes.ok) throw new Error(`Fal.ai 拉取结果失败 (${finalRes.status})`);
     const data = await finalRes.json();
     if (params.kind === "image") {
@@ -817,13 +850,19 @@ export async function runComfyUIAdapter(params: {
   aspectRatio: string;
 }): Promise<MediaAdapterResult> {
   const base = (params.baseUrl || "http://127.0.0.1:8188").replace(/\/+$/, "");
-  assertSafeUrl(base, { allowLocalhost: true });
+  const comfySafeOpts = providerUrlOptions("comfy", base);
   const { width, height } = mapAspectToDimensions(params.aspectRatio);
   const seed = Math.floor(Math.random() * 2147483647);
 
+  const template = (params.workflowJson || "").trim() || DEFAULT_COMFYUI_WORKFLOW;
+  const templateBytes = Buffer.byteLength(template);
+  if (templateBytes > 2 * 1024 * 1024) throw new ProviderPolicyError("ComfyUI 工作流超过 2 MB");
+  const remainingBytes = 8 * 1024 * 1024 - templateBytes;
+  const promptBytes = Buffer.byteLength(JSON.stringify(params.prompt)) - 2;
+  if (promptBytes > remainingBytes) throw new ProviderPolicyError("ComfyUI 工作流展开后过大");
   let rawGraph: unknown;
   try {
-    rawGraph = JSON.parse((params.workflowJson || "").trim() || DEFAULT_COMFYUI_WORKFLOW);
+    rawGraph = JSON.parse(template);
   } catch {
     throw new Error("ComfyUI 工作流 JSON 格式无效，请检查「API 配置 → ComfyUI 工作流」");
   }
@@ -833,6 +872,8 @@ export async function runComfyUIAdapter(params: {
     seed,
     width,
     height,
+    promptBytes,
+    remainingBytes,
   });
 
   const graph = substituted as Record<string, { class_type?: string; inputs?: Record<string, unknown> }>;
@@ -845,7 +886,7 @@ export async function runComfyUIAdapter(params: {
     const fileName = "remake-" + crypto.randomUUID() + "." + blob.type.split("/")[1];
     const upload = new FormData();
     upload.append("image", blob, fileName);
-    const uploaded = await fetchWithTimeout(base + "/upload/image", { method: "POST", body: upload }, 30000, { allowLocalhost: true });
+    const uploaded = await fetchWithTimeout(base + "/upload/image", { method: "POST", body: upload }, 30000, comfySafeOpts);
     if (!uploaded.ok) throw new Error("ComfyUI 未能接收商品参考图");
     const stored = await uploaded.json();
     if (!stored.name) throw new Error("ComfyUI 未返回参考图文件名");
@@ -878,11 +919,11 @@ export async function runComfyUIAdapter(params: {
       body: JSON.stringify({ prompt: graph, client_id: `luminaflow-${Date.now()}` }),
     },
     20000,
-    { allowLocalhost: true }
+    comfySafeOpts
   );
   if (!submitRes.ok) {
-    const errText = await submitRes.text();
-    throw new Error(`本地 ComfyUI 提交失败 (${submitRes.status}): ${errText.slice(0, 200)}`);
+
+    throw new Error(providerFailureMessage("本地 ComfyUI 提交失败", submitRes.status));
   }
   const submitJson = await submitRes.json();
   const promptId = sanitizeSafeId(String(submitJson.prompt_id || ""), "ComfyUI prompt_id");
@@ -915,8 +956,7 @@ export async function pollComfyUITask(params: {
   kind: "image" | "video";
 }): Promise<MediaAdapterResult> {
   const base = params.baseUrl.replace(/\/+$/, "");
-  const comfySafeOpts: SafeUrlOptions = { allowLocalhost: true };
-  assertSafeUrl(base, comfySafeOpts);
+  const comfySafeOpts = providerUrlOptions("comfy", base);
   const safeId = sanitizeSafeId(params.promptId, "ComfyUI prompt_id");
 
   const res = await fetchWithTimeout(`${base}/history/${safeId}`, {}, 15000, comfySafeOpts);
@@ -956,7 +996,7 @@ export async function pollComfyUITask(params: {
   if (entry.status?.completed && !urls.length) throw new Error("ComfyUI 工作流没有输出所需的" + (params.kind === "image" ? "图片" : "视频"));
   if (urls.length > 0) {
     if (params.inlineOutput) {
-      const media = await fetchWithTimeout(urls[0], {}, 30000, { allowLocalhost:true, expectedOrigin:base, maxResponseBytes:params.kind==="image"?9*1024*1024:32*1024*1024 });
+      const media = await fetchWithTimeout(urls[0], {}, 30000, { ...comfySafeOpts, maxResponseBytes:params.kind==="image"?9*1024*1024:32*1024*1024 });
       if (!media.ok) throw new Error("读取 ComfyUI 成品失败");
       const ext = new URL(urls[0]).searchParams.get("filename")?.split(".").at(-1)?.toLowerCase();
       const mime = params.kind==="video" ? ext==="webm"?"video/webm":ext==="mov"?"video/quicktime":"video/mp4" : ext==="webp"?"image/webp":ext==="png"?"image/png":"image/jpeg";

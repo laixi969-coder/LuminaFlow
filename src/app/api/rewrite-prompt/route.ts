@@ -1,6 +1,7 @@
+import { readJsonRequest } from "@/lib/api/request";
 import { NextResponse } from "next/server";
 import { resolveProviders } from "@/lib/providers";
-import { assertSafeUrl, fetchWithTimeout } from "@/lib/providers/mediaAdapters";
+import { ProviderPolicyError, providerUrlOptions, fetchWithTimeout } from "@/lib/providers/mediaAdapters";
 import type { ApiProviderConfig } from "@/types/studio";
 
 interface RewriteBody {
@@ -30,14 +31,15 @@ function buildLlmPayload(model: string, systemPrompt: string, userPrompt: string
 
 export async function POST(req: Request) {
   try {
-    const body = (await req.json()) as RewriteBody;
+    const body = await readJsonRequest<RewriteBody>(req);
+    if (body instanceof Response) return body;
     const providers = resolveProviders(body.apiConfig);
     const rawPrompt = (body.prompt || "").trim().slice(0, 3000);
     const appName = (body.appName || "商业视觉生成").slice(0, 60);
     const context = (body.context || "").slice(0, 800);
 
     if (providers.llm.isLive) {
-      assertSafeUrl(providers.llm.baseUrl, { allowLocalhost: true });
+      const options = providerUrlOptions("llm", providers.llm.baseUrl);
       const sys = `你是资深商业摄影导演与提示词工程师。请根据用户的简短想法，为「${appName}」扩写一段可直接用于 AI 生图/生视频的高质感中文提示词。
 要求：
 1. 明确主体姿态/材质、构图留白、物理光源方向与色温、镜头焦段与景深。
@@ -61,7 +63,7 @@ export async function POST(req: Request) {
           ),
         },
         45000,
-        { allowLocalhost: true }
+        options
       );
 
       if (res.ok) {
@@ -93,7 +95,7 @@ export async function POST(req: Request) {
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "AI 帮写失败" },
-      { status: 500 }
+      { status: err instanceof ProviderPolicyError ? 400 : 500 }
     );
   }
 }

@@ -1,75 +1,73 @@
+import { readJsonRequest } from "@/lib/api/request";
 import { NextResponse } from "next/server";
 import { resolveProviders } from "@/lib/providers";
 import {
   pollComfyUITask,
   pollFalTask,
+  ProviderPolicyError,
   pollJimengTask,
   pollKlingTask,
-  sanitizeSafeId,
 } from "@/lib/providers/mediaAdapters";
 import type { ApiProviderConfig, ExternalPollRef } from "@/types/studio";
 
 export async function POST(req: Request) {
   try {
-    const body = (await req.json()) as {
+    const body = await readJsonRequest<{
       externalPoll: ExternalPollRef;
       remake?: boolean;
       apiConfig?: Partial<ApiProviderConfig>;
-    };
+    }>(req);
+    if (body instanceof Response) return body;
     const providers = resolveProviders(body.apiConfig);
     const ref = body.externalPoll;
 
-    if (!ref?.protocol || !ref?.taskId) {
+    if (!ref?.protocol || typeof ref.taskId !== "string" || !ref.taskId || !["image", "video"].includes(ref.kind)) {
       return NextResponse.json({ error: "缺少轮询任务凭证" }, { status: 400 });
     }
 
-    const channel=ref.kind==="video"?providers.video:providers.image;
-    if (ref.protocol!==channel.protocol) return NextResponse.json({error:"任务通道与当前配置不一致，请切回原通道后刷新。"}, {status:400});
+    const channel = ref.kind === "video" ? providers.video : providers.image;
+    const base = ref.protocol === "comfyui" ? providers.comfy.baseUrl : channel.baseUrl;
+    const savedBaseMatches = ref.baseUrl === undefined || (
+      URL.canParse(ref.baseUrl) && URL.canParse(base) &&
+      new URL(ref.baseUrl).href.replace(/\/+$/, "") === new URL(base).href.replace(/\/+$/, "")
+    );
+    if (ref.protocol !== channel.protocol || !savedBaseMatches) {
+      return NextResponse.json({ error: "任务通道与当前配置不一致，请切回原通道后刷新。" }, { status: 400 });
+    }
 
     if (ref.protocol === "kling") {
-      const creds = ref.kind === "video" ? providers.video : providers.image;
-      const expectedOrigin = (creds.baseUrl || "https://api-singapore.klingai.com").replace(/\/+$/, "");
-      const safeTaskId = sanitizeSafeId(ref.taskId, "Kling task_id");
-      const safeVideoMode = ref.videoMode === "image2video" ? "image2video" : "text2video";
       const result = await pollKlingTask({
-        pollUrl:
-          ref.statusUrl ||
-          `${expectedOrigin}/v1/${
-            ref.kind === "image"
-              ? "images/generations"
-              : `videos/${safeVideoMode}`
-          }/${safeTaskId}`,
-        expectedOrigin,
-        accessKey: creds.apiKey,
-        secretKey: creds.secretKey,
+        baseUrl: channel.baseUrl,
+        taskId: ref.taskId,
+        statusUrl: ref.statusUrl,
+        videoMode: ref.videoMode,
+        accessKey: channel.apiKey,
+        secretKey: channel.secretKey,
         kind: ref.kind,
       });
       return NextResponse.json(result);
     }
 
     if (ref.protocol === "jimeng") {
-      const creds = ref.kind === "video" ? providers.video : providers.image;
-      const expectedOrigin = (creds.baseUrl || "https://ark.cn-beijing.volces.com/api/v3").replace(/\/+$/, "");
-      const safeTaskId = sanitizeSafeId(ref.taskId, "Jimeng task_id");
       const result = await pollJimengTask({
-        pollUrl:
-          ref.statusUrl ||
-          `${expectedOrigin}/contents/generations/tasks/${safeTaskId}`,
-        expectedOrigin,
-        apiKey: creds.apiKey,
+        baseUrl: channel.baseUrl,
+        taskId: ref.taskId,
+        statusUrl: ref.statusUrl,
+        apiKey: channel.apiKey,
       });
       return NextResponse.json(result);
     }
 
     if (ref.protocol === "fal") {
-      const creds = ref.kind === "video" ? providers.video : providers.image;
       if (!ref.statusUrl || !ref.responseUrl) {
         return NextResponse.json({ error: "缺少 Fal.ai statusUrl/responseUrl" }, { status: 400 });
       }
       const result = await pollFalTask({
+        baseUrl: channel.baseUrl,
+        taskId: ref.taskId,
         statusUrl: ref.statusUrl,
         responseUrl: ref.responseUrl,
-        apiKey: creds.apiKey,
+        apiKey: channel.apiKey,
         kind: ref.kind,
       });
       return NextResponse.json(result);
@@ -89,7 +87,7 @@ export async function POST(req: Request) {
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "轮询查询异常" },
-      { status: 500 }
+      { status: err instanceof ProviderPolicyError ? 400 : 500 }
     );
   }
 }

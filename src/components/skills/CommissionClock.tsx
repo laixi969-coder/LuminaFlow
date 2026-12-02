@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { flushStudioStorage } from "@/store/studioStorage";
+import { flushStudioStorage, studioStorageKey } from "@/store/studioStorage";
 import { useStudioStore } from "@/store/useStudioStore";
 
 export async function executeCommission(id: string, scheduled: boolean) {
@@ -29,7 +29,7 @@ export async function executeCommission(id: string, scheduled: boolean) {
 export function CommissionClock() {
   useEffect(() => {
     const refresh = (event: StorageEvent) => {
-      if (event.key === "luminaflow-studio-v1")
+      if (event.key === studioStorageKey)
         void useStudioStore.persist.rehydrate();
     };
     let checking = false;

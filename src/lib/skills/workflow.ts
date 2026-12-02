@@ -307,7 +307,11 @@ export function readSkillFile(raw: string, fileName = ""): CustomSkillInput {
     !isObject(data.skill)
   )
     throw new Error("不支持的技能格式或版本");
-  const input = data.skill;
+  return readCustomSkill(data.skill);
+}
+
+export function readCustomSkill(input: unknown): CustomSkillInput {
+  if (!isObject(input)) throw new Error("技能格式无效");
   const category = SKILL_CATEGORIES.find(
     (c) => c === input.category && c !== "热门推荐" && c !== "发现",
   );
