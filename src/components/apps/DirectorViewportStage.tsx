@@ -27,11 +27,31 @@ const SUBJECT_IMAGES: Record<string, StudioImageKey> = {
 };
 
 const ANGLE_PRESETS = [
-  { label: "平视标准", az: 0, el: 0, fl: "50mm" },
-  { label: "英雄低仰拍", az: 24, el: -18, fl: "35mm" },
-  { label: "电商 45° 俯拍", az: -35, el: 32, fl: "50mm" },
-  { label: "特写微距", az: 12, el: 6, fl: "85mm" },
-  { label: "广角张力", az: -48, el: -12, fl: "24mm" },
+  { label: "平视标准", az: 0, el: 0, fl: "50mm", move: "固定三脚架（无位移）", note: "中性客观，无权力倾向" },
+  { label: "英雄低仰拍", az: 24, el: -18, fl: "35mm", move: "5秒匀速缓推（Dolly In）", note: "仰视放大气场，主体显得高大尊贵" },
+  { label: "电商 45° 俯拍", az: -35, el: 32, fl: "50mm", move: "固定三脚架（无位移）", note: "清晰交代台面布局与体积结构" },
+  { label: "特写微距", az: 12, el: 6, fl: "85mm", move: "5秒匀速缓推（Dolly In）", note: "浅景深聚焦材质肌理与反光细节" },
+  { label: "广角张力", az: -48, el: -12, fl: "24mm", move: "低位缓慢升起（Crane Up）", note: "近大远小强化前景透视冲击" },
+];
+
+const EMOTION_PRESETS = [
+  { label: "权力·威压", az: 0, el: -20, fl: "50mm", move: "固定三脚架（无位移）", note: "低角度正面居中，仰视令主体不可动摇" },
+  { label: "孤独·疏离", az: 145, el: 12, fl: "24mm", move: "5秒缓慢拉出（Pull Out）", note: "略高背影配广角负空间，切忌给特写" },
+  { label: "亲密·信任", az: 35, el: -6, fl: "85mm", move: "固定三脚架（无位移）", note: "四分之三侧略低平视 + 85mm 浅景深" },
+  { label: "压迫·被困", az: 0, el: 28, fl: "85mm", move: "5秒匀速缓推（Dolly In）", note: "高角度中长焦压缩空间，无退路感" },
+  { label: "紧张·窥视", az: -75, el: 4, fl: "135mm", move: "手持轻微抖动（Handheld）", note: "长焦侧面加前景遮挡与轻微手持" },
+  { label: "悲伤·克制", az: 110, el: 14, fl: "85mm", move: "固定三脚架（无位移）", note: "略高侧背与留白，悲伤不需要运镜" },
+];
+
+const CAMERA_MOVE_OPTIONS = [
+  "固定三脚架（无位移）",
+  "5秒匀速缓推（Dolly In）",
+  "5秒缓慢拉出（Pull Out）",
+  "90° 缓慢环绕（Arc）",
+  "缓慢水平横移（Truck）",
+  "手持轻微抖动（Handheld）",
+  "低位缓慢升起（Crane Up）",
+  "水平慢摇扫视（Pan）",
 ];
 
 export function DirectorViewportStage({
@@ -50,6 +70,7 @@ export function DirectorViewportStage({
 }: DirectorViewportStageProps) {
   const dragStartRef = useRef<{ x: number; y: number; az: number; el: number } | null>(null);
   const [locked, setLocked] = useState(false);
+  const [activePresetNote, setActivePresetNote] = useState<string | null>(null);
 
   const scale =
     focalLength === "135mm"
@@ -150,46 +171,79 @@ export function DirectorViewportStage({
         </button>
       </div>
 
-      {/* Angle Presets & Subject Selector */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap gap-1.5">
-          {ANGLE_PRESETS.map((p) => (
+      {/* Angle Presets, Emotion Presets & Subject Selector */}
+      <div className="space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] text-[var(--ink-3)]">常规机位</span>
+            {ANGLE_PRESETS.map((p) => (
+              <button
+                key={p.label}
+                type="button"
+                title={p.note}
+                onClick={() => {
+                  onChangeAzimuth(p.az);
+                  onChangeElevation(p.el);
+                  onChangeFocalLength(p.fl);
+                  onChangeCameraMove(p.move);
+                  setActivePresetNote(`${p.label}：${p.note}`);
+                }}
+                className="rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-2.5 py-1.5 text-xs text-[var(--ink-2)] hover:border-[var(--accent)] hover:text-[var(--ink-1)]"
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex gap-2">
+            <select
+              value={subjectType}
+              onChange={(e) => onChangeSubjectType(e.target.value)}
+              className="h-8 rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-2 text-xs text-[var(--ink-1)] outline-none"
+            >
+              {Object.keys(SUBJECT_IMAGES).map((subject) => (
+                <option key={subject} value={subject}>{subject}</option>
+              ))}
+            </select>
+            <select
+              value={cameraMove}
+              onChange={(e) => onChangeCameraMove(e.target.value)}
+              className="h-8 rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-2 text-xs text-[var(--ink-1)] outline-none"
+            >
+              {!CAMERA_MOVE_OPTIONS.includes(cameraMove) && (
+                <option value={cameraMove}>{cameraMove}</option>
+              )}
+              {CAMERA_MOVE_OPTIONS.map((move) => (
+                <option key={move} value={move}>{move}</option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] text-[var(--ink-3)]">情绪处方</span>
+          {EMOTION_PRESETS.map((p) => (
             <button
               key={p.label}
+              type="button"
+              title={p.note}
               onClick={() => {
                 onChangeAzimuth(p.az);
                 onChangeElevation(p.el);
                 onChangeFocalLength(p.fl);
+                onChangeCameraMove(p.move);
+                setActivePresetNote(`${p.label}：${p.note}`);
               }}
-              className="rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-2.5 py-1.5 text-xs text-[var(--ink-2)] hover:border-[var(--accent)] hover:text-[var(--ink-1)]"
+              className="rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-2.5 py-1 text-[11px] text-[var(--ink-2)] hover:border-[var(--accent)] hover:text-[var(--ink-1)]"
             >
               {p.label}
             </button>
           ))}
         </div>
 
-        <div className="flex gap-2">
-          <select
-            value={subjectType}
-            onChange={(e) => onChangeSubjectType(e.target.value)}
-            className="h-8 rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-2 text-xs text-[var(--ink-1)] outline-none"
-          >
-            {Object.keys(SUBJECT_IMAGES).map((subject) => (
-              <option key={subject} value={subject}>{subject}</option>
-            ))}
-          </select>
-          <select
-            value={cameraMove}
-            onChange={(e) => onChangeCameraMove(e.target.value)}
-            className="h-8 rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-2 text-xs text-[var(--ink-1)] outline-none"
-          >
-            <option value="静帧锁焦">静帧锁焦</option>
-            <option value="Dolly In 缓推">Dolly In 缓推</option>
-            <option value="Pull Out 拉远">Pull Out 拉远</option>
-            <option value="30° 弧线环绕">30° 弧线环绕</option>
-            <option value="水平摇移 Pan">水平摇移 Pan</option>
-          </select>
-        </div>
+        {activePresetNote && (
+          <p className="text-[11px] text-[var(--ink-3)]">{activePresetNote}</p>
+        )}
       </div>
     </div>
   );

@@ -171,7 +171,7 @@ export default function SingleAppWorkbenchPage() {
   const [cameraElevation, setCameraElevation] = useState(12);
   const [focalLength, setFocalLength] = useState("50mm");
   const [subjectType, setSubjectType] = useState("产品静物");
-  const [cameraMove, setCameraMove] = useState("静帧锁焦");
+  const [cameraMove, setCameraMove] = useState("固定三脚架（无位移）");
 
   // 3. Character
   const [charInputMode, setCharInputMode] = useState<"photo" | "video" | "text">("photo");
@@ -192,7 +192,7 @@ export default function SingleAppWorkbenchPage() {
 
   // 6. Video Generate
   const [videoGenMode, setVideoGenMode] = useState<"t2v" | "i2v" | "ref">("i2v");
-  const [videoMotion, setVideoMotion] = useState("自然运镜");
+  const [videoMotion, setVideoMotion] = useState("固定三脚架");
 
   // 7. Region Mask
   const [regionMode, setRegionMode] = useState<RegionEditMode>("局部替换");
@@ -340,10 +340,12 @@ export default function SingleAppWorkbenchPage() {
           appName: app.name,
           context:
             app.slug === "camera"
-              ? `${cameraBody} / ${cinemaLens} / ${aperture}`
+              ? `画幅 ${aspectRatio} / ${cameraBody} / ${cinemaLens} / ${aperture}`
               : app.slug === "director"
-                ? `${subjectType} / ${focalLength} / ${cameraMove}`
-                : "",
+                ? `画幅 ${aspectRatio} / 主体 ${subjectType} / 方位角 ${cameraAzimuth}° / 俯仰角 ${cameraElevation}° / 焦段 ${focalLength} / 运镜 ${cameraMove}`
+                : app.slug === "video-generate"
+                  ? `画幅 ${aspectRatio} / 时长 ${duration} / 运镜 ${videoMotion}`
+                  : `画幅 ${aspectRatio}`,
           apiConfig,
         }),
       });
@@ -1422,9 +1424,17 @@ export default function SingleAppWorkbenchPage() {
             {/* Video Motion Presets */}
             {app.slug === "video-generate" && (
               <div className="space-y-1.5 text-xs">
-                <span className="text-[var(--ink-3)]">运镜控制</span>
+                <span className="text-[var(--ink-3)]">运镜控制（单镜头限选 1 种）</span>
                 <div className="flex flex-wrap gap-1.5">
-                  {["自然运镜", "镜头缓推", "环绕展示", "俯拍平移", "手持跟拍", "航拍拉升"].map(
+                  {[
+                    "固定三脚架",
+                    "5秒匀速缓推",
+                    "5秒缓慢拉出",
+                    "90°缓慢环绕",
+                    "手持轻微跟拍",
+                    "低位缓慢升起",
+                    "水平慢摇扫视",
+                  ].map(
                     (m) => (
                       <button
                         key={m}

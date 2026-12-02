@@ -1,5 +1,15 @@
 import type { SkillCategory, SkillDefinition } from "@/types/studio";
 import { DESIGN_WORKFLOWS } from "./designWorkflows";
+import {
+  AESTHETIC_DIRECTIONS_RULES,
+  AESTHETIC_POSTER_3D_RULES,
+  AESTHETIC_REFINEMENT_RULES,
+  CAMERA_SIX_DIMENSIONS_GUIDE,
+  DIRECTOR_AND_AESTHETIC_SKILLS,
+  VIDEO_CONTINUITY_AND_VERTICAL_RULES,
+  VIDEO_NINE_PART_PROMPT_FORMULA,
+  VIDEO_PROMPT_DIAGNOSIS_RULES,
+} from "./directorAndAestheticSkills";
 
 export const SKILL_CATEGORIES: SkillCategory[] = [
   "热门推荐",
@@ -55,11 +65,15 @@ export const OFFICIAL_SKILLS: SkillDefinition[] = [
     category: "影视短片",
     source: "official",
     usageCount: 6,
-    description: "把一句话产品或剧情想法扩写成带景别、运镜、时长与口播的结构化分镜表",
+    description: "把一句话产品或剧情想法扩写成带情绪曲线、景别、运镜、时长与口播的结构化分镜表",
     positiveTrigger: "从零构思 15-60 秒短视频分镜与镜头清单时触发",
     negativeTrigger: "只需单张静帧海报时不触发",
-    systemPrompt:
-      "按黄金 3 秒钩子 → 痛点代入 → 产品高光演示 → 行动号召的结构，输出 5-7 个可执行镜头，每镜包含时长、景别、画面主体、运镜方式与精炼口播。",
+    systemPrompt: [
+      "按黄金 3 秒钩子 → 痛点代入 → 产品高光演示 → 行动号召的结构，输出 5-7 个可执行镜头，每镜包含时长、Beat 情绪、景别与机位高度、画面主体、单一明确运镜（含速度与终点）与精炼口播。",
+      "整支片必须设计情绪变化（收紧或松开），相邻两镜切换景别或角度，9:16 竖屏严格采用原生构图与上下安全区。",
+      VIDEO_CONTINUITY_AND_VERTICAL_RULES,
+      VIDEO_NINE_PART_PROMPT_FORMULA,
+    ].join("\n\n"),
     recommendedNodeTypes: ["script", "image", "video", "audio"],
   },
   {
@@ -80,11 +94,15 @@ export const OFFICIAL_SKILLS: SkillDefinition[] = [
     category: "商业广告",
     source: "official",
     usageCount: 2,
-    description: "多镜头成片级商业片策划：统一影调、逐镜声明参考资产、先打样再出高清",
-    positiveTrigger: "2 个以上镜头、要求电影感影调与主体一致性的广告或剧情短片",
+    description: "多镜头成片级商业片策划：统一影调、逐镜锁定跨段连续性、先打样再出高清",
+    positiveTrigger: "2 个以上镜头、要求统一影调、空间轴线与主体一致性的广告或剧情短片",
     costGuardrail: "强制先输出分镜与关键帧静帧确认一致性，再由用户确认发起视频生成",
-    systemPrompt:
-      "制定全局视觉圣经（主色调、色温、胶片质感、固定主体描述），为每个镜头显式绑定参考资产节点并拆解首尾帧提示词。",
+    systemPrompt: [
+      "制定全局视觉圣经（主色调、色温、主光方位、胶片质感、逐字固定的主体描述），为每个镜头显式绑定参考资产节点并拆解首尾帧提示词。",
+      "转场明确归属：遮挡切写物理遮挡过程（布/人/水汽盖住镜头，不写“无缝转场”），首尾帧桥接用同构图换景别，纯后期叠化/J-L切不写进生成提示词。",
+      VIDEO_CONTINUITY_AND_VERTICAL_RULES,
+      VIDEO_NINE_PART_PROMPT_FORMULA,
+    ].join("\n\n"),
     recommendedNodeTypes: ["script", "director", "image", "video", "video-compose"],
   },
   {
@@ -106,11 +124,13 @@ export const OFFICIAL_SKILLS: SkillDefinition[] = [
     category: "商业广告",
     source: "official",
     usageCount: 1,
-    description: "为大促节点或品牌发布会打造高冲击力商业广告 KV 主画面",
-    positiveTrigger: "需要制作大促首屏、发布会主视觉、户外大屏 KV 时触发",
-    systemPrompt:
-      "采用强纵深透视与戏剧化体积光，预留清晰的大标题视觉重心区，强化品牌识别色与产品雕塑感。",
-    recommendedNodeTypes: ["text", "director", "image"],
+    description: "为大促节点或品牌发布会打造高冲击力、去模板感的商业广告 KV 主画面",
+    positiveTrigger: "需要制作大促首屏、发布会主视觉、3D 大透视户外大屏 KV 时触发",
+    systemPrompt: [
+      "采用强纵深透视与戏剧化物理光影，预留清晰的大标题视觉重心区，强化品牌识别色与产品雕塑感；多比例分别独立构图，严禁前景遮挡主标题与核心标签。",
+      AESTHETIC_POSTER_3D_RULES,
+    ].join("\n\n"),
+    recommendedNodeTypes: ["text", "director", "image", "image-editor"],
   },
   {
     id: "character-expression",
@@ -131,10 +151,14 @@ export const OFFICIAL_SKILLS: SkillDefinition[] = [
     category: "专业运镜",
     source: "official",
     usageCount: 0,
-    description: "为视频镜头设计明确起止点、速度曲线与焦段配合的可执行运镜指令",
-    positiveTrigger: "需要电影级推拉摇移环绕或一镜到底运镜设计时触发",
-    systemPrompt:
-      "明确给出起幅构图 → 运动轨迹（Dolly/Orbital/Crane/Handheld）→ 速度节奏 → 落幅焦点，避免模型产生画面畸变。",
+    description: "依据情绪匹配六维机位与明确起止点、秒数速度与焦段配合的可执行单运镜指令",
+    positiveTrigger: "需要电影级推拉摇移环绕、情绪机位匹配或避免 AI 飘移糊片的运镜设计时触发",
+    systemPrompt: [
+      "明确给出起幅构图 → 单一运动轨迹（固定/推/拉/摇/移/跟/升/环绕/手持/变焦/推轨变焦）→ 具体秒数速度 → 明确落幅终点，严禁多运动叠加导致画面糊掉；要静止必须明写「相机完全固定在三脚架上，画面无位移」，机位优先锚定实体表面。",
+      "机位与运动禁配：低仰忌向下拉、高俯忌向上摇、正俯扣忌大幅横移、过肩忌大范围环绕、第一人称忌平滑轨道、9:16 竖屏忌横移与左右摇。",
+      CAMERA_SIX_DIMENSIONS_GUIDE,
+      VIDEO_NINE_PART_PROMPT_FORMULA,
+    ].join("\n\n"),
     recommendedNodeTypes: ["director", "video"],
   },
   {
@@ -155,11 +179,14 @@ export const OFFICIAL_SKILLS: SkillDefinition[] = [
     category: "通用创作",
     source: "official",
     usageCount: 0,
-    description: "当出图或视频效果不理想时定位根因，给出「下一次只改一处」的精准修正方案",
-    positiveTrigger: "用户反馈画面畸变、构图不对、质感偏差或主体走样时触发",
-    costGuardrail: "只输出根因定位与单变量修改方案，不擅自触发重新生成",
-    systemPrompt:
-      "从「主体锚定 / 空间关系 / 光影冲突 / 提示词过载」四个维度诊断问题，并给出仅调整 1 个核心变量的最小修改方案。",
+    description: "当出图或视频效果不理想、像模板或画面太平时定位根因，给出「锁定保留 + 只改一处」的精准修正方案",
+    positiveTrigger: "用户反馈画面畸变、构图太平、模板感强、不够高级/惊艳、运镜漂移或主体走样时触发",
+    costGuardrail: "只输出根因定位与单变量修改方案，明确列明改动点与保留点，不擅自触发重新生成",
+    systemPrompt: [
+      "先从「主体锚定 / 空间关系 / 光影冲突 / 提示词过载」定位底层问题；若为视频太平或运镜失败走「视频四查诊断」；若为审美精修反馈（像模板/不够高级/不够惊艳/不够多样/打磨没区别）走「7 类反馈诊断表」。每次仅输出锁定保留项与最小单变量改动方案。",
+      VIDEO_PROMPT_DIAGNOSIS_RULES,
+      AESTHETIC_REFINEMENT_RULES,
+    ].join("\n\n"),
     recommendedNodeTypes: ["text"],
   },
   {
@@ -219,10 +246,12 @@ export const OFFICIAL_SKILLS: SkillDefinition[] = [
     category: "通用创作",
     source: "official",
     usageCount: 0,
-    description: "围绕单一商品或主题发散 3-5 个差异化视觉世界观与创意切角",
-    positiveTrigger: "创意初期缺乏方向、需要多套风格提案对比时触发",
-    systemPrompt:
-      "输出 4 组截然不同的视觉方向（如极简工业风、自然有机光感、超现实微缩场景、复古胶片叙事），每组附配色与核心画面构思。",
+    description: "围绕单一商品或主题发散 3 组构图、字体与材质完全拉开差异的去模板化视觉方向",
+    positiveTrigger: "创意初期缺乏方向、需要多套真正有剪影区分度的风格提案对比时触发",
+    systemPrompt: [
+      "输出 3 组截然不同的视觉方向，每组按「用途→焦点→构图→字形→配色→材质→与另一稿的差异」落定，保证去色缩成小图后剪影完全不同，严禁同一版式换色凑数。",
+      AESTHETIC_DIRECTIONS_RULES,
+    ].join("\n\n"),
     recommendedNodeTypes: ["text", "image"],
   },
   {
@@ -268,10 +297,12 @@ export const OFFICIAL_SKILLS: SkillDefinition[] = [
     category: "平面设计",
     source: "official",
     usageCount: 0,
-    description: "参考风格版式做新海报，或在既有海报上精准只改一处（文案/位置/局部）",
-    positiveTrigger: "需要局部精修既有海报或按版式骨架替换主视觉时触发",
-    systemPrompt:
-      "明确声明「锁定不变区域」与「唯一修改目标」，防止重绘时破坏原有排版层级与光影一致性。",
+    description: "参考风格版式做新海报，或在既有定稿上精准只改一处（文案/主视觉/局部）并锁死已确认部分",
+    positiveTrigger: "需要局部精修既有海报、处理甲方“不够高级/像模板”反馈或按版式骨架替换主视觉时触发",
+    systemPrompt: [
+      "以用户选定版本为基准，明确声明「锁定不变区域（已确认人物/文案/配色/主体轮廓）」与「唯一修改目标」，防止重绘破坏原有排版层级与光影一致性；若涉及精确品牌文字，采用无字底图 + 编辑台矢量文字层。",
+      AESTHETIC_REFINEMENT_RULES,
+    ].join("\n\n"),
     recommendedNodeTypes: ["upload", "image-editor", "image"],
   },
   {
@@ -306,11 +337,13 @@ export const OFFICIAL_SKILLS: SkillDefinition[] = [
     category: "专业运镜",
     source: "official",
     usageCount: 0,
-    description: "为单段商品展示视频匹配最稳妥的镜头运动并明确起止画面",
-    positiveTrigger: "单镜头产品动态展示需要设计运镜时触发",
+    description: "为单段商品展示视频匹配最稳妥的单一镜头运动，写清机位锚点、秒数速度与终点画面",
+    positiveTrigger: "单镜头产品动态展示需要设计稳妥运镜、避免畸变与漂移时触发",
     negativeTrigger: "用户已明确指定具体运镜方式时直接执行不改写",
-    systemPrompt:
-      "结合商品体积与材质亮点，推荐微距缓推、30° 弧线环绕或俯拍横移中的一种，并写清首帧锚点与尾帧落点。",
+    systemPrompt: [
+      "结合商品体积与材质亮点，从「5秒微距缓推 / 90°缓慢环绕 / 俯拍正扣旋转 / 相机固定三脚架」中仅选 1 种，严格写清机位实物锚点、具体秒数速度与终点落幅（严禁叠加多种运镜）；9:16 竖屏优先沿镜头轴推拉或升降，避开大幅横移。",
+      VIDEO_NINE_PART_PROMPT_FORMULA,
+    ].join("\n\n"),
     recommendedNodeTypes: ["image", "video"],
   },
   {
@@ -351,5 +384,6 @@ export const OFFICIAL_SKILLS: SkillDefinition[] = [
       "锁定角色外貌特征，设计 4-6 组夸张易读的表情动作与短句配文，适配社交聊天与评论区传播。",
     recommendedNodeTypes: ["upload", "image"],
   },
+  ...DIRECTOR_AND_AESTHETIC_SKILLS,
   ...DESIGN_WORKFLOWS,
 ];

@@ -61,37 +61,88 @@ function pickCompatibleModel(
   return configuredModel;
 }
 
+function describeCameraAngle(azimuth?: unknown, elevation?: unknown): string[] {
+  const cues: string[] = [];
+  if (typeof elevation === "number" && Number.isFinite(elevation)) {
+    if (elevation <= -15) cues.push("低角度仰拍");
+    else if (elevation <= -8) cues.push("略低平视");
+    else if (elevation >= 20) cues.push("高角度俯拍");
+    else if (elevation >= 8) cues.push("略高俯视");
+    else cues.push("平视");
+  }
+  if (typeof azimuth === "number" && Number.isFinite(azimuth)) {
+    const absAz = Math.abs(azimuth);
+    if (absAz <= 18) cues.push("正面朝向");
+    else if (absAz <= 65) cues.push("四分之三侧朝向");
+    else if (absAz <= 125) cues.push("侧面朝向");
+    else cues.push("背面朝向");
+  }
+  return cues;
+}
+
+function normalizeCameraMotion(motion: string): string {
+  const trimmed = motion.trim();
+  if (!trimmed || trimmed === "自然运镜") return "";
+  if (trimmed.includes("静帧") || trimmed.includes("固定三脚架")) {
+    return "相机完全固定在三脚架上，画面无位移";
+  }
+  return trimmed;
+}
+
 function enrichPromptWithMeta(basePrompt: string, extraMeta?: Record<string, unknown>): string {
   if (!extraMeta) return basePrompt;
-  const parts: string[] = [basePrompt];
-  if (typeof extraMeta.cameraBody === "string" && extraMeta.cameraBody) {
-    parts.push(`摄影机：${extraMeta.cameraBody}`);
-  }
-  if (typeof extraMeta.lens === "string" && extraMeta.lens && extraMeta.lens !== "不指定") {
-    parts.push(`镜头：${extraMeta.lens}`);
+  // Place camera/framing/lens cues ahead of the subject prompt (镜头句前置).
+  const leadCameraParts: string[] = describeCameraAngle(
+    extraMeta.cameraAzimuth,
+    extraMeta.cameraElevation
+  );
+  const lensValue =
+    typeof extraMeta.lens === "string" && extraMeta.lens && extraMeta.lens !== "不指定"
+      ? extraMeta.lens
+      : typeof extraMeta.focalLength === "string" && extraMeta.focalLength
+        ? extraMeta.focalLength
+        : "";
+  if (lensValue) {
+    leadCameraParts.push(`镜头 ${lensValue}`);
   }
   if (typeof extraMeta.aperture === "string" && extraMeta.aperture && extraMeta.aperture !== "不指定") {
-    parts.push(`光圈：${extraMeta.aperture}`);
+    leadCameraParts.push(`光圈 ${extraMeta.aperture}`);
+  }
+  if (typeof extraMeta.cameraBody === "string" && extraMeta.cameraBody) {
+    leadCameraParts.push(`摄影机 ${extraMeta.cameraBody}`);
+  }
+
+  const trailingParts: string[] = [];
+  if (typeof extraMeta.cameraMotion === "string" && extraMeta.cameraMotion) {
+    const motionCue = normalizeCameraMotion(extraMeta.cameraMotion);
+    if (motionCue) {
+      trailingParts.push(`运镜：${motionCue}`);
+    }
   }
   if (typeof extraMeta.lutPreset === "string" && extraMeta.lutPreset) {
-    parts.push(`电影调色：${extraMeta.lutPreset}`);
+    trailingParts.push(`电影调色：${extraMeta.lutPreset}`);
   }
   if (typeof extraMeta.regionMode === "string" && extraMeta.regionMode) {
-    parts.push(`局部编辑模式：${extraMeta.regionMode}`);
+    trailingParts.push(`局部编辑模式：${extraMeta.regionMode}`);
   }
   if (typeof extraMeta.platform === "string" && extraMeta.platform) {
-    parts.push(`平台规范：${extraMeta.platform}`);
+    trailingParts.push(`平台规范：${extraMeta.platform}`);
   }
   if (typeof extraMeta.copyLanguage === "string" && extraMeta.copyLanguage) {
-    parts.push(`画面语言：${extraMeta.copyLanguage}`);
-  }
-  if (typeof extraMeta.cameraMotion === "string" && extraMeta.cameraMotion) {
-    parts.push(`运镜：${extraMeta.cameraMotion}`);
+    trailingParts.push(`画面语言：${extraMeta.copyLanguage}`);
   }
   if (typeof extraMeta.voicePersona === "string" && extraMeta.voicePersona) {
-    parts.push(`音色：${extraMeta.voicePersona}`);
+    trailingParts.push(`音色：${extraMeta.voicePersona}`);
   }
-  return parts.join(" · ").slice(0, 4000);
+
+  if (leadCameraParts.length === 0 && trailingParts.length === 0) {
+    return basePrompt;
+  }
+  const core =
+    leadCameraParts.length > 0
+      ? `${leadCameraParts.join("，")}；${basePrompt}`
+      : basePrompt;
+  return (trailingParts.length > 0 ? `${core} · ${trailingParts.join(" · ")}` : core).slice(0, 4000);
 }
 
 async function studioReference(url?: string) {
