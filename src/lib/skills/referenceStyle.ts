@@ -210,7 +210,7 @@ export async function analyzeReferences(references: Reference[]) {
 }
 export type ReferenceAnalysis = Awaited<ReturnType<typeof analyzeReferences>>;
 
-export async function visionThumbnail(reference: Reference) {
+export async function visionThumbnail(reference: Pick<Reference, "url">) {
   const image = await loadImage(reference.url);
   const canvas = scaledCanvas(
     image,

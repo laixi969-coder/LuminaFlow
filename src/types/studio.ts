@@ -68,6 +68,8 @@ export interface SkillDefinition {
   systemPrompt: string;
   recommendedNodeTypes: CanvasNodeType[];
   workflow?: SkillWorkflow;
+  /** Return a single written deliverable, optionally grounded in a selected reference image. */
+  responseMode?: "visual-text";
   styleProfile?: StyleProfile;
   /** Original reference set in this browser's asset library, in selection order. */
   exampleAssetIds?: string[];
@@ -109,6 +111,7 @@ export interface StudioNodeData extends Record<string, unknown> {
   nodeType: CanvasNodeType;
   prompt?: string;
   remake?: boolean;
+  textSkillId?: string;
   remakeShot?: number;
   remakeStyleImage?: string;
   remakeNarration?: boolean;

@@ -209,13 +209,14 @@ export function skillGraph(
         y: 100 + row * 460,
       },
       data: {
+        ...(skill.responseMode === "visual-text" && i > 0 && { textSkillId: skill.id }),
         nodeType: entry.nodeType,
         label: entry.label,
         prompt: entry.prompt,
         content: entry.content,
         aspectRatio: entry.aspectRatio,
         status:
-          entry.nodeType === "text" || entry.nodeType === "script"
+          (entry.nodeType === "text" && !(skill.responseMode === "visual-text" && i > 0)) || entry.nodeType === "script"
             ? "done"
             : "idle",
       },
@@ -223,7 +224,7 @@ export function skillGraph(
     if (entry.fromIndex !== undefined) link(ids[entry.fromIndex], ids[i]);
     if (
       referenceId &&
-      (i === 0 ||
+      (i === 0 || skill.responseMode === "visual-text" ||
         entry.nodeType === "image" ||
         (entry.nodeType === "video" && entry.fromIndex === 0))
     )
@@ -373,6 +374,12 @@ export function readCustomSkill(input: unknown): CustomSkillInput {
       deliverables,
     };
   }
+  if (input.responseMode !== undefined) {
+    const outputs = output.workflow?.deliverables;
+    if (input.responseMode !== "visual-text" || outputs?.length !== 1 || outputs[0].nodeType !== "text")
+      throw new Error("看图文字技能需要一项文字交付物");
+    output.responseMode = input.responseMode;
+  }
   if (input.styleProfile !== undefined)
     output.styleProfile = readStyleProfile(input.styleProfile);
   return output;
@@ -404,6 +411,7 @@ export function skillFile(skill: CustomSkillInput) {
         costGuardrail,
         systemPrompt,
         recommendedNodeTypes,
+        responseMode: skill.responseMode,
         workflow,
         styleProfile,
       },

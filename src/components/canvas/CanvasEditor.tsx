@@ -66,6 +66,7 @@ import { MediaPickerModal } from "@/components/modals/MediaPickerModal";
 import { prepareRemake } from "@/lib/remake/recipe";
 import { runRemake } from "@/lib/remake/run";
 import { TEMPLATES } from "@/data/templates";
+import { visionThumbnail } from "@/lib/skills/referenceStyle";
 import { searchSkills, skillExample, slashQuery } from "@/lib/skills/workflow";
 import type {
   CanvasNodeType,
@@ -354,10 +355,19 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
       try {
         const nt = targetNode.data.nodeType;
         if (nt === "text" || nt === "script" || nt === "audio") {
+          const textSkill = targetNode.data.textSkillId
+            ? useStudioStore.getState().getAllSkills().find(s => s.id === targetNode.data.textSkillId)
+            : undefined;
+          if (targetNode.data.textSkillId && textSkill?.responseMode !== "visual-text") {
+            throw new Error("原文字技能已变更或删除，请在技能工作台重新选择。");
+          }
+          const referenceImage = textSkill && upstreamImage ? await visionThumbnail({ url: upstreamImage }) : undefined;
           const res = await fetch("/api/agent", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
+              skill: textSkill,
+              referenceImage,
               prompt: `${targetNode.data.content || targetNode.data.label}${
                 upstreamText ? `（上游参考：${upstreamText}）` : ""
               }`,
@@ -368,8 +378,15 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
           });
           const data = await res.json();
           if (!res.ok) throw new Error(data.error || "文字节点运行失败");
+          if (textSkill && data.providerMode === "demo") {
+            updateNodeData(projectId, nodeId, {
+              status: "idle",
+              outputNote: "当前为本地预览。配置对话模型后可生成文字成稿，看图时请选择支持图片的模型。",
+            });
+            return;
+          }
           updateNodeData(projectId, nodeId, {
-            content: data.reply || targetNode.data.content,
+            content: textSkill ? data.plannedNodes[1].content : data.reply || targetNode.data.content,
             status: "done",
             outputNote: undefined,
           });
@@ -705,6 +722,10 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
     });
 
     try {
+      const referenceUrl = requestedReferences[0]?.data.outputUrl ?? savedExample?.url;
+      const referenceImage = activeSkill?.responseMode === "visual-text" && referenceUrl
+        ? await visionThumbnail({ url: referenceUrl })
+        : undefined;
       const res = await fetch("/api/agent", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -712,6 +733,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
         body: JSON.stringify({
           prompt: text,
           skill: activeSkill,
+          referenceImage,
           referenceName: requestedReferences[0]?.data.label ?? savedExample?.name,
           preference: useStudioStore.getState().designPreference,
           brandKit: activeBrandKit,
@@ -772,6 +794,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
             },
             {
               label: p.label,
+              ...(activeSkill?.responseMode === "visual-text" && p.label === activeSkill.workflow?.deliverables[0].name && { textSkillId: activeSkill.id }),
               content: p.content,
               prompt: p.prompt,
               aspectRatio: p.aspectRatio,
@@ -782,6 +805,10 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
           createdIds.push(added.id);
           const parent = p.fromIndex !== undefined ? createdIds[p.fromIndex] : p.connectToPrev === false ? null : prevId;
           if (parent) newEdges.push({id:"e-"+parent+"-"+added.id,source:parent,target:added.id,animated:true});
+          if (activeSkill?.responseMode === "visual-text" && p.label === activeSkill.workflow?.deliverables[0].name) {
+            const ref = visualReferences[0];
+            if (ref && ref.id !== parent) newEdges.push({id:"e-"+ref.id+"-"+added.id,source:ref.id,target:added.id,animated:true});
+          }
           if (p.nodeType === "image" || (p.nodeType === "video" && !p.fromIndex)) {
             for (const ref of visualReferences) {
               if (ref.id !== parent) newEdges.push({id:"e-"+ref.id+"-"+added.id,source:ref.id,target:added.id,animated:true});
