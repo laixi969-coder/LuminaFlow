@@ -239,7 +239,7 @@ function normalizeKlingImageInput(imageInput: string): string {
   return imageInput.replace(/^data:image\/[^;]+(?:;[^;,]+)*;base64,/i, "").trim();
 }
 
-export async function referenceBlob(url: string): Promise<Blob> {
+export async function referenceBlob(url: string, options: SafeUrlOptions = {}): Promise<Blob> {
   const maxBytes = 9 * 1024 * 1024;
   const imageType = /^image\/(png|jpeg|webp)$/;
   if (url.startsWith("data:")) {
@@ -247,7 +247,7 @@ export async function referenceBlob(url: string): Promise<Blob> {
     if (!match || match[2].length > maxBytes * 4 / 3) throw new Error("参考图需要 9 MB 以内的 PNG、JPEG 或 WebP");
     return new Blob([new Uint8Array(Buffer.from(match[2], "base64"))], { type: match[1] });
   }
-  const response = await fetchWithTimeout(url, {}, 30000, { maxResponseBytes: maxBytes });
+  const response = await fetchWithTimeout(url, {}, 30000, { ...options, maxResponseBytes: maxBytes });
   const blob = await response.blob();
   if (!response.ok || !imageType.test(blob.type)) throw new Error("无法读取参考图，请上传 PNG、JPEG 或 WebP");
   return blob;
@@ -260,6 +260,8 @@ function mapAspectToDimensions(aspectRatio: string): {
   openaiSize: string;
 } {
   switch (aspectRatio) {
+    case "4:3":
+      return { width: 1152, height: 864, falSize: "landscape_4_3", openaiSize: "1536x1024" };
     case "16:9":
       return { width: 1344, height: 768, falSize: "landscape_16_9", openaiSize: "1536x1024" };
     case "9:16":
@@ -881,8 +883,15 @@ export async function runComfyUIAdapter(params: {
   if (params.referenceImageUrl) {
     const loaders = Object.values(graph).filter(n => n.class_type === "LoadImage" && n.inputs);
     const loader = loaders.find(n => n.inputs?.image === "{{REFERENCE_IMAGE}}") ?? (loaders.length === 1 ? loaders[0] : undefined);
-    if (!loader?.inputs) throw new Error("同款需要连接到生成节点的 LoadImage。多个 LoadImage 时，请将商品输入的 image 设为 {{REFERENCE_IMAGE}}。");
-    const blob = await referenceBlob(params.referenceImageUrl);
+    if (!loader?.inputs) throw new Error("参考图需要连接到生成节点的 LoadImage。多个 LoadImage 时，请将参考图输入的 image 设为 {{REFERENCE_IMAGE}}。");
+    const reference = params.referenceImageUrl;
+    const view = new URL(base + "/view");
+    // A previous local output can be read through this ComfyUI instance's view endpoint.
+    const source = URL.canParse(reference) && !reference.startsWith("data:") ? new URL(reference) : undefined;
+    const viewOptions = source?.origin === view.origin && source.pathname === view.pathname
+      ? { ...comfySafeOpts, expectedPath: view.pathname, expectedSearch: source.search }
+      : undefined;
+    const blob = await referenceBlob(reference, viewOptions);
     const fileName = "remake-" + crypto.randomUUID() + "." + blob.type.split("/")[1];
     const upload = new FormData();
     upload.append("image", blob, fileName);

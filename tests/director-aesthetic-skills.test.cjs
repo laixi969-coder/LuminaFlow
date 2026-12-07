@@ -6,7 +6,7 @@ const { MockAgent } = require("undici");
 
 const load = createJiti(__filename, { alias: { "@": path.resolve(__dirname, "../src") } });
 const { OFFICIAL_SKILLS } = load("@/data/skills");
-const { readCustomSkill, readSkillFile, skillFile, planSkill } = load("@/lib/skills/workflow");
+const { readCustomSkill, readSkillFile, skillFile, planSkill, skillGraph } = load("@/lib/skills/workflow");
 const { publicConnection } = load("@/lib/providers/addresses");
 const route = (name) => load("@/app/api/" + name + "/route");
 
@@ -66,6 +66,25 @@ test("upgraded official skills incorporate camera, continuity, and aesthetic ref
   assert.match(byId("brand-key-visual").systemPrompt, /接触影/);
 });
 
+test("casting carries the generated face sheet into staging and the staged frame into motion", () => {
+  const skill = OFFICIAL_SKILLS.find(s => s.id === "stage-ensemble");
+  const imported = { ...readSkillFile(skillFile(skill)), source: "custom" };
+  const brief = { subject: "三人舞台", details: "排练换位", reference: { name: "造型参考", url: "/outfit.png" } };
+  for (const version of [skill, imported]) {
+    const { nodes, edges } = skillGraph(version, brief);
+    const cast = nodes.find(n => n.data.label === "选角面部样张");
+    const stage = nodes.find(n => n.data.label === "舞台站位首帧");
+    const rehearsal = nodes.find(n => n.data.nodeType === "video");
+    const inputs = node => edges.filter(e => e.target === node.id).map(e => e.source);
+    assert.ok(inputs(cast).includes(nodes.find(n => n.data.nodeType === "upload").id));
+    assert.deepEqual(inputs(stage), [cast.id]);
+    assert.deepEqual(inputs(rehearsal), [stage.id]);
+  }
+  const data = JSON.parse(skillFile(skill)).skill;
+  data.workflow.deliverables[0].usePreviousImage = true;
+  assert.throws(() => readCustomSkill(data), /上游图像/);
+});
+
 test("generate API prepends camera angle and lens cues ahead of subject prompt", async () => {
   const apiConfig = {
     videoProtocol: "custom-http",
@@ -114,4 +133,22 @@ test("rewrite-prompt applies camera-first vertical formula for video and directo
   assert.ok(data.rewritten.startsWith("9:16"));
   assert.match(data.rewritten, /三脚架/);
   assert.match(data.rewritten, /女孩独自站在雨夜车站/);
+});
+
+test("live casting uses the workflow's keyframes even when the model connects everything to the brief", async () => {
+  const skill = OFFICIAL_SKILLS.find(s => s.id === "stage-ensemble");
+  const nodes = planSkill(skill, { subject: "合演", details: "轮流换位" });
+  const plannedNodes = nodes.map(node => ({ ...node, fromIndex: 0 }));
+  // The provider returned the correct deliverables in a different order.
+  [plannedNodes[1], plannedNodes[3]] = [plannedNodes[3], plannedNodes[1]];
+  publicNet.get("https://model.example").intercept({ path: "/v1/chat/completions", method: "POST" })
+    .reply(200, { choices: [{ message: { content: JSON.stringify({ plannedNodes }) } }] });
+  const result = await route("agent").POST(json("agent", {
+    prompt: "合演", skill: { id: skill.id },
+    apiConfig: { llmBaseUrl: "https://model.example/v1", llmApiKey: "fixture" },
+  }));
+  assert.equal(result.status, 200);
+  const actual = (await result.json()).plannedNodes;
+  assert.deepEqual(actual.map(n => [n.label, n.fromIndex]), nodes.map(n => [n.label, n.fromIndex]));
+  publicNet.assertNoPendingInterceptors();
 });

@@ -44,6 +44,7 @@ export interface SkillDeliverable {
   nodeType: "text" | "image" | "video" | "script";
   instruction: string;
   aspectRatio?: string;
+  usePreviousImage?: boolean;
 }
 
 export interface SkillWorkflow {

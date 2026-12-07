@@ -151,7 +151,7 @@ export function planSkill(
       nodeType: output.nodeType,
       label: output.name,
       aspectRatio: output.aspectRatio,
-      fromIndex: output.nodeType === "video" ? keyframe : 0,
+      fromIndex: output.nodeType === "video" || output.usePreviousImage ? keyframe : 0,
       ...(output.nodeType === "image" || output.nodeType === "video"
         ? { prompt: directions }
         : { content: directions }),
@@ -225,8 +225,7 @@ export function skillGraph(
     if (
       referenceId &&
       (i === 0 || skill.responseMode === "visual-text" ||
-        entry.nodeType === "image" ||
-        (entry.nodeType === "video" && entry.fromIndex === 0))
+        ((entry.nodeType === "image" || entry.nodeType === "video") && entry.fromIndex === 0))
     )
       link(referenceId, ids[i]);
   });
@@ -348,12 +347,18 @@ export function readCustomSkill(input: unknown): CustomSkillInput {
       w.deliverables.length > 16
     )
       throw new Error("工作流缺少有效交付物");
+    let hasImage = false;
     const deliverables = w.deliverables.map((d): SkillDeliverable => {
       if (
         !isObject(d) ||
         !["text", "image", "video", "script"].includes(String(d.nodeType))
       )
         throw new Error("交付物类型无效");
+      if (d.usePreviousImage !== undefined && typeof d.usePreviousImage !== "boolean")
+        throw new Error("上游图像设置无效");
+      if (d.usePreviousImage && (!hasImage || d.nodeType !== "image"))
+        throw new Error("此图像交付物需要先有一张上游图像");
+      if (d.nodeType === "image") hasImage = true;
       if (
         d.aspectRatio &&
         !["1:1", "3:4", "9:16", "16:9", "4:3"].includes(String(d.aspectRatio))
@@ -364,6 +369,7 @@ export function readCustomSkill(input: unknown): CustomSkillInput {
         nodeType: d.nodeType as SkillDeliverable["nodeType"],
         instruction: str(d.instruction, 60000),
         aspectRatio: d.aspectRatio as string | undefined,
+        ...(d.usePreviousImage ? { usePreviousImage: true } : {}),
       };
     });
     output.workflow = {

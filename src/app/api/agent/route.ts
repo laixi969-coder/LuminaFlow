@@ -119,7 +119,10 @@ export async function POST(req: Request) {
           ? `【激活技能：${skill.styleProfile ? "参考图风格" : skill.name}】\n规则：${instructions}\n成本护栏：${skill.costGuardrail || "无"}`
           : "",
         brandInstruction,
-        skill?.workflow && "按技能的交付物逐项创建节点并保留画幅。简报为第 0 个节点。并列交付物用 fromIndex 指向简报，视频指向对应关键帧。fromIndex 从 0 起，只能引用已列出的节点。",
+        skill?.workflow && "按技能的交付物逐项创建节点，逐字沿用交付物名称并保留画幅。简报为第 0 个节点。并列交付物用 fromIndex 指向简报，视频指向对应关键帧。fromIndex 从 0 起，只能引用已列出的节点。",
+        skill?.workflow && skill.workflow.deliverables.map(d =>
+          [d.name, d.nodeType, d.aspectRatio, d.usePreviousImage && "fromIndex 指向前一张图像交付物", d.instruction].filter(Boolean).join(" · ")
+        ).join("\n"),
         skill?.styleProfile && "媒体节点的提示词写本次主题、文案和动作，完整风格规则将由工作台自动附加。",
         `请严格输出 JSON（不要用 markdown 代码块包裹）：
 {
@@ -181,7 +184,23 @@ export async function POST(req: Request) {
       try {
         const cleaned = rawContent.replace(/^```json\s*/i, "").replace(/```\s*$/, "").trim();
         const parsed = JSON.parse(cleaned);
-        const plannedNodes = readPlan(parsed.plannedNodes);
+        const generatedNodes = readPlan(parsed.plannedNodes);
+        let plannedNodes = generatedNodes;
+        if (skill?.workflow?.deliverables.some(output => output.usePreviousImage)) {
+          const recipe = planSkill(skill, { subject: prompt, details: "", brand: brandKit, preference });
+          const remaining = generatedNodes.slice(1);
+          plannedNodes = [];
+          for (const [index, entry] of recipe.entries()) {
+            const match = remaining.findIndex(n => n.nodeType === entry.nodeType && n.label === entry.label);
+            const generated = index === 0 ? generatedNodes[0] : match < 0 ? undefined : remaining.splice(match, 1)[0];
+            if (generatedNodes.length !== recipe.length || generated?.nodeType !== entry.nodeType)
+              return NextResponse.json({ error: "模型返回的交付物与技能清单不符，请重新编排。" }, { status: 502 });
+            plannedNodes.push({
+              ...generated, label: entry.label, fromIndex: entry.fromIndex,
+              connectToPrev: entry.connectToPrev, aspectRatio: entry.aspectRatio ?? generated.aspectRatio,
+            });
+          }
+        }
         if (skill?.styleProfile) {
           for (const node of plannedNodes) {
             if (node.nodeType === "image" || node.nodeType === "video") {

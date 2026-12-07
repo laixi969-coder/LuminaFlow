@@ -1,5 +1,7 @@
 import type { SkillCategory, SkillDefinition } from "@/types/studio";
 import { DESIGN_WORKFLOWS } from "./designWorkflows";
+import { SCENE_WORKFLOWS } from "./sceneWorkflows";
+import { copy, image, video } from "./workflowRecipe";
 import {
   AESTHETIC_DIRECTIONS_RULES,
   AESTHETIC_POSTER_3D_RULES,
@@ -73,8 +75,22 @@ export const OFFICIAL_SKILLS: SkillDefinition[] = [
       "整支片必须设计情绪变化（收紧或松开），相邻两镜切换景别或角度，9:16 竖屏严格采用原生构图与上下安全区。",
       VIDEO_CONTINUITY_AND_VERTICAL_RULES,
       VIDEO_NINE_PART_PROMPT_FORMULA,
+      "将口播按自然语速试读，标出换气和强调词。每段标明实拍、录屏、生成镜头或后期图文，中段用同条件的前后对照展示可验证的变化。",
+      "把现场对白和画外音分别交接，按镜号列出首帧资产、字幕原句、声音入点和动效位置。",
     ].join("\n\n"),
     recommendedNodeTypes: ["script", "image", "video", "audio"],
+    workflow: {
+      inputLabel: "受众、核心主张、可展示的证据与片长",
+      inputHint: "给出商品或剧情设想、口播原句、实际可用的录屏或照片，注明平台和行动目标。",
+      steps: ["用开场画面提出问题，中段用同条件对照解释变化，结尾给出下一步", "试读口播，为动作和停顿留足时长", "逐镜分配实拍、录屏、生成和后期工作，标出所需资产"],
+      deliverables: [
+        { name: "口播分镜表", nodeType: "script", instruction: "按时长分镜，写每镜的情绪、景别与机位、唯一运镜及终点、屏幕证据、台词原句、换气和制作方式。" },
+        image("演示段首帧", "选能交代核心变化的演示镜头，锁定主体、道具起始状态和竖屏字幕安全区。", "9:16"),
+        video("演示段样片", "从首帧开始，只完成这段可验证的动作，按当前镜头时长安排一次运镜与终点。", "9:16"),
+        copy("声音与后期交接单", "按镜号写明画内对白、画外音、字幕原句、声音入点及需后期补入的录屏或图形。"),
+      ],
+      checks: ["口播试读时长与镜头时长匹配", "每项主张有对应画面或待补证据", "镜号、首帧和后期任务能对齐"],
+    },
   },
   {
     id: "prompt-polish",
@@ -142,8 +158,19 @@ export const OFFICIAL_SKILLS: SkillDefinition[] = [
     positiveTrigger: "有人物出镜且需要精准传达情绪张力时触发",
     negativeTrigger: "纯静物商品拍摄、无人物出镜时不用",
     systemPrompt:
-      "禁止仅写「开心/惊讶/高级」，将其拆解为眼角肌肉、嘴角弧度、视线方向、肩颈姿态与手部微动作描述。",
+      "把情绪写成一次反应的先后顺序：人物先看见或听见什么，呼吸如何停住，哪处肌肉绷紧，手上的动作何时恢复。台词保留原句，给出说话对象、语速、重音和停顿。画外音单列。",
     recommendedNodeTypes: ["text", "image", "video"],
+    workflow: {
+      inputLabel: "触发反应的事件、人物关系与台词",
+      inputHint: "例如角色认出信封上的笔迹，想问来处，又把话咽回去。有原句请逐字填写，无对白可只写动作。",
+      steps: ["找到触发情绪的声音、目光或物件", "分清察觉、克制和回应时的视线与身体变化", "有台词时把气口、重音和听者反应放在同一时间线上"],
+      deliverables: [
+        copy("表演与声线提示", "保留台词原句，写明对谁说、在哪个字前停顿、重音和句尾气息。无对白时只标呼吸与环境声。"),
+        image("人物反应首帧", "定格在人物刚察觉触发物的一刻，视线有具体落点，肩颈与手延续原动作。", "16:9"),
+        video("反应镜头样片", "从首帧开始先转移注意力，再让眼睑、下颌或手指中的一处出现反应。按简报安排说话与停顿，结束时留给听者反应。", "16:9"),
+      ],
+      checks: ["能读出反应的诱因和先后", "视线落点符合对手的位置", "台词用字、呼吸和口型归属明确"],
+    },
   },
   {
     id: "pro-camera-motion",
@@ -386,4 +413,5 @@ export const OFFICIAL_SKILLS: SkillDefinition[] = [
   },
   ...DIRECTOR_AND_AESTHETIC_SKILLS,
   ...DESIGN_WORKFLOWS,
+  ...SCENE_WORKFLOWS,
 ];

@@ -29,6 +29,7 @@ interface GenerateRequestBody {
   model?: string;
   count?: number;
   requireLive?: boolean;
+  requireReference?: boolean;
   referenceImageUrl?: string;
   styleReferenceUrl?: string;
   accentHex?: string;
@@ -172,6 +173,7 @@ export async function POST(req: Request) {
     const live = isVideoApp ? providers.video.isLive : providers.image.isLive;
     if (body.requireLive && !live) return NextResponse.json({error:"请先配置本次生成需要的模型通道"},{status:409});
     const referenceImageUrl = (live && await studioReference(body.referenceImageUrl)) || body.referenceImageUrl;
+    const requireReference = body.requireLive === true || body.requireReference === true;
     const styleReferenceUrl = live && !isVideoApp && body.styleReferenceUrl !== body.referenceImageUrl ? await studioReference(body.styleReferenceUrl) : undefined;
     let cleanPrompt = enrichPromptWithMeta(
       (prompt || `${appName} commercial studio visual`).trim(),
@@ -205,7 +207,7 @@ export async function POST(req: Request) {
           aspectRatio,
           referenceImageUrl,
           styleReferenceUrl,
-          requireReference: body.requireLive,
+          requireReference,
           count: liveCount,
         });
         return NextResponse.json(result);
@@ -244,7 +246,7 @@ export async function POST(req: Request) {
           kind: "image",
           baseUrl: providers.comfy.baseUrl,
           workflowJson: providers.comfy.workflowJson,
-          referenceImageUrl: body.requireLive ? referenceImageUrl : undefined,
+          referenceImageUrl: requireReference ? referenceImageUrl : undefined,
           prompt: cleanPrompt,
           aspectRatio,
         });
@@ -356,7 +358,7 @@ export async function POST(req: Request) {
           aspectRatio,
           duration,
           referenceImageUrl,
-          requireReference: body.requireLive,
+          requireReference,
         });
         return NextResponse.json(result);
       }
@@ -366,7 +368,7 @@ export async function POST(req: Request) {
           kind: "video",
           baseUrl: providers.comfy.baseUrl,
           workflowJson: providers.comfy.workflowJson,
-          referenceImageUrl: body.requireLive ? referenceImageUrl : undefined,
+          referenceImageUrl: requireReference ? referenceImageUrl : undefined,
           prompt: cleanPrompt,
           aspectRatio,
         });

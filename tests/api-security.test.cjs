@@ -220,3 +220,37 @@ test("ComfyUI checks expanded workflow size and preserves ordinary workflow subs
   assert.equal(submitted.prompt["1"].inputs.text, prompt);
   privateNet.assertNoPendingInterceptors();
 });
+
+test("a canvas ComfyUI job uses its previous output as the reference and submits 4:3 dimensions", async () => {
+  const base = "http://127.0.0.1:8188";
+  const comfy = privateNet.get(base);
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64");
+  const view = "/view?filename=cast.png&subfolder=&type=output";
+  comfy.intercept({ path: view }).reply(200, png, { headers: { "content-type": "image/png" } });
+  comfy.intercept({ path: "/upload/image", method: "POST" }).reply(200, { name: "cast-ref.png" });
+  let submitted;
+  comfy.intercept({ path: "/prompt", method: "POST" }).reply(async ({ body }) => {
+    submitted = (await new Response(body).json()).prompt;
+    return { statusCode: 200, data: { prompt_id: "stage-1" } };
+  });
+  comfy.intercept({ path: "/history/stage-1" }).reply(200, { "stage-1": {
+    status: { completed: true }, outputs: { "3": { images: [{ filename: "stage.png" }] } },
+  } });
+  comfy.intercept({ path: "/view?filename=stage.png&subfolder=&type=output" })
+    .reply(200, png, { headers: { "content-type": "image/png" } });
+  const workflow = {
+    "1": { class_type: "LoadImage", inputs: { image: "{{REFERENCE_IMAGE}}" } },
+    "2": { class_type: "ImageScale", inputs: { image: ["1", 0], width: "{{WIDTH}}", height: "{{HEIGHT}}" } },
+    "3": { class_type: "SaveImage", inputs: { images: ["2", 0] } },
+  };
+  const res = await route("generate").POST(json("generate", {
+    appSlug: "image-generate", prompt: "舞台站位", aspectRatio: "4:3",
+    referenceImageUrl: base + view, requireReference: true,
+    apiConfig: { imageProtocol: "comfyui", comfyWorkflowJson: JSON.stringify(workflow) },
+  }));
+  const result = await res.json();
+  assert.equal(result.status, "succeeded", result.error);
+  assert.equal(submitted["1"].inputs.image, "cast-ref.png");
+  assert.equal(Number(submitted["2"].inputs.width) * 3, Number(submitted["2"].inputs.height) * 4);
+  privateNet.assertNoPendingInterceptors();
+});

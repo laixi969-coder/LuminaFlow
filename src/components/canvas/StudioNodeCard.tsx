@@ -190,6 +190,7 @@ export function StudioNodeCard({ data, selected }: StudioNodeCardProps) {
         )}
 
         {(data.nodeType === "text" ||
+          (data.nodeType === "script" && typeof data.content === "string") ||
           data.nodeType === "audio" ||
           data.nodeType === "video-compose") && (
           <div className="space-y-2">
@@ -396,6 +397,7 @@ export function StudioNodeCard({ data, selected }: StudioNodeCardProps) {
               >
                 <option value="1:1">1:1</option>
                 <option value="3:4">3:4</option>
+                {data.nodeType === "image" && <option value="4:3">4:3</option>}
                 <option value="9:16">9:16</option>
                 <option value="16:9">16:9</option>
               </select>

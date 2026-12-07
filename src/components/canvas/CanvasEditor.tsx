@@ -385,8 +385,12 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
             });
             return;
           }
+          const script = nt === "script"
+            ? data.plannedNodes?.find((node: {nodeType: CanvasNodeType}) => node.nodeType === "script")
+            : undefined;
           updateNodeData(projectId, nodeId, {
-            content: textSkill ? data.plannedNodes[1].content : data.reply || targetNode.data.content,
+            ...(script?.shots?.length && { shots: script.shots }),
+            content: textSkill ? data.plannedNodes[1].content : script?.content || data.reply || targetNode.data.content,
             status: "done",
             outputNote: undefined,
           });
@@ -421,6 +425,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
             quality: targetNode.data.quality || "2K",
             duration: targetNode.data.duration || "5s",
             referenceImageUrl,
+            requireReference: Boolean(referenceImageUrl),
             accentHex: activeBrandKit?.secondaryColor || "#e5a03b",
             apiConfig,
           }),
@@ -798,7 +803,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
               content: p.content,
               prompt: p.prompt,
               aspectRatio: p.aspectRatio,
-              ...(p.shots ? { shots: p.shots } : {}),
+              ...(p.nodeType === "script" && { shots: p.shots ?? [] }),
               status: p.nodeType === "text" || p.nodeType === "script" ? "done" : "idle",
             }
           );
@@ -809,7 +814,8 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
             const ref = visualReferences[0];
             if (ref && ref.id !== parent) newEdges.push({id:"e-"+ref.id+"-"+added.id,source:ref.id,target:added.id,animated:true});
           }
-          if (p.nodeType === "image" || (p.nodeType === "video" && !p.fromIndex)) {
+          const parentIsImage = p.fromIndex !== undefined && planned[p.fromIndex]?.nodeType === "image";
+          if ((p.nodeType === "image" && !parentIsImage) || (p.nodeType === "video" && !p.fromIndex)) {
             for (const ref of visualReferences) {
               if (ref.id !== parent) newEdges.push({id:"e-"+ref.id+"-"+added.id,source:ref.id,target:added.id,animated:true});
             }

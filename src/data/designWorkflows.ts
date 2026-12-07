@@ -4,57 +4,7 @@ import type {
   SkillDeliverable,
 } from "@/types/studio";
 
-function image(
-  name: string,
-  instruction: string,
-  aspectRatio = "3:4",
-): SkillDeliverable {
-  return { name, instruction, nodeType: "image", aspectRatio };
-}
-
-function video(
-  name: string,
-  instruction: string,
-  aspectRatio = "9:16",
-): SkillDeliverable {
-  return { name, instruction, nodeType: "video", aspectRatio };
-}
-
-function copy(name: string, instruction: string): SkillDeliverable {
-  return { name, instruction, nodeType: "text" };
-}
-
-function recipe(
-  id: string,
-  name: string,
-  category: SkillCategory,
-  inputLabel: string,
-  inputHint: string,
-  steps: string[],
-  deliverables: SkillDeliverable[],
-  checks: string[],
-): SkillDefinition {
-  const description =
-    steps[0] + "，交付" + deliverables.map((d) => d.name).join("、") + "。";
-  return {
-    id,
-    name,
-    category,
-    source: "official",
-    usageCount: 0,
-    description,
-    positiveTrigger: inputLabel + "。" + inputHint,
-    systemPrompt: [
-      ...steps,
-      ...deliverables.map((d) => d.name + " · " + d.instruction),
-      ...checks,
-    ].join("\n"),
-    recommendedNodeTypes: [
-      ...new Set(["text" as const, ...deliverables.map((d) => d.nodeType)]),
-    ],
-    workflow: { inputLabel, inputHint, steps, deliverables, checks },
-  };
-}
+import { copy, image, recipe, video } from "./workflowRecipe";
 
 // Each menu entry owns a brief, a production sequence, independently editable outputs and review criteria.
 const editorial: SkillDefinition[] = [
@@ -1463,6 +1413,109 @@ const studioMethods = [
   ),
 ];
 
+const photographyAndPosters: SkillDefinition[] = [
+  recipe(
+    "scene-in-three-stills",
+    "三镜叙事组照",
+    "影视短片",
+    "同一场戏的地点、转折与余留的线索",
+    "例如末班渡船开走后，有人在检票口捡到一张未用的票。写清人物衣着、道具特征及主光方向，作为三张剧照的共同依据。",
+    [
+      "用远景讲清谁在什么地方等待，把空间留给随后要发生的动作",
+      "用第二张交代关系的变化，在第三张只留下观众能认出的后果",
+      "三张分别取景。锁定时间、服装、道具和光向，把关键动作留在可裁成 21:9 的中央宽幅区域",
+    ],
+    [
+      image("第一镜 · 地点", "只出一张远景剧照。让环境占主要面积，用门、站台或其他固定物标清人物和事件发生处的距离。", "16:9"),
+      image("第二镜 · 转折", "只出一张中近景剧照。从人物视线所在的一侧拍下简报中的关键动作，让手、道具或两人的距离表明发生了什么。", "16:9"),
+      image("第三镜 · 余迹", "只出一张收尾剧照。选取先前出现过的物件或人物离开后的一小处空间，用它的状态变化暗示事件的结果。", "16:9"),
+    ],
+    ["三张并排读得出同一件事的先后", "人物走向、主光和关键道具能跨镜对应", "每个文件各含一张无边框静帧"],
+  ),
+  recipe(
+    "story-moment-study",
+    "剧情定帧提案",
+    "影视短片",
+    "一句剧情或参考图，以及这一刻最值得看的细节",
+    "可以给一句动作描述，也可以附图说明要借用的光色、成像质感，或点名要保留的人物、位置与道具。",
+    [
+      "从剧情中选一个能同时暗示前因和后果的瞬间",
+      "将风格形容词换成可见的光源、明暗面积、对焦位置和背景层次",
+      "有参考图时先读出成像特点，按简报指定的范围保留人物、动作或构图",
+    ],
+    [
+      copy("单帧拍摄提示词", "写一段可独立使用的中文生图提示词，依次写取景位置、正在发生的动作、视线落点、主要光源和焦点。"),
+      image("剧情静帧", "只取事件中最有张力的一瞬。让明暗和视线指向同一细节，使用参考图时按指定范围借用色调与光质。若准备裁成 2.39:1，将脸、手和道具放进中央宽幅区域。", "16:9"),
+    ],
+    ["观众能指出本帧发生的动作", "焦点、光源和阴影相符", "拖影、眩光或颗粒有现场或参考图依据"],
+  ),
+  recipe(
+    "daylight-portrait-study",
+    "自然光人物抓拍",
+    "影像编辑",
+    "人物、正在做的事，以及希望改善的拍摄条件",
+    "修整生活照时上传原照并指出平光、杂乱背景或裁切问题。创作新人物时写明人物、地点和动作即可。",
+    [
+      "修原照先辨认人物、服装、姿势和场景中正在发生的事；原创样片先确定一个具体动作",
+      "选现场可成立的主光，让脸和手与背景分开，再按动作调整距离和取景边缘",
+      "保留皮肤明暗、细纹和衣料质地，在有实际光源或运动时才加入局部光斑或拖影",
+    ],
+    [
+      image("现场人像样片", "修原照时保留身份、年龄、体型、表情、服饰和原有动作，沿原场景的窗光或日光重建光比与景深。原创时围绕简报动作抓取一个自然瞬间，焦点靠近眼睛或正在操作的手。"),
+    ],
+    ["修整稿能与原照逐项核对人物和事件", "皮肤纹理可辨，手部动作合理", "光斑、投影与背景光方向一致"],
+  ),
+  recipe(
+    "story-led-key-art",
+    "片名与叙事主视觉",
+    "平面设计",
+    "电影片名、核心冲突与已确认的宣传文字",
+    "写下人物关系或一个关键物件。宣传语、日期和署名按实际需要提供，可附图说明想借用的明暗或空间感。",
+    [
+      "从剧情选一个能代表冲突的动作、物件或空间，决定观众先看到什么",
+      "为中文片名保留连续的明暗区域，把剧情线索放在相邻的视觉重心",
+      "在图片编辑台按排字说明添加独立文字图层，逐字校对后导出海报",
+    ],
+    [
+      image("电影海报底图", "生成无字竖版底图，围绕剧情中一个具体线索构图。悬疑可让证物局部入光，关系戏可用两人间的距离承担冲突。片名区保留均匀底色。", "9:16"),
+      copy("片名排字说明", "列出简报确认的片名和宣传文字原句。依底图留白给出片名位置、字号占画宽比例、字重与对齐线，未提供的署名和日期留空。"),
+    ],
+    ["底图单独看得出剧情线索", "片名放入预留区后仍能看清关键动作", "片名、日期和署名逐字对应简报"],
+  ),
+  recipe(
+    "ink-tile-edition",
+    "单墨方格版画",
+    "平面设计",
+    "要拆解的图像或主题，以及一种印刷墨色",
+    "例如用靛蓝表现港口的起重机、缆绳和浪。可指定四格；横版请将图像节点画幅设为 4:3。",
+    [
+      "从主题或参考图提取轮廓、负形和重复纹理，选一两个最容易认出的特征",
+      "将特征改写为粗细不同的实色块，让相邻格的疏密形成节奏",
+      "统一方格尺寸、间距和纸边，下方留一条安静的页脚",
+    ],
+    [
+      image("方格印样", "在一整张暖白纸上只用一种墨色。竖幅默认三列三行，横幅默认三列两行，指定四格时竖幅排成两列两行，横幅排成一行四格。各格是等大的正方形，图形由实地墨块和纸白构成，墨边仅有轻微渗化。页脚只放简报给定的短注。"),
+    ],
+    ["每格宽高相等且格间距一致", "缩小后仍能从至少一格辨认主题", "纸色与墨色足以区分图形和背景"],
+  ),
+  recipe(
+    "paper-margin-edition",
+    "纸页留白海报",
+    "平面设计",
+    "一句短句、一个物件或一段想留下的记忆",
+    "可以指定纸色、一个强调色和需要原样保留的短句，例如用一截橘红色票根表现散场后的剧院。",
+    [
+      "把抽象主题落到一件可描绘的小物，选取有辨识度的局部",
+      "在竖版纸面留出约四分之三空白，将小物和一处醒目的颜色放成一组",
+      "把短句靠近图像落点排成一个小字组，纸纤维和印痕按实物尺度处理",
+    ],
+    [
+      image("纸页海报", "正面平视一张铺满画框的旧纸。单个小物或剪影偏离中线，至少四分之三画面保留纸色。强调色集中在物件一处，有短句时用小号衬线字紧邻图像，四边保留呼吸空间。", "9:16"),
+    ],
+    ["缩略图上仍能一眼找到强调色", "纸纹未盖过物件轮廓", "画面中只出现简报指定的文字"],
+  ),
+];
+
 export const DESIGN_WORKFLOWS = [
   ...editorial,
   ...seasonal,
@@ -1470,4 +1523,5 @@ export const DESIGN_WORKFLOWS = [
   ...interfaces,
   ...films,
   ...studioMethods,
+  ...photographyAndPosters,
 ];
