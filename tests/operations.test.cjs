@@ -9,6 +9,7 @@ const load = require("jiti").createJiti(__filename, { alias: { "@": path.resolve
 const { database } = load("@/lib/operations/db");
 const { operationsReport } = load("@/lib/operations/report");
 const { importStatement, addRate } = load("@/lib/operations/billing");
+const { workspaceRef, updateManagement } = load("@/lib/operations/management");
 const { publicConnection, localConnection } = load("@/lib/providers/addresses");
 const route = (path) => load("@/app/api/" + path + "/route");
 const report = () => operationsReport(7);
@@ -167,7 +168,7 @@ test("poll completion is idempotent and cannot create extra submissions", async 
     meter.startModel();
     meter.bindJob(base, "fixture-key", "image", job);
     return Response.json({ ok: true });
-  })(req("generate", {}));
+  })(req("generate", {}, { "x-studio-team": "submission-team", "x-studio-project": "submission-project" }));
   process.env.IMAGE_PROTOCOL = "fal";
   process.env.IMAGE_API_KEY = "fixture-key";
   process.env.IMAGE_API_BASE_URL = base;
@@ -197,6 +198,14 @@ test("poll completion is idempotent and cannot create extra submissions", async 
   assert.equal(summary.models[0].calls, 1);
   assert.equal(summary.models[0].images, 2);
   assert.equal(summary.apis.find((x) => x.route === "/api/generate/poll").requests, 2);
+  assert.equal(
+    database()
+      .prepare(
+        "SELECT COUNT(*) n FROM requests WHERE route='/api/generate/poll' AND team='submission-team' AND project='submission-project'",
+      )
+      .get().n,
+    2,
+  );
 });
 test("events deduplicate and retention only includes mature cohorts", async () => {
   const events = route("activity"),
@@ -281,4 +290,220 @@ test("model selection uses the provider receipt and failed submissions stay unpr
   assert.equal(rows.find((r) => r.model === "resolved-model").succeeded, 1);
   assert.equal(rows.find((r) => r.model === "alias").failed, 1);
   assert(rows.every((r) => r.cost === null && r.unknown === 1));
+});
+
+const sampleTime = Date.parse("2026-10-15T12:00Z");
+const dayMs = 86400000;
+function sampleCall(at, overrides = {}) {
+  const {
+    visitor = user,
+    team = "team-a",
+    model = "writer",
+    state = "success",
+    payer = "deployment",
+    api = "/api/agent",
+  } = overrides;
+  const id = randomUUID(),
+    db = database();
+  db.prepare("INSERT INTO requests(id,at,route,visitor,team) VALUES(?,?,?,?,?)").run(
+    id,
+    at,
+    api,
+    visitor,
+    team,
+  );
+  db.prepare(
+    "INSERT INTO calls(id,request_id,at,provider,model,kind,payer,state) VALUES(?,?,?,'example.org',?,'text',?,?)",
+  ).run(randomUUID(), id, at, model, payer, state);
+}
+const sampleRate = (model, price, currency = "CNY", since = "2026-01-01") =>
+  addRate({ provider: "example.org", model, unit: "call", price, currency, since });
+const decisions = () => operationsReport(7, sampleTime).decisions;
+
+test("workspace codes disclose only the caller's code and management requires a same-origin admin session", async () => {
+  process.env.LUMINAFLOW_ADMIN_SECRET = randomBytes(32).toString("hex");
+  const codes = route("workspace-code"),
+    manage = route("admin/management"),
+    sessions = route("admin/session");
+  const getCode = (headers = {}) => codes.POST(req("workspace-code", { team: "team-a" }, headers));
+  assert.equal((await getCode({ cookie: "" })).status, 400);
+  assert.equal((await getCode({ origin: "https://other.example" })).status, 403);
+  const { ref } = await (await getCode()).json();
+  assert.match(ref, /^LF-[A-F0-9]{24}$/);
+  const bind = { action: "bind", ref, customer: "studio-1", revision: 0 };
+  assert.equal((await manage.POST(req("admin/management", bind))).status, 401);
+  const session = await sessions.POST(
+    req("admin/session", { password: process.env.LUMINAFLOW_ADMIN_SECRET }),
+  );
+  const cookie = session.headers.get("set-cookie").split(";")[0];
+  assert.equal(
+    (await manage.POST(req("admin/management", bind, { cookie, origin: "https://other.example" }))).status,
+    403,
+  );
+  assert.equal((await manage.POST(req("admin/management", bind, { cookie }))).status, 200);
+  assert.deepEqual(await (await getCode()).json(), { ref });
+  assert.notEqual((await (await getCode({ cookie: "lf_visitor=" + randomUUID() })).json()).ref, ref);
+});
+
+test("confirmed customer workspaces aggregate history, lifecycle, delivery and only deployment costs", () => {
+  const other = randomUUID(),
+    unbound = randomUUID();
+  sampleRate("writer", 2);
+  addRate({
+    provider: "luminaflow",
+    model: "/api/agent",
+    unit: "request",
+    currency: "CNY",
+    price: 1,
+    since: "2026-01-01",
+  });
+  sampleCall(sampleTime - 8 * dayMs);
+  sampleCall(sampleTime);
+  sampleCall(sampleTime - dayMs, { visitor: other, payer: "customer" });
+  sampleCall(sampleTime, { visitor: unbound });
+  sampleCall(sampleTime, { api: "/api/test-connection" });
+  for (const [visitor, feature] of [
+    [user, "png"],
+    [user, "jpeg"],
+    [other, "png"],
+    [unbound, "png"],
+  ]) {
+    database()
+      .prepare(
+        "INSERT INTO events(id,at,visitor,name,feature,team,project) VALUES(?,?,?,'export',?,'team-a','p')",
+      )
+      .run(randomUUID(), sampleTime, visitor, feature);
+  }
+  const bind = (visitor, customer, revision = 0) =>
+    updateManagement({ action: "bind", ref: workspaceRef(visitor, "team-a"), customer, revision });
+  bind(user, "A");
+  bind(other, "A");
+  bind(other, "A");
+  assert.throws(() => bind(other, "B"), { status: 409 });
+  let d = decisions(),
+    c = d.customers[0];
+  assert.deepEqual(
+    [c.spaces, c.segment, c.calls, c.previous, c.activeDays, c.exported],
+    [2, "持续创作", 2, 1, 2, 2],
+  );
+  const amount = (who, cat) =>
+    d.customerCosts
+      .filter((r) => r.customer === who && r.category === cat)
+      .reduce((sum, r) => sum + Number(r.amount), 0);
+  assert.equal(amount("A", "模型"), 4); // includes the billed connection test, excludes customer-paid calls
+  assert.equal(amount("A", "API 接口费"), 2);
+  assert.equal(amount(null, "模型"), 2);
+  const follow = { action: "followup", customer: "A", followup: "跟进中", due: "2026-10-15", revision: 0 };
+  updateManagement(follow, sampleTime);
+  updateManagement(follow, sampleTime);
+  assert.throws(() => updateManagement({ ...follow, due: "2026-10-16" }), { status: 409 });
+  assert.throws(() => updateManagement({ ...follow, due: "2026-02-30", revision: 1 }), { status: 400 });
+  bind(other, "B", 1);
+  d = decisions();
+  assert.deepEqual(
+    d.customers.map((r) => [r.customer, r.spaces, r.calls, r.exported, r.segment, r.due]),
+    [
+      ["A", 1, 1, 1, "持续创作", "2026-10-15"],
+      ["B", 1, 1, 1, "首次创作", null],
+    ],
+  );
+  assert.equal(amount("B", "模型"), 0);
+  assert.equal(amount("B", "API 接口费"), 1);
+  bind(other, "", 2);
+  assert.equal(decisions().customers.find((r) => r.customer === "B").segment, "无关联工作区");
+});
+
+test("customer follow-up segments distinguish silent, blocked, returning and never-active customers", () => {
+  for (const team of ["silent", "blocked", "return", "waiting"]) {
+    updateManagement({ action: "bind", ref: workspaceRef(user, team), customer: team, revision: 0 });
+  }
+  sampleCall(sampleTime - 8 * dayMs, { team: "silent" });
+  for (let i = 0; i < 3; i++) sampleCall(sampleTime, { team: "blocked", state: "failed" });
+  sampleCall(sampleTime - 70 * dayMs, { team: "return" });
+  sampleCall(sampleTime, { team: "return" });
+  sampleCall(sampleTime, { team: "waiting", api: "/api/test-connection" });
+  assert.deepEqual(
+    decisions().customers.map((r) => [r.customer, r.segment]),
+    [
+      ["blocked", "生成受阻"],
+      ["return", "恢复创作"],
+      ["silent", "上期活跃、本期沉默"],
+      ["waiting", "待首次创作"],
+    ],
+  );
+});
+
+test("cost drivers use comparable hours, isolate API fees and split volume and unit cost", () => {
+  sampleRate("writer", 2);
+  sampleRate("writer", 3, "CNY", "2026-10-09");
+  sampleRate("new", 4, "USD");
+  sampleRate("stopped", 5);
+  addRate({
+    provider: "luminaflow",
+    model: "/api/agent",
+    unit: "request",
+    currency: "CNY",
+    price: 0.5,
+    since: "2026-01-01",
+  });
+  for (const day of [8, 7, 6, 2, 1, 0]) sampleCall(sampleTime - day * dayMs);
+  sampleCall(sampleTime - 7 * dayMs + 1000); // outside the previous period's matching UTC cutoff
+  sampleCall(sampleTime - 8 * dayMs, { model: "stopped" });
+  sampleCall(sampleTime, { model: "new" });
+  sampleCall(sampleTime, { payer: "customer" });
+  assert.equal(decisions().drivers.find((r) => r.item === "writer").delta, null);
+  sampleCall(sampleTime - 80 * dayMs);
+  let d = decisions();
+  const item = (name) => d.drivers.find((r) => r.item === name);
+  assert.deepEqual(
+    [
+      item("writer").calls,
+      item("writer").priorCalls,
+      item("writer").cost,
+      item("writer").priorCost,
+      item("writer").delta,
+      item("writer").volume,
+      item("writer").unit,
+    ],
+    [4, 2, 12, 4, 8, 4, 4],
+  );
+  assert.deepEqual([item("new").currency, item("new").delta, item("new").volume], ["USD", 4, null]);
+  assert.deepEqual([item("stopped").delta, item("stopped").unit], [-5, null]);
+  assert.equal(item("/api/agent").delta, 1.5);
+  sampleCall(sampleTime, { state: "failed" });
+  d = decisions();
+  assert.deepEqual(
+    [item("writer").cost, item("writer").delta, item("writer").reason],
+    [12, null, "计价不全"],
+  );
+});
+
+test("monthly budget forecasts use seven complete days and suppress unreliable estimates", () => {
+  const budget = (currency, limit, revision = 0) =>
+    updateManagement(
+      { action: "budget", month: "2026-10", currency, limit, warning: 80, revision },
+      sampleTime,
+    );
+  sampleRate("writer", 10);
+  sampleRate("usd", 100, "USD");
+  sampleCall(sampleTime, { model: "usd" });
+  budget("CNY", 200);
+  budget("USD", 100);
+  budget("USD", 100);
+  assert.throws(() => budget("USD", 200), { status: 409 });
+  for (let i = 1; i <= 7; i++) sampleCall(sampleTime - i * dayMs);
+  sampleCall(sampleTime);
+  sampleCall(sampleTime);
+  const row = (currency, now = sampleTime) =>
+    operationsReport(7, now).decisions.budgets.find((x) => x.currency === currency);
+  assert.equal(row("CNY").forecast, null);
+  sampleCall(sampleTime - 50 * dayMs);
+  assert.deepEqual([row("CNY").spent, row("CNY").forecast, row("CNY").status], [90, 240, "预计超预算"]);
+  assert.equal(row("USD").status, "已达预算");
+  assert.equal(row("CNY", Date.parse("2026-10-06T10:00Z")).forecast, null);
+  budget("CNY", 100, 1);
+  assert.equal(row("CNY").status, "接近预算");
+  sampleCall(sampleTime, { model: "missing-rate" });
+  assert.deepEqual([row("CNY").missing, row("USD").missing, row("CNY").forecast], [1, 1, null]);
+  assert.deepEqual(operationsReport(30, Date.parse("2026-11-01T00:00Z")).decisions.budgets, []);
 });

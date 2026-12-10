@@ -162,6 +162,19 @@
 .ops-form {
   margin-bottom: 16px;
 }
+.ops-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.ops .ops-secondary {
+  background: white;
+  color: var(--forest);
+  border: 1px solid var(--line);
+}
+.ops-card :is(p, .ops-kpis, .ops-bars) + :is(form, .ops-scroll) {
+  margin-top: 14px;
+}
 .ops-kpis {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));

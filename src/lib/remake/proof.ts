@@ -3,6 +3,7 @@ import { saveBlob } from "@/lib/download";
 import { studioImageUrl } from "@/data/studioImages";
 import type { CatalogTemplate } from "@/data/templates";
 import { prepareRemake, type RemakeBrief } from "./recipe";
+import { workspaceHeaders } from "@/lib/operations/activity";
 
 export function asDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -19,6 +20,7 @@ export async function assemble(
   ratio: string,
   boards: boolean,
   voices: string[] = [],
+  headers: Record<string, string> = {},
 ) {
   const form = new FormData();
   form.set("kind", boards ? "boards" : "clips");
@@ -36,6 +38,7 @@ export async function assemble(
   for (const voice of voices) form.append("voice", voice);
   const res = await fetch("/api/remake/assemble", {
     method: "POST",
+    headers,
     body: form,
   });
   if (!res.ok) throw new Error((await res.json()).error || "合成失败");
@@ -68,6 +71,7 @@ function lines(
 export async function downloadRemakeProof(
   template: CatalogTemplate,
   brief: RemakeBrief,
+  team?: string,
 ) {
   const graph = prepareRemake(template, brief);
   const ratio = graph.nodes.find((n) => n.data.nodeType === "image")!.data
@@ -171,6 +175,7 @@ export async function downloadRemakeProof(
         graph.nodes.some((n) => n.data.remakeNarration)
           ? shots.map((s) => s.voiceover)
           : [],
+        workspaceHeaders(team),
       )
     : frames[0];
   saveBlob(

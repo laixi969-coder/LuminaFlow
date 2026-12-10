@@ -1,9 +1,9 @@
 "use client";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 
-type Cell = string | number | null;
-type Row = Record<string, Cell>;
-type Report = { first: string; last: string; days: number; users: Row } & Record<
+import { total, money, fmt, ratio, Table, Bars, Trend, Card, Metric, type Row, type Cell } from "./widgets";
+import { CustomerOperations, CostOperations, DecisionSummary, type Decisions } from "./DecisionViews";
+type Report = { first: string; last: string; days: number; users: Row; decisions: Decisions } & Record<
   | "attribution"
   | "previousModels"
   | "daily"
@@ -22,6 +22,8 @@ type Report = { first: string; last: string; days: number; users: Row } & Record
 >;
 const pages = [
   "运营总览",
+  "客户运营",
+  "成本诊断",
   "模型消耗排行",
   "API 成本与用量",
   "用户增长",
@@ -47,93 +49,6 @@ const units: Record<string, string> = {
   call: "每次成功模型调用",
   request: "每次 API 请求",
 };
-const total = (rows: Row[], field: string) => rows.reduce((n, r) => n + Number(r[field] ?? 0), 0);
-const money = (v: Cell | undefined) =>
-  v == null ? "—" : Number(v).toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 6 });
-const fmt = (v: Cell) =>
-  v === null ? "—" : typeof v === "number" ? v.toLocaleString("zh-CN", { maximumFractionDigits: 3 }) : v;
-const ratio = (x: Cell, y: Cell) => (Number(y) ? ((100 * Number(x)) / Number(y)).toFixed(1) + "%" : "—");
-function Table({ head, rows }: { head: string[]; rows: Cell[][] }) {
-  return rows.length ? (
-    <div className="ops-scroll">
-      <table>
-        <thead>
-          <tr>
-            {head.map((h) => (
-              <th key={h}>{h}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r, i) => (
-            <tr key={i}>
-              {r.map((c, j) => (
-                <td key={j}>{fmt(c)}</td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  ) : (
-    <p className="ops-empty">所选范围内暂无记录。</p>
-  );
-}
-function Bars({ rows, amount = false }: { rows: [string, number][]; amount?: boolean }) {
-  const max = Math.max(0, ...rows.map((r) => r[1]));
-  return rows.length ? (
-    <div className="ops-bars">
-      {rows.slice(0, 10).map(([label, n]) => (
-        <div key={label}>
-          <span>{label}</span>
-          <i>
-            <b style={{ width: (max ? (100 * n) / max : 0) + "%" }} />
-          </i>
-          <strong>{amount ? money(n) : fmt(n)}</strong>
-        </div>
-      ))}
-    </div>
-  ) : (
-    <p className="ops-empty">暂无可排名的数据。</p>
-  );
-}
-function Trend({ rows, field, label }: { rows: Row[]; field: string; label: string }) {
-  const max = Math.max(1, ...rows.map((r) => Number(r[field] || 0)));
-  return (
-    <>
-      <div className="ops-trend" role="img" aria-label={label + "，峰值 " + max}>
-        {rows.map((r) => (
-          <div key={String(r.day)} title={r.day + " · " + fmt(r[field])}>
-            <i style={{ height: (100 * Number(r[field] || 0)) / max + "%" }} />
-          </div>
-        ))}
-      </div>
-      <div className="ops-axis">
-        <span>{rows[0]?.day}</span>
-        <span>
-          {label} · 峰值 {fmt(max === 1 && !total(rows, field) ? 0 : max)}
-        </span>
-        <span>{rows.at(-1)?.day}</span>
-      </div>
-    </>
-  );
-}
-function Card({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className="ops-card">
-      <h2>{title}</h2>
-      {children}
-    </section>
-  );
-}
-function Metric({ label, value }: { label: string; value: string | number }) {
-  return (
-    <div>
-      <small>{label}</small>
-      <strong>{value}</strong>
-    </div>
-  );
-}
 async function send(url: string, body: unknown) {
   return fetch(url, {
     method: "POST",
@@ -161,20 +76,23 @@ export default function Operations() {
     let current = true;
     const ac = new AbortController();
     setError("");
-    setData(null);
     fetch("/api/admin/report?days=" + days, { cache: "no-store", signal: ac.signal })
       .then(async (r) => {
         const v = await r.json();
         if (!current) return;
         if (r.status === 401) {
+          setData(null);
           setLogin(true);
           return;
         }
-        if (!r.ok) throw new Error(v.error || "无法读取运营账本");
+        if (!r.ok) {
+          setData(null);
+          throw new Error(v.error || "无法读取运营账本");
+        }
         setLogin(false);
         setData(v);
         const currencies = new Set<string>(
-          [...v.rates, ...v.recon]
+          [...v.rates, ...v.recon, ...v.decisions.budgets]
             .map((r: Row) => r.currency)
             .filter((s): s is string => typeof s === "string"),
         );
@@ -213,12 +131,12 @@ export default function Operations() {
       setError("退出失败，请重试。");
     }
   }
-  async function save(payload: unknown) {
+  async function save(payload: unknown, endpoint = "/api/admin/billing") {
     setBusy(true);
     setError("");
     setMessage("");
     try {
-      const r = await send("/api/admin/billing", payload),
+      const r = await send(endpoint, payload),
         v = await r.json();
       if (r.status === 401) {
         setData(null);
@@ -226,10 +144,11 @@ export default function Operations() {
       }
       if (!r.ok) throw new Error(v.error || "保存失败");
       setMessage(
-        "已新增 " +
-          v.inserted +
-          " 条记录" +
-          (v.duplicates != null ? "，已跳过 " + v.duplicates + " 条重复账单。" : "。"),
+        v.message ??
+          "已新增 " +
+            v.inserted +
+            " 条记录" +
+            (v.duplicates != null ? "，已跳过 " + v.duplicates + " 条重复账单。" : "。"),
       );
       refresh((n) => n + 1);
     } catch (e) {
@@ -272,7 +191,7 @@ export default function Operations() {
   const currs = Array.from(
     new Set([
       currency,
-      ...[...data.rates, ...data.recon]
+      ...[...data.rates, ...data.recon, ...data.decisions.budgets]
         .map((r) => r.currency)
         .filter((s): s is string => typeof s === "string"),
     ]),
@@ -305,7 +224,19 @@ export default function Operations() {
   );
   const shifts = ranked.map((r) => {
     const prev = old.find((x) => x.provider === r.provider && x.model === r.model && x.kind === r.kind);
-    const complete = !Number(r.unknown) && (!prev || !Number(prev.unknown));
+    const unknownCurrency = [...scoped, ...data.previousModels].some(
+      (x) =>
+        x.payer === payer &&
+        x.provider === r.provider &&
+        x.model === r.model &&
+        x.kind === r.kind &&
+        x.currency === null,
+    );
+    const complete =
+      data.decisions.comparableHistory &&
+      !unknownCurrency &&
+      !Number(r.unknown) &&
+      (!prev || !Number(prev.unknown));
     const prevCost = prev?.cost ?? null;
     return [
       r.provider,
@@ -422,6 +353,7 @@ export default function Operations() {
             value={prices.length ? money(total(prices, "cost")) : "—"}
           />
         </div>
+        <DecisionSummary data={data.decisions} currency={currency} today={data.last} navigate={setPage} />
         <Card title="每日业务请求">
           <Trend rows={data.daily} field="requests" label="请求数" />
         </Card>
@@ -450,6 +382,25 @@ export default function Operations() {
           />
         </Card>
       </>
+    );
+  else if (page === "客户运营")
+    view = (
+      <CustomerOperations
+        data={data.decisions}
+        currency={currency}
+        today={data.last}
+        busy={busy}
+        save={(p) => save(p, "/api/admin/management")}
+      />
+    );
+  else if (page === "成本诊断")
+    view = (
+      <CostOperations
+        data={data.decisions}
+        currency={currency}
+        busy={busy}
+        save={(p) => save(p, "/api/admin/management")}
+      />
     );
   else if (page === "模型消耗排行")
     view = (
@@ -528,6 +479,7 @@ export default function Operations() {
             head={["供应商", "模型", "本期已知费用", "上期已知费用", "完整可比差额", "本期调用", "上期调用"]}
             rows={shifts}
           />
+          <p>两个周期比较到相同 UTC 时刻。采集历史不足或计价不全时，差额留空。</p>
         </Card>
         <Card title="计量与费用依据">
           {modelTable}
@@ -895,7 +847,13 @@ export default function Operations() {
           <div className="ops-controls">
             <label>
               统计周期
-              <select value={days} onChange={(e) => setDays(+e.target.value)}>
+              <select
+                value={days}
+                onChange={(e) => {
+                  setData(null);
+                  setDays(+e.target.value);
+                }}
+              >
                 {[7, 30, 90].map((n) => (
                   <option key={n} value={n}>
                     近 {n} 天

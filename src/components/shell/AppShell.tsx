@@ -1,6 +1,6 @@
 "use client";
 
-import { activity } from "@/lib/operations/activity";
+import { activity, workspaceHeaders } from "@/lib/operations/activity";
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -64,7 +64,6 @@ function BrandMark() {
 
 export function AppShell({ children, hideSidebar = false, fullBleed = false }: AppShellProps) {
   const pathname = usePathname();
-  useEffect(() => { activity("visit", pathname.split("/")[1] || "home", undefined, useStudioStore.getState().activeTeamId); }, [pathname]);
   const router = useRouter();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
@@ -96,13 +95,17 @@ export function AppShell({ children, hideSidebar = false, fullBleed = false }: A
     return ()=>{unsubscribe();window.removeEventListener("luminaflow-storage-error",failed);};
   },[]);
   const [serverLive,setServerLive]=useState(false);
+  useEffect(() => {
+    if (ready) activity("visit", pathname.split("/")[1] || "home", undefined, useStudioStore.getState().activeTeamId);
+  }, [ready, pathname]);
   useEffect(()=>{
+    if (!ready) return;
     const controller=new AbortController();
-    fetch("/api/env-status",{signal:controller.signal}).then(r=>r.ok?r.json():null).then(s=>{
+    fetch("/api/env-status",{signal:controller.signal,headers:workspaceHeaders(useStudioStore.getState().activeTeamId)}).then(r=>r.ok?r.json():null).then(s=>{
       if(s && !controller.signal.aborted)setServerLive(Boolean(s.llmConfigured||s.imageConfigured||s.videoConfigured));
     }).catch(()=>{});
     return ()=>controller.abort();
-  },[]);
+  },[ready]);
   const activeProjects = projects.filter((p) => !p.deleted).slice(0, 8);
   const runningTasks = tasks.filter((t) => t.status === "running" || t.status === "queued").length;
   const unreadNotifs = notifications.filter((n) => !n.read).length;

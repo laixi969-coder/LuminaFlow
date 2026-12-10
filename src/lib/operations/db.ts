@@ -51,6 +51,19 @@ export function database() {
         PRIMARY KEY(provider,line_id)
       );
       CREATE INDEX IF NOT EXISTS bills_day ON bill_lines(day);
+      CREATE TABLE IF NOT EXISTS ops_customers (
+        customer TEXT PRIMARY KEY, followup TEXT NOT NULL DEFAULT '待跟进', due TEXT,
+        updated INTEGER, revision INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE TABLE IF NOT EXISTS ops_workspaces (
+        ref TEXT PRIMARY KEY, visitor TEXT NOT NULL, team TEXT NOT NULL, customer TEXT,
+        revision INTEGER NOT NULL DEFAULT 0, UNIQUE(visitor,team)
+      );
+      CREATE TABLE IF NOT EXISTS ops_budgets (
+        month TEXT NOT NULL, currency TEXT NOT NULL, micros INTEGER NOT NULL,
+        warning INTEGER NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY(month,currency)
+      );
+      CREATE INDEX IF NOT EXISTS requests_workspace ON requests(visitor,team,at);
       CREATE TABLE IF NOT EXISTS admin_sessions (digest TEXT PRIMARY KEY, expires INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS login_attempts (at INTEGER NOT NULL);
     `);

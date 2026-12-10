@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import { Check, Loader2, PlugZap, RotateCcw, X } from "lucide-react";
 import { useStudioStore } from "@/store/useStudioStore";
+import { operationHeaders } from "@/lib/operations/activity";
 import {
   DEFAULT_COMFYUI_WORKFLOW,
   defaultBaseUrlForProtocol,
@@ -92,7 +93,7 @@ export function ApiConfigModal() {
     try {
       const res = await fetch("/api/test-connection", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: operationHeaders(useStudioStore.getState().activeTeamId),
         body: JSON.stringify({ target, apiConfig }),
       });
       const data = await res.json();

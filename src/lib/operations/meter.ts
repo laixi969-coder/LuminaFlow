@@ -181,8 +181,22 @@ export function bindJob(base: string, key: string, kind: Kind, id: string, looku
   observe(() => {
     const db = database();
     if (lookup) {
-      const row = db.prepare("SELECT id FROM calls WHERE job=? LIMIT 1").get(job);
-      if (row) s.callId = String(row.id);
+      const row = db
+        .prepare(
+          "SELECT c.id,q.visitor,q.team,q.project FROM calls c JOIN requests q ON q.id=c.request_id WHERE c.job=? LIMIT 1",
+        )
+        .get(job);
+      if (row) {
+        s.callId = String(row.id);
+        // A known job in the same browser keeps its original workspace when polled from the task drawer.
+        if (row.visitor && row.team)
+          db.prepare("UPDATE requests SET team=?,project=? WHERE id=? AND visitor=?").run(
+            row.team,
+            row.project,
+            s.requestId,
+            row.visitor,
+          );
+      }
     } else if (s.callId) db.prepare("UPDATE calls SET job=?,state='pending' WHERE id=?").run(job, s.callId);
   });
 }

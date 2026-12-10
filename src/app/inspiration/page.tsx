@@ -20,6 +20,7 @@ import { downloadLocal } from "@/lib/download";
 import { skillFile } from "@/lib/skills/workflow";
 import { fillStyleRules, readStyleRules, styleSubjectInstruction, type StyleRules } from "@/lib/skills/styleProfile";
 import { useStudioStore } from "@/store/useStudioStore";
+import { operationHeaders } from "@/lib/operations/activity";
 import {
   analyzeReferences,
   createReferenceSkill,
@@ -159,7 +160,7 @@ function InspirationStudio() {
       const { llmApiKey, llmBaseUrl, llmModel } = apiConfig;
       const response = await fetch("/api/reference-style", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: operationHeaders(useStudioStore.getState().activeTeamId),
         body: JSON.stringify({
           images,
           apiConfig: { llmApiKey, llmBaseUrl, llmModel },

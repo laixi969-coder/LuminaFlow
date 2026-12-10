@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { Check, Globe, Plus, Settings2, Users, X } from "lucide-react";
 import { useStudioStore } from "@/store/useStudioStore";
@@ -22,6 +22,23 @@ export function AccountModal() {
   const [newTeamName, setNewTeamName] = useState("");
   const [creatingTeam, setCreatingTeam] = useState(false);
 
+  const [pairing, setPairing] = useState<{ team: string; value: string } | null>(null);
+  useEffect(() => {
+    setPairing(null);
+  }, [accountModalOpen, activeTeamId]);
+  async function showWorkspaceCode() {
+    try {
+      const res = await fetch("/api/workspace-code", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ team: activeTeamId }),
+      });
+      const body = await res.json();
+      setPairing({ team: activeTeamId, value: res.ok ? body.ref : body.error || "暂时无法取得识别码" });
+    } catch {
+      setPairing({ team: activeTeamId, value: "暂时无法取得识别码，请重试。" });
+    }
+  }
   if (!accountModalOpen) return null;
 
   const activeTeam = teams.find((t) => t.id === activeTeamId) || teams[0];
@@ -50,6 +67,7 @@ export function AccountModal() {
             </div>
           </div>
           <button
+            aria-label="关闭账户与团队"
             onClick={() => setAccountModalOpen(false)}
             className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ink-3)] hover:bg-[var(--panel-3)] hover:text-[var(--ink-1)]"
           >
@@ -58,6 +76,16 @@ export function AccountModal() {
         </div>
 
         <div className="space-y-5 p-5">
+          <div className="space-y-1 text-xs">
+            <button onClick={showWorkspaceCode} className="text-[var(--accent)] hover:underline">
+              显示当前工作区识别码
+            </button>
+            {pairing?.team === activeTeamId && (
+              <div className="select-all font-mono" role="status">
+                {pairing.value}
+              </div>
+            )}
+          </div>
           {/* Team Switcher */}
           <div className="space-y-2">
             <div className="flex items-center justify-between text-xs">

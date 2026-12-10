@@ -95,7 +95,7 @@ function RemakeForm({
     setError("");
     try {
       if (mode === "proof") {
-        setPreview(await downloadRemakeProof(template, brief));
+        setPreview(await downloadRemakeProof(template, brief, store.activeTeamId));
         return;
       }
       if (mode === "live")

@@ -1,4 +1,4 @@
-import { operationHeaders } from "@/lib/operations/activity";
+import { operationHeaders, workspaceHeaders } from "@/lib/operations/activity";
 import { useStudioStore } from "@/store/useStudioStore";
 import type {
   ApiProviderConfig,
@@ -19,7 +19,7 @@ const executable = (n: StudioNode) =>
 async function post(path: string, body: unknown, project?: CanvasProject) {
   const response = await fetch(path, {
     method: "POST",
-    headers: operationHeaders(project?.teamId, project?.id),
+    headers: operationHeaders(project?.teamId ?? state().activeTeamId, project?.id),
     body: JSON.stringify(body),
   });
   const data = await response.json();
@@ -165,6 +165,7 @@ async function runStep(
           aspectRatio,
           false,
           voices,
+          workspaceHeaders(project.teamId, project.id),
         ),
       );
       providerLabel = "本地 FFmpeg";

@@ -13,9 +13,13 @@ export function activity(
   }).catch(() => {});
 }
 
-export function operationHeaders(team?: string, project?: string): Record<string, string> {
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
+export function workspaceHeaders(team?: string, project?: string): Record<string, string> {
+  const headers: Record<string, string> = {};
   if (team && /^[a-zA-Z0-9_.-]{1,120}$/.test(team)) headers["X-Studio-Team"] = team;
   if (project && /^[a-zA-Z0-9_.-]{1,120}$/.test(project)) headers["X-Studio-Project"] = project;
   return headers;
+}
+
+export function operationHeaders(team?: string, project?: string): Record<string, string> {
+  return { "Content-Type": "application/json", ...workspaceHeaders(team, project) };
 }
