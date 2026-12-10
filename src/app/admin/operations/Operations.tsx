@@ -3,7 +3,16 @@ import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 
 import { total, money, fmt, ratio, Table, Bars, Trend, Card, Metric, type Row, type Cell } from "./widgets";
 import { CustomerOperations, CostOperations, DecisionSummary, type Decisions } from "./DecisionViews";
-type Report = { first: string; last: string; days: number; users: Row; decisions: Decisions } & Record<
+import { CommerceView } from "./CommerceView";
+import type { CommerceReport } from "@/lib/operations/commerce-report";
+type Report = {
+  commerce: CommerceReport;
+  first: string;
+  last: string;
+  days: number;
+  users: Row;
+  decisions: Decisions;
+} & Record<
   | "attribution"
   | "previousModels"
   | "daily"
@@ -23,6 +32,7 @@ type Report = { first: string; last: string; days: number; users: Row; decisions
 const pages = [
   "运营总览",
   "客户运营",
+  "收入与续费",
   "成本诊断",
   "模型消耗排行",
   "API 成本与用量",
@@ -96,6 +106,7 @@ export default function Operations() {
             .map((r: Row) => r.currency)
             .filter((s): s is string => typeof s === "string"),
         );
+        for (const c of v.commerce.currencies) currencies.add(c);
         if (currencies.size) setCurrency((c) => (currencies.has(c) ? c : Array.from(currencies)[0]));
       })
       .catch((e) => {
@@ -151,8 +162,10 @@ export default function Operations() {
             (v.duplicates != null ? "，已跳过 " + v.duplicates + " 条重复账单。" : "。"),
       );
       refresh((n) => n + 1);
+      return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : "保存失败");
+      return false;
     } finally {
       setBusy(false);
     }
@@ -191,6 +204,7 @@ export default function Operations() {
   const currs = Array.from(
     new Set([
       currency,
+      ...data.commerce.currencies,
       ...[...data.rates, ...data.recon, ...data.decisions.budgets]
         .map((r) => r.currency)
         .filter((s): s is string => typeof s === "string"),
@@ -391,6 +405,19 @@ export default function Operations() {
         today={data.last}
         busy={busy}
         save={(p) => save(p, "/api/admin/management")}
+      />
+    );
+  else if (page === "收入与续费")
+    view = (
+      <CommerceView
+        key={currency}
+        data={data.commerce}
+        currency={currency}
+        costs={data.decisions.customerCosts}
+        customers={data.decisions.customers}
+        days={data.daily}
+        busy={busy}
+        save={(payload) => save(payload, "/api/admin/commerce")}
       />
     );
   else if (page === "成本诊断")
@@ -854,9 +881,9 @@ export default function Operations() {
                   setDays(+e.target.value);
                 }}
               >
-                {[7, 30, 90].map((n) => (
+                {[1, 7, 30, 90].map((n) => (
                   <option key={n} value={n}>
-                    近 {n} 天
+                    {n === 1 ? "今天（UTC）" : "近 " + n + " 天"}
                   </option>
                 ))}
               </select>

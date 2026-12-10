@@ -249,6 +249,14 @@
   background: #327558;
   height: 100%;
 }
+.ops-bars .ops-signed {
+  position: relative;
+  background: linear-gradient(to right, #ecf0ea 49.7%, #6c796d 49.7% 50.3%, #ecf0ea 50.3%);
+}
+.ops-signed b { position: absolute; }
+.ops-signed .ops-positive { left: 50%; }
+.ops-signed .ops-negative { right: 50%; background: #a74b3c; }
+.ops-card h3 { margin: 18px 0 8px; font-weight: 600; }
 .ops-trend {
   display: flex;
   gap: 2px;

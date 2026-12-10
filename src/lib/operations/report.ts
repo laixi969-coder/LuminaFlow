@@ -1,5 +1,6 @@
 import { applicable, date, rated } from "./pricing";
 import { decisionReport } from "./decisions";
+import { commerceReport } from "./commerce-report";
 import { database } from "./db";
 
 const dayMs = 86400000;
@@ -125,6 +126,7 @@ function readReport(days: number, now: number) {
       THEN visitor||':'||project END) exported,SUM(cost) cost,SUM(cost IS NULL) unknown
     FROM rated r GROUP BY model,provider,payer,currency,workspace,source ORDER BY cost DESC`,
   );
+  const decisions = decisionReport(db, days, now);
   return {
     first,
     last,
@@ -143,7 +145,8 @@ function readReport(days: number, now: number) {
     apiFees,
     costs,
     recon,
-    decisions: decisionReport(db, days, now),
+    decisions,
+    commerce: commerceReport(db, first, last, decisions.customerCosts, decisions.customers),
     rates: db.prepare("SELECT * FROM rates ORDER BY since DESC,provider,model").all(),
   };
 }

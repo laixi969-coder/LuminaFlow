@@ -1,11 +1,12 @@
 import { atomic } from "./db";
 
-export class BillingInputError extends Error {}
+import { BillingInputError, parseCsv } from "./csv";
+export { BillingInputError } from "./csv";
 const fail = (message: string): never => {
   throw new BillingInputError(message);
 };
 const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
-function dayValue(v: unknown) {
+export function dayValue(v: unknown) {
   const s = str(v);
   if (
     !/^\d{4}-\d{2}-\d{2}$/.test(s) ||
@@ -15,7 +16,7 @@ function dayValue(v: unknown) {
     fail("日期应为有效的 UTC 日期 YYYY-MM-DD");
   return s;
 }
-function currencyOf(v: unknown) {
+export function currencyOf(v: unknown) {
   const s = str(v);
   if (!/^[A-Z]{3}$/.test(s)) fail("币种应为三个大写字母");
   return s;
@@ -25,7 +26,7 @@ function key(v: unknown) {
   if (!s || s.length > 200 || /[\x00-\x1f]/.test(s)) fail("供应商、模型和账单行标识必填且最长为 200 字符");
   return s;
 }
-function decimal(v: unknown, signed = false) {
+export function decimal(v: unknown, signed = false) {
   const s = typeof v === "number" ? String(v) : str(v);
   if (!/^-?\d+(?:\.\d{1,6})?$/.test(s) || (!signed && s.startsWith("-")) || Math.abs(Number(s)) > 100000000)
     fail("金额须为最多六位小数的有效金额");
@@ -68,30 +69,7 @@ export function addRate(data: Record<string, unknown>) {
 }
 // Parse the six-column normalized statement, including quoted identifiers and doubled quotes.
 export function importStatement(csv: unknown) {
-  if (typeof csv !== "string") throw new BillingInputError("请上传 CSV 账单");
-  const lines = csv
-    .replace(/^\uFEFF/, "")
-    .trim()
-    .split(/\r?\n/);
-  if (
-    lines.shift()?.trim() !== "provider,line_id,day,model,currency,amount" ||
-    !lines.length ||
-    lines.length > 10000
-  )
-    fail("账单需要标准六列表头及 1 至 10000 行记录");
-  const rows = lines.map((line, index) => {
-    const cells: string[] = [];
-    const pattern = /(?:^|,)("(?:[^"]|"")*"|[^",]*)(?=,|$)/gy;
-    let pos = 0;
-    while (pos < line.length) {
-      pattern.lastIndex = pos;
-      const match = pattern.exec(line);
-      if (!match || pattern.lastIndex === pos) break;
-      const s = match[1];
-      cells.push(s.startsWith('"') ? s.slice(1, -1).replace(/""/g, '"') : s);
-      pos = pattern.lastIndex;
-    }
-    if (pos !== line.length || cells.length !== 6) fail("第 " + (index + 2) + " 行 CSV 格式无效");
+  const rows = parseCsv(csv, ["provider", "line_id", "day", "model", "currency", "amount"]).map((cells) => {
     const [provider, id, day, model, currency, amount] = cells;
     return {
       provider: key(provider).toLowerCase(),

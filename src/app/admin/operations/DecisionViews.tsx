@@ -17,7 +17,7 @@ type Props = {
   data: Decisions;
   currency: string;
   busy: boolean;
-  save: (payload: Record<string, unknown>) => Promise<void>;
+  save: (payload: Record<string, unknown>) => Promise<unknown>;
 };
 const isDue = (c: Row, today: string) => typeof c.due === "string" && c.due <= today;
 const needsHelp = (c: Row) => c.segment === "上期活跃、本期沉默" || c.segment === "生成受阻";

@@ -64,6 +64,16 @@ export function database() {
         warning INTEGER NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY(month,currency)
       );
       CREATE INDEX IF NOT EXISTS requests_workspace ON requests(visitor,team,at);
+      CREATE TABLE IF NOT EXISTS commerce_events (
+        source TEXT NOT NULL, event_id TEXT NOT NULL, customer TEXT NOT NULL, type TEXT NOT NULL,
+        day TEXT NOT NULL, currency TEXT NOT NULL, micros INTEGER NOT NULL, payment_id TEXT NOT NULL,
+        subscription_id TEXT NOT NULL, due_day TEXT NOT NULL, next_due TEXT NOT NULL,
+        PRIMARY KEY(source,event_id)
+      );
+      CREATE INDEX IF NOT EXISTS commerce_day ON commerce_events(day);
+      CREATE INDEX IF NOT EXISTS commerce_currency_day ON commerce_events(currency,day DESC);
+      CREATE INDEX IF NOT EXISTS commerce_refunds ON commerce_events(source,payment_id) WHERE type='refund';
+      CREATE INDEX IF NOT EXISTS commerce_subscription ON commerce_events(source,subscription_id,day) WHERE subscription_id!='';
       CREATE TABLE IF NOT EXISTS admin_sessions (digest TEXT PRIMARY KEY, expires INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS login_attempts (at INTEGER NOT NULL);
     `);
