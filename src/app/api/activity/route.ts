@@ -1,5 +1,5 @@
 import { readJsonRequest } from "@/lib/api/request";
-import { atomic } from "@/lib/operations/db";
+import { usage } from "@/lib/operations/outbox";
 import { visitorOf } from "@/lib/operations/meter";
 
 export async function POST(req: Request) {
@@ -18,17 +18,15 @@ export async function POST(req: Request) {
   )
     return Response.json({ error: "无效的运营事件" }, { status: 400 });
   const at = Date.now();
-  atomic((db) => {
-    db.prepare("INSERT OR IGNORE INTO visitors VALUES(?,?)").run(visitor, at);
-    db.prepare("INSERT OR IGNORE INTO events VALUES(?,?,?,?,?,?,?)").run(
-      id,
-      at,
-      visitor,
-      name,
-      tag(feature),
-      tag(team),
-      tag(project),
-    );
+  usage.enqueue({
+    type: "activity",
+    id,
+    at,
+    visitor,
+    name,
+    feature: tag(feature)!,
+    team: tag(team),
+    project: tag(project),
   });
   return new Response(null, { status: 204 });
 }

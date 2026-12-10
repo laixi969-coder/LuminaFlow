@@ -5,13 +5,13 @@ const { mkdtempSync, rmSync } = require("node:fs");
 const os = require("node:os"),
   path = require("node:path");
 const load = require("jiti").createJiti(__filename, { alias: { "@": path.resolve(__dirname, "../src") } });
-const { database } = load("@/lib/operations/db"),
-  { importCommerce, importCommerceCsv } = load("@/lib/operations/commerce");
-const { operationsReport } = load("@/lib/operations/report"),
-  { addRate } = load("@/lib/operations/billing");
-const { workspaceRef, updateManagement } = load("@/lib/operations/management");
-const { commerceColumns } = load("@/lib/operations/commerce-format");
-const route = (p) => load("@/app/api/" + p + "/route");
+const { database } = load("../apps/ledger/src/db"),
+  { importCommerce, importCommerceCsv } = load("../apps/ledger/src/commerce");
+const { operationsReport } = load("../apps/ledger/src/report"),
+  { addRate } = load("../apps/ledger/src/billing");
+const { workspaceRef, updateManagement } = load("../apps/ledger/src/management");
+const { commerceColumns } = load("../shared/commerce-format");
+const route = (p) => load("../apps/ledger/src/handlers/" + p + "/route");
 const now = Date.parse("2026-10-15T12:00Z"),
   report = (at = now) => operationsReport(7, at).commerce;
 let temp, saved;

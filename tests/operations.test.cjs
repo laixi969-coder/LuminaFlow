@@ -6,12 +6,13 @@ const os = require("node:os"),
   path = require("node:path");
 const { MockAgent } = require("undici");
 const load = require("jiti").createJiti(__filename, { alias: { "@": path.resolve(__dirname, "../src") } });
-const { database } = load("@/lib/operations/db");
-const { operationsReport } = load("@/lib/operations/report");
-const { importStatement, addRate } = load("@/lib/operations/billing");
-const { workspaceRef, updateManagement } = load("@/lib/operations/management");
+const { database } = load("../apps/ledger/src/db");
+const { operationsReport } = load("../apps/ledger/src/report");
+const { importStatement, addRate } = load("../apps/ledger/src/billing");
+const { workspaceRef, updateManagement } = load("../apps/ledger/src/management");
 const { publicConnection, localConnection } = load("@/lib/providers/addresses");
-const route = (path) => load("@/app/api/" + path + "/route");
+const route = (path) =>
+  load((path.startsWith("admin/") ? "../apps/ledger/src/handlers/" : "@/app/api/") + path + "/route");
 const report = () => operationsReport(7);
 const host = "http://localhost:3000",
   user = randomUUID(),
@@ -26,6 +27,12 @@ function req(path, body, options = {}) {
   });
 }
 beforeEach((t) => {
+  const { usage } = load("@/lib/operations/outbox"),
+    { ingest } = load("../apps/ledger/src/ingest");
+  const source = randomUUID();
+  let first = 0;
+  t.mock.method(usage, "enqueue", (event) => ingest({ source, first: ++first, events: [event] }));
+  t.mock.method(usage, "workspace", async (visitor, team) => workspaceRef(visitor, team));
   saved = { ...process.env };
   tmp = mkdtempSync(path.join(os.tmpdir(), "lf-ops-"));
   process.env.LUMINAFLOW_OPERATIONS_DB = path.join(tmp, "data.sqlite");

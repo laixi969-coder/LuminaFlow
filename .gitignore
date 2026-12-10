@@ -29,3 +29,6 @@ next-env.d.ts
 
 # Runtime operations ledger
 /.luminaflow/
+
+/apps/operations/.next/
+/releases/

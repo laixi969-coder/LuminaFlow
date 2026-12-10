@@ -1,6 +1,7 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   devIndicators: false,
+  output: process.env.LUMINAFLOW_RELEASE_BUILD === "1" ? "standalone" : undefined,
   images: {
     unoptimized: true,
   },

@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
-import { database } from "./db";
+import { usage } from "./outbox";
+import type { ModelPatch } from "../../../shared/usage";
 import { checkStudioOrigin } from "@/lib/api/request";
 
 type Kind = "text" | "image" | "video";
@@ -12,17 +13,9 @@ export function visitorOf(req: Request) {
   const id = req.headers.get("cookie")?.match(/(?:^|;\s*)lf_visitor=([^;]+)/)?.[1];
   return id && uuid.test(id) ? id : null;
 }
-// A telemetry fault must never turn a completed paid generation into a retriable API failure.
-let lastWarning = 0;
-function observe(work: () => void) {
-  try {
-    work();
-  } catch {
-    if (Date.now() - lastWarning > 60000) {
-      lastWarning = Date.now();
-      console.error("LuminaFlow operations ledger write failed. Check database path, disk and permissions.");
-    }
-  }
+function patch(change: ModelPatch) {
+  const target = context.getStore()?.callId;
+  if (target) usage.enqueue({ type: "patch", target, change });
 }
 export function measuredApi(route: string, handle: (req: Request) => Promise<Response>) {
   return async (req: Request) => {
@@ -35,17 +28,14 @@ export function measuredApi(route: string, handle: (req: Request) => Promise<Res
       const v = req.headers.get(name);
       return v && /^[a-zA-Z0-9_.-]{1,120}$/.test(v) ? v : null;
     };
-    observe(() => {
-      const db = database();
-      if (visitor) db.prepare("INSERT OR IGNORE INTO visitors VALUES (?,?)").run(visitor, started);
-      db.prepare("INSERT INTO requests(id,at,route,visitor,project,team) VALUES (?,?,?,?,?,?)").run(
-        id,
-        started,
-        route,
-        visitor,
-        tag("x-studio-project"),
-        tag("x-studio-team"),
-      );
+    usage.enqueue({
+      type: "request",
+      id,
+      at: started,
+      route,
+      visitor,
+      project: tag("x-studio-project"),
+      team: tag("x-studio-team"),
     });
     return context.run({ requestId: id }, async () => {
       let status = 500;
@@ -54,15 +44,7 @@ export function measuredApi(route: string, handle: (req: Request) => Promise<Res
         status = res.status;
         return res;
       } finally {
-        observe(() => {
-          // A transport can finish without a readable receipt or an accepted asynchronous job.
-          database()
-            .prepare("UPDATE calls SET state='unknown' WHERE request_id=? AND state='submitted'")
-            .run(id);
-          database()
-            .prepare("UPDATE requests SET status=?,duration_ms=? WHERE id=?")
-            .run(status, Date.now() - started, id);
-        });
+        usage.enqueue({ type: "finish", id, status, duration: Math.max(0, Date.now() - started) });
       }
     });
   };
@@ -102,31 +84,20 @@ export function startModel(actual?: string) {
   if (!s?.model) return;
   const m = s.model;
   s.callId = randomUUID();
-  observe(() => {
-    database()
-      .prepare(
-        "INSERT INTO calls(id,request_id,at,provider,model,kind,payer,state,feature) VALUES(?,?,?,?,?,?,?,'submitted',?)",
-      )
-      .run(
-        s.callId!,
-        s.requestId,
-        Date.now(),
-        m.provider,
-        (actual || m.model).slice(0, 200),
-        m.kind,
-        m.payer,
-        m.feature,
-      );
+  usage.enqueue({
+    type: "call",
+    id: s.callId,
+    request: s.requestId,
+    at: Date.now(),
+    provider: m.provider,
+    model: (actual || m.model).slice(0, 200),
+    kind: m.kind,
+    payer: m.payer,
+    feature: m.feature,
   });
 }
 export function modelState(state: "failed" | "success" | "unknown") {
-  const s = context.getStore();
-  if (!s?.callId) return;
-  observe(() => {
-    database()
-      .prepare("UPDATE calls SET state=? WHERE id=? AND state IN ('submitted','pending','unknown')")
-      .run(state, s.callId!);
-  });
+  patch({ op: "state", state });
 }
 function measuredNumber(v: unknown) {
   return typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1e12 ? v : null;
@@ -142,10 +113,7 @@ export function textReceipt(
   if (!data || !callId) return;
   recordUsage(data.usage);
   if (typeof data.model === "string" && /^[a-zA-Z0-9_.:/-]{1,200}$/.test(data.model)) {
-    const actual = data.model;
-    observe(() => {
-      database().prepare("UPDATE calls SET model=? WHERE id=?").run(actual, callId);
-    });
+    patch({ op: "name", model: data.model });
   }
   if (Array.isArray(data.choices) && data.choices.length) modelState("success");
 }
@@ -157,16 +125,10 @@ export function recordUsage(usage?: {
 }) {
   const s = context.getStore();
   if (!s?.callId || !usage) return;
-  observe(() => {
-    database()
-      .prepare(
-        "UPDATE calls SET input_tokens=COALESCE(?,input_tokens), output_tokens=COALESCE(?,output_tokens) WHERE id=?",
-      )
-      .run(
-        measuredNumber(usage.prompt_tokens ?? usage.input_tokens),
-        measuredNumber(usage.completion_tokens ?? usage.output_tokens),
-        s.callId!,
-      );
+  patch({
+    op: "usage",
+    input: measuredNumber(usage.prompt_tokens ?? usage.input_tokens),
+    output: measuredNumber(usage.completion_tokens ?? usage.output_tokens),
   });
 }
 function jobKey(base: string, key: string, kind: string, id: string) {
@@ -178,27 +140,10 @@ export function bindJob(base: string, key: string, kind: Kind, id: string, looku
   const s = context.getStore();
   if (!s) return;
   const job = jobKey(base, key, kind, id);
-  observe(() => {
-    const db = database();
-    if (lookup) {
-      const row = db
-        .prepare(
-          "SELECT c.id,q.visitor,q.team,q.project FROM calls c JOIN requests q ON q.id=c.request_id WHERE c.job=? LIMIT 1",
-        )
-        .get(job);
-      if (row) {
-        s.callId = String(row.id);
-        // A known job in the same browser keeps its original workspace when polled from the task drawer.
-        if (row.visitor && row.team)
-          db.prepare("UPDATE requests SET team=?,project=? WHERE id=? AND visitor=?").run(
-            row.team,
-            row.project,
-            s.requestId,
-            row.visitor,
-          );
-      }
-    } else if (s.callId) db.prepare("UPDATE calls SET job=?,state='pending' WHERE id=?").run(job, s.callId);
-  });
+  if (lookup) {
+    s.callId = "job:" + job;
+    usage.enqueue({ type: "poll", request: s.requestId, job });
+  } else if (s.callId) usage.enqueue({ type: "bind", id: s.callId, job });
 }
 export function finishedMedia<
   T extends { status: string; outputMediaType: string; outputs?: string[]; outputUrl?: string },
@@ -210,18 +155,11 @@ export function finishedMedia<
     modelState("unknown");
     return r;
   }
-  observe(() => {
-    database()
-      .prepare("UPDATE calls SET state='success', images=COALESCE(?,images) WHERE id=?")
-      .run(r.outputMediaType === "image" ? count : null, s.callId!);
-  });
+  patch({ op: "media", images: r.outputMediaType === "image" ? count : null });
   return r;
 }
 export function recordSeconds(value: unknown) {
   const s = context.getStore(),
     number = measuredNumber(typeof value === "string" && /^\d+(\.\d+)?$/.test(value) ? Number(value) : value);
-  if (s?.callId && number !== null)
-    observe(() => {
-      database().prepare("UPDATE calls SET seconds=? WHERE id=?").run(number, s.callId!);
-    });
+  if (s?.callId && number !== null) patch({ op: "seconds", seconds: number });
 }

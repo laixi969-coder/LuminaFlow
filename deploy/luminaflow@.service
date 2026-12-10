@@ -1,0 +1,19 @@
+[Unit]
+Description=LuminaFlow %i
+After=network.target
+
+[Service]
+Type=simple
+User=luminaflow-%i
+Group=luminaflow-%i
+WorkingDirectory=/srv/luminaflow/current/%i
+Environment=NODE_ENV=production
+EnvironmentFile=/etc/luminaflow/%i.env
+ExecStart=/usr/bin/env node /srv/luminaflow/current/%i/start.cjs
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=90
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

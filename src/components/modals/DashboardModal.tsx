@@ -4,7 +4,6 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   Database,
   Download,
-  ExternalLink,
   Flame,
   HardDrive,
   Plus,
@@ -144,15 +143,6 @@ export function DashboardModal() {
             <HardDrive className="h-3.5 w-3.5" strokeWidth={1.5} />
             <span>存储管理</span>
           </button>
-          <a
-            href="/admin/operations"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="ml-auto inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-[var(--ink-2)] hover:bg-[var(--panel-3)]"
-          >
-            管理员运营看板
-            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-          </a>
         </div>
 
         <div className="flex-1 space-y-4 overflow-y-auto p-6">
