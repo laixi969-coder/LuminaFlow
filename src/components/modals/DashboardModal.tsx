@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   Database,
   Download,
+  ExternalLink,
   Flame,
   HardDrive,
   Plus,
@@ -124,7 +125,7 @@ export function DashboardModal() {
         </div>
 
         {/* Tabs */}
-        <div className="flex items-center gap-1 border-b border-[var(--border)] px-6 py-2">
+        <div className="flex flex-wrap items-center gap-1 border-b border-[var(--border)] px-6 py-2">
           <button
             onClick={() => setTab("credits")}
             className={`flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors ${
@@ -143,6 +144,15 @@ export function DashboardModal() {
             <HardDrive className="h-3.5 w-3.5" strokeWidth={1.5} />
             <span>存储管理</span>
           </button>
+          <a
+            href="/admin/operations-preview.html"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="ml-auto inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-[var(--ink-2)] hover:bg-[var(--panel-3)]"
+          >
+            运营看板示例
+            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+          </a>
         </div>
 
         <div className="flex-1 space-y-4 overflow-y-auto p-6">
