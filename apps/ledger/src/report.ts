@@ -106,7 +106,7 @@ function readReport(days: number, now: number) {
     )
     .all(start, end, start, end, last, last);
   const events =
-    period(`SELECT name,feature,COUNT(*) events,COUNT(DISTINCT visitor) people,COUNT(DISTINCT visitor||':'||project) projects
+    period(`SELECT name,feature,COUNT(*) events,COUNT(DISTINCT visitor) people,COUNT(DISTINCT visitor||':'||COALESCE(team,'')||':'||project) projects
     FROM events WHERE at>=? AND at<? GROUP BY name,feature ORDER BY events DESC`);
   const teams =
     period(`SELECT visitor||'/'||team workspace,COUNT(DISTINCT CASE WHEN name='project' THEN project END) projects,
@@ -120,9 +120,9 @@ function readReport(days: number, now: number) {
   const attribution = period(
     rated +
       ` SELECT model,provider,payer,currency,CASE WHEN team IS NULL THEN '未关联' ELSE COALESCE(visitor,'匿名')||'/'||team END workspace,
-    COALESCE((SELECT e.feature FROM events e WHERE e.name='template' AND e.visitor=r.visitor AND e.project=r.project LIMIT 1), feature,route) source,
+    COALESCE((SELECT e.feature FROM events e WHERE e.name='template' AND e.visitor=r.visitor AND e.team IS r.team AND e.project=r.project LIMIT 1), feature,route) source,
     COUNT(*) calls,COUNT(DISTINCT visitor||':'||project) projects,
-    COUNT(DISTINCT CASE WHEN EXISTS(SELECT 1 FROM events e WHERE e.name='export' AND e.visitor=r.visitor AND e.project=r.project)
+    COUNT(DISTINCT CASE WHEN EXISTS(SELECT 1 FROM events e WHERE e.name='export' AND e.visitor=r.visitor AND e.team IS r.team AND e.project=r.project)
       THEN visitor||':'||project END) exported,SUM(cost) cost,SUM(cost IS NULL) unknown
     FROM rated r GROUP BY model,provider,payer,currency,workspace,source ORDER BY cost DESC`,
   );

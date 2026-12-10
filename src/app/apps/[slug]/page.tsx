@@ -1,6 +1,7 @@
 "use client";
 
 import { operationHeaders } from "@/lib/operations/activity";
+import { pollGenerationTask } from "@/lib/api/pollGenerationTask";
 import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
@@ -373,14 +374,9 @@ export default function SingleAppWorkbenchPage() {
 
   const pollAsyncJob = async (taskId: string, ref: ExternalPollRef) => {
     try {
-      const res = await fetch("/api/generate/poll", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ externalPoll: ref, apiConfig }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setResultNote(data.error || "查询状态失败");
+      const data = await pollGenerationTask(ref, apiConfig);
+      if (data.status === "failed") {
+        setResultNote(data.error);
         updateTask(taskId, { status: "failed", error: data.error });
         setActivePoll(null);
         return;

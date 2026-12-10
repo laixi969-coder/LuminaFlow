@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import { CheckCircle2, Clock, RefreshCw, X, XCircle } from "lucide-react";
 import { useStudioStore } from "@/store/useStudioStore";
+import { pollGenerationTask } from "@/lib/api/pollGenerationTask";
 import type { GenerationTask } from "@/types/studio";
 
 export function TasksDrawer() {
@@ -16,14 +17,9 @@ export function TasksDrawer() {
     if (!task.externalPoll) return;
     setPollingId(task.id);
     try {
-      const res = await fetch("/api/generate/poll", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ externalPoll: task.externalPoll, apiConfig }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        updateTask(task.id, { status: "failed", error: data.error || "轮询失败" });
+      const data = await pollGenerationTask(task.externalPoll, apiConfig);
+      if (data.status === "failed") {
+        updateTask(task.id, { status: "failed", error: data.error });
       } else if (data.status === "succeeded") {
         updateTask(task.id, {
           status: "succeeded",
@@ -42,6 +38,8 @@ export function TasksDrawer() {
       } else {
         updateTask(task.id, { outputText: data.note });
       }
+    } catch (error) {
+      updateTask(task.id, { outputText: error instanceof Error ? error.message : "暂时无法查询任务进度" });
     } finally {
       setPollingId(null);
     }

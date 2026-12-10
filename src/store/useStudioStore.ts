@@ -38,6 +38,16 @@ function uid(prefix: string) {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
+function changesOrigin(current: string, next?: string) {
+  if (next === undefined || current === next) return false;
+  try {
+    return new URL(current).origin !== new URL(next).origin;
+  } catch {
+    // An empty or partially edited URL cannot retain a previous destination's key.
+    return true;
+  }
+}
+
 function copyGraph(nodes: StudioNode[], edges: StudioEdge[]) {
   const ids = new Map(nodes.map(node => [node.id, uid("node")]));
   return {
@@ -517,7 +527,23 @@ export const useStudioStore = create<StudioState>()(
       dismissToast: (id) =>
         set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
       updateApiConfig: (patch) =>
-        set((s) => ({ apiConfig: { ...s.apiConfig, ...patch } })),
+        set(({ apiConfig }) => {
+          const next = { ...apiConfig, ...patch };
+          if (changesOrigin(apiConfig.llmBaseUrl, patch.llmBaseUrl)) {
+            next.llmApiKey = patch.llmApiKey ?? "";
+          }
+          for (const channel of ["image", "video"] as const) {
+            const base = `${channel}BaseUrl` as const;
+            const protocol = `${channel}Protocol` as const;
+            if (changesOrigin(apiConfig[base], patch[base]) || next[protocol] !== apiConfig[protocol]) {
+              const key = `${channel}ApiKey` as const;
+              const secret = `${channel}SecretKey` as const;
+              next[key] = patch[key] ?? "";
+              next[secret] = patch[secret] ?? "";
+            }
+          }
+          return { apiConfig: next };
+        }),
 
       deductCredits: (amount, reason) =>
         set((s) => {

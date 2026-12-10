@@ -1,5 +1,6 @@
 "use client";
 import { activity } from "@/lib/operations/activity";
+import { useStudioStore } from "@/store/useStudioStore";
 import { useState } from "react";
 import { Download, X } from "lucide-react";
 import type { CanvasProject, StudioNode } from "@/types/studio";
@@ -74,6 +75,8 @@ export function ProjectFiles({
   project: CanvasProject;
   onClose: () => void;
 }) {
+  const activeTeamId = useStudioStore((s) => s.activeTeamId);
+  const team = project.teamId ?? activeTeamId;
   const files = project.nodes.filter(
     (n) =>
       n.data.outputUrl ||
@@ -127,7 +130,7 @@ export function ProjectFiles({
         }
       }
       await exportArtwork(format, project.name, output);
-      activity("export", format, project.id, project.teamId);
+      activity("export", format, project.id, team);
     } catch (e) {
       setError(e instanceof Error ? e.message : "交付文件生成失败");
     } finally {
@@ -211,7 +214,7 @@ export function ProjectFiles({
                       n.data.label + ".txt",
                       "text/plain;charset=utf-8",
                     );
-                    activity("export", "txt", project.id, project.teamId);
+                    activity("export", "txt", project.id, team);
                   }}
                 >
                   <Download size={13} />

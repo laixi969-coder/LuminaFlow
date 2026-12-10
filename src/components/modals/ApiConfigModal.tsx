@@ -7,11 +7,12 @@ import { operationHeaders } from "@/lib/operations/activity";
 import {
   DEFAULT_COMFYUI_WORKFLOW,
   defaultBaseUrlForProtocol,
+  IMAGE_PROTOCOLS,
+  VIDEO_PROTOCOLS,
   LATEST_IMAGE_MODELS,
   LATEST_LLM_MODELS,
   LATEST_VIDEO_MODELS,
 } from "@/data/models";
-import type { ImageProviderProtocol, VideoProviderProtocol } from "@/types/studio";
 
 type ConfigTab = "llm" | "image" | "video" | "comfyui";
 
@@ -52,22 +53,6 @@ const LLM_PRESETS = [
     llmModel: "qwen3:14b",
     llmApiKey: "ollama-local",
   },
-];
-
-const IMAGE_PROTOCOLS: Array<{ id: ImageProviderProtocol; label: string; desc: string; defaultModel: string }> = [
-  { id: "fal", label: "Fal.ai", desc: "FLUX.2 Pro / Imagen 4 队列", defaultModel: "fal-ai/flux-2-pro" },
-  { id: "jimeng", label: "即梦 (火山方舟)", desc: "Seedream 5.0 / 4.0", defaultModel: "doubao-seedream-5-0-260128" },
-  { id: "kling", label: "可灵 Kling", desc: "官方 AK/SK JWT", defaultModel: "kling-v2-1" },
-  { id: "comfyui", label: "ComfyUI 本地", desc: "127.0.0.1:8188", defaultModel: "comfyui-workflow" },
-  { id: "openai-compat", label: "OpenAI / 硅基流动", desc: "/images/generations", defaultModel: "gpt-image-1.5" },
-];
-
-const VIDEO_PROTOCOLS: Array<{ id: VideoProviderProtocol; label: string; desc: string; defaultModel: string }> = [
-  { id: "kling", label: "可灵 Kling 官方", desc: "V2.6 / V2.5 Turbo · HS256 JWT", defaultModel: "kling-v2-6" },
-  { id: "jimeng", label: "即梦 Seedance", desc: "火山方舟 v3 异步任务", defaultModel: "doubao-seedance-2-0-260128" },
-  { id: "fal", label: "Fal.ai 队列", desc: "Kling V3 / Veo 3 / Wan 2.2", defaultModel: "fal-ai/kling-video/v2.6/pro/text-to-video" },
-  { id: "comfyui", label: "ComfyUI 本地", desc: "本地视频工作流", defaultModel: "comfyui-video-workflow" },
-  { id: "custom-http", label: "自定义中转", desc: "通用 HTTP POST", defaultModel: "custom-video" },
 ];
 
 export function ApiConfigModal() {

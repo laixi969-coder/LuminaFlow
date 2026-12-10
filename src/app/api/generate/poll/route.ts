@@ -6,6 +6,7 @@ import {
   pollComfyUITask,
   pollFalTask,
   ProviderPolicyError,
+  ProviderTaskFailedError,
   pollJimengTask,
   pollKlingTask,
 } from "@/lib/providers/mediaAdapters";
@@ -78,7 +79,7 @@ async function handlePOST(req: Request) {
     if (ref.protocol === "comfyui") {
       const result = await pollComfyUITask({
         baseUrl: providers.comfy.baseUrl,
-        inlineOutput: body.remake === true,
+        inlineOutput: body.remake === true || ref.inlineOutput === true,
         promptId: ref.taskId,
         kind: ref.kind,
       });
@@ -87,9 +88,12 @@ async function handlePOST(req: Request) {
 
     return NextResponse.json({ error: `不支持轮询协议：${ref.protocol}` }, { status: 400 });
   } catch (err) {
+    if (err instanceof ProviderTaskFailedError) {
+      return NextResponse.json({ status: "failed", error: err.message }, { status: 502 });
+    }
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "轮询查询异常" },
-      { status: err instanceof ProviderPolicyError ? 400 : 500 }
+      { status: err instanceof ProviderPolicyError ? 400 : 502 }
     );
   }
 }

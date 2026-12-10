@@ -1,4 +1,5 @@
 import { operationHeaders, workspaceHeaders } from "@/lib/operations/activity";
+import { pollGenerationTask } from "@/lib/api/pollGenerationTask";
 import { useStudioStore } from "@/store/useStudioStore";
 import type {
   ApiProviderConfig,
@@ -165,7 +166,7 @@ async function runStep(
           aspectRatio,
           false,
           voices,
-          workspaceHeaders(project.teamId, project.id),
+          workspaceHeaders(project.teamId ?? store.activeTeamId, project.id),
         ),
       );
       providerLabel = "本地 FFmpeg";
@@ -223,13 +224,15 @@ async function runStep(
           url = known.outputUrl;
           break;
         }
-        const data = await post("/api/generate/poll", {
-          externalPoll: poll,
+        const data = await pollGenerationTask(poll, cfg, {
           remake: true,
-          apiConfig: cfg,
+          team: project.teamId ?? store.activeTeamId,
+          project: project.id,
         });
-        if (data.status === "failed")
-          throw new Error(data.error || "生成任务失败");
+        if (data.status === "failed") {
+          state().updateTask(taskId, { status: "failed", error: data.error });
+          throw new Error(data.error);
+        }
         if (data.status === "succeeded") {
           if (!data.outputUrl || data.outputMediaType !== mediaType)
             throw new Error("任务未返回所需成品");
@@ -266,11 +269,10 @@ async function runStep(
   } catch (e) {
     const message = e instanceof Error ? e.message : "生成失败";
     const task = state().tasks.find((t) => t.id === taskId);
-    if (
-      !task?.externalPoll ||
-      !/仍在处理|网络|fetch|超时|502|503/i.test(message)
-    )
+    if (!task?.externalPoll)
       state().updateTask(taskId, { status: "failed", error: message });
+    else if (task.status === "running")
+      state().updateTask(taskId, { outputText: message });
     patch({ status: "error", outputNote: message });
     throw e;
   }

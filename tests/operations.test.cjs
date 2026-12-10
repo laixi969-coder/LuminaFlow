@@ -224,6 +224,45 @@ test("events deduplicate and retention only includes mature cohorts", async () =
   assert.equal(report().cohort[0].d7, null);
   assert.equal(report().daily.at(-1).newUsers, 1);
 });
+
+test("an accepted generation survives unavailable polls and is charged once when its file arrives", async (t) => {
+  const base = "https://queue.fal.run", model = "fal-ai/flux-2-pro", id = "queued-cover";
+  const apiConfig = { imageProtocol: "fal", imageBaseUrl: base, imageModel: model, imageApiKey: "fixture" };
+  const queue = pub.get(base);
+  const resultPath = "/" + model + "/requests/" + id, statusPath = resultPath + "/status";
+  queue.intercept({ method: "POST", path: "/" + model }).reply(200, {
+    request_id: id, status_url: base + statusPath, response_url: base + resultPath,
+  });
+  queue.intercept({ path: statusPath }).reply(503, {});
+  const response = await route("generate").POST(req("generate", { prompt: "茶杯", appSlug: "image-generate", apiConfig }));
+  assert.equal(response.status, 200);
+  const accepted = await response.json();
+  assert.equal(accepted.status, "running");
+  assert.equal(accepted.externalPoll.taskId, id);
+  assert.equal(database().prepare("SELECT state FROM calls").get().state, "pending");
+
+  const { pollGenerationTask } = load("@/lib/api/pollGenerationTask");
+  t.mock.method(globalThis, "fetch", async (path, init) => {
+    assert.equal(path, "/api/generate/poll");
+    return route("generate/poll").POST(req("generate/poll", JSON.parse(init.body)));
+  });
+  const poll = () => pollGenerationTask(accepted.externalPoll, apiConfig);
+  queue.intercept({ path: statusPath }).reply(429, {});
+  await assert.rejects(poll, /429/);
+  queue.intercept({ path: statusPath }).reply(200, { status: "COMPLETED" });
+  queue.intercept({ path: resultPath }).reply(200, { images: [] });
+  await assert.rejects(poll, /媒体文件/);
+  assert.equal(database().prepare("SELECT state FROM calls").get().state, "pending");
+
+  const output = "https://media.example/cover.png";
+  queue.intercept({ path: statusPath }).reply(200, { status: "COMPLETED" });
+  queue.intercept({ path: resultPath }).reply(200, { images: [{ url: output }] });
+  assert.equal((await poll()).outputUrl, output);
+  addRate({ provider: "queue.fal.run", model, since: today, currency: "CNY", unit: "image", price: 2 });
+  const [row] = report().models;
+  assert.deepEqual([row.calls, row.succeeded, row.images, row.cost], [1, 1, 1, 2]);
+  pub.assertNoPendingInterceptors();
+});
 test("reconciliation reports missing prices, currency mismatch and bill-only lines", () => {
   const db = database(),
     now = Date.now(),
@@ -281,6 +320,35 @@ test("synchronous media receipts attribute measured output and same-browser proj
   assert.equal(r.attribution[0].source, "poster-remake");
   assert.equal(r.attribution[0].exported, 1);
   assert.equal(r.attribution[0].workspace, user + "/team-1");
+});
+
+test("project counts, template sources and deliveries are scoped to each visitor and team", async () => {
+  const apiConfig = { imageProtocol: "openai-compat", imageApiKey: "fixture", imageBaseUrl: "https://images.example/v1" };
+  const project = "catalog";
+  for (const team of ["team-a", "team-b", null]) {
+    const headers = { "x-studio-project": project };
+    if (team) headers["x-studio-team"] = team;
+    const record = (name, feature) => route("activity").POST(req("activity", {
+      id: randomUUID(), name, feature, project, team,
+    }));
+    await record("project", "canvas");
+    if (team !== "team-b") {
+      await record("export", "png");
+      await record("template", team ? "poster" : "legacy");
+    }
+    pub.get("https://images.example").intercept({ method: "POST", path: "/v1/images/generations" })
+      .reply(200, { data: [{ url: "https://media.example/cover.png" }] });
+    const result = await route("generate").POST(req("generate", {
+      prompt: "catalog cover", appSlug: "image-generate", apiConfig,
+    }, headers));
+    assert.equal(result.status, 200);
+  }
+  const r = report();
+  assert.equal(r.events.find((e) => e.name === "project").projects, 3);
+  const rows = Object.fromEntries(r.attribution.map((a) => [a.workspace, [a.source, a.exported]]));
+  assert.deepEqual(rows[user + "/team-a"], ["poster", 1]);
+  assert.deepEqual(rows[user + "/team-b"], ["image-generate", 0]);
+  assert.deepEqual(rows["未关联"], ["legacy", 1]);
 });
 
 test("model selection uses the provider receipt and failed submissions stay unpriced", async () => {

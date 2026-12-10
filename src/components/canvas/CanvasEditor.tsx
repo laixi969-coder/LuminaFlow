@@ -1,6 +1,7 @@
 "use client";
 
 import { operationHeaders } from "@/lib/operations/activity";
+import { pollGenerationTask } from "@/lib/api/pollGenerationTask";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -269,17 +270,9 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
         }
         inFlight = true;
         try {
-          const res = await fetch("/api/generate/poll", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              externalPoll,
-              apiConfig: useStudioStore.getState().apiConfig,
-            }),
-          });
+          const data = await pollGenerationTask(externalPoll, useStudioStore.getState().apiConfig);
           if (!mountedRef.current) return;
-          const data = await res.json();
-          if (!res.ok) {
+          if (data.status === "failed") {
             clearInterval(timer);
             pollTimersRef.current.delete(timer);
             updateNodeData(projectId, nodeId, { status: "error", outputNote: data.error });

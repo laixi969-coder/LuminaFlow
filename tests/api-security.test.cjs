@@ -58,6 +58,7 @@ test("JSON input enforces its media type, shape and byte limit, including chunke
   assert.equal((await route("env-status").POST(json("env-status", {}, { "content-type": "text/plain" }))).status, 415);
   assert.equal((await route("env-status").POST(json("env-status", []))).status, 400);
   assert.equal((await route("env-status").POST(json("env-status", { apiConfig: { imageApiKey: [] } }))).status, 400);
+  assert.equal((await route("env-status").POST(json("env-status", { apiConfig: { imageProtocol: "unsupported" } }))).status, 400);
   assert.equal((await readJsonRequest(json("agent", {}, { "content-length": "80" }), 64)).status, 413);
   const makeRequest = () => {
     const chunks = ['{"prompt":', '"茶杯"}'];
@@ -117,6 +118,49 @@ test("server keys stay with the configured provider and credentialed redirects s
   publicNet.assertNoPendingInterceptors();
 });
 
+test("a browser media key uses the selected protocol's endpoint and model defaults", async () => {
+  process.env.IMAGE_PROTOCOL = "fal";
+  process.env.IMAGE_API_BASE_URL = "https://queue.fal.run";
+  process.env.IMAGE_MODEL = "fal-ai/flux-2-pro";
+  process.env.VIDEO_PROTOCOL = "kling";
+  process.env.VIDEO_API_BASE_URL = "https://kling.example";
+  const apiConfig = { imageProtocol: "openai-compat", imageApiKey: "image-fixture" };
+  publicNet.get("https://api.openai.com")
+    .intercept({ path: "/v1/images/generations", method: "POST", headers: { authorization: "Bearer image-fixture" } })
+    .reply(async ({ body }) => {
+      assert.equal((await new Response(body).json()).model, "gpt-image-1.5");
+      return { statusCode: 200, data: { data: [{ url: "https://media.example/cover.png" }] } };
+    });
+  const result = await route("generate").POST(json("generate", { appSlug: "image-generate", prompt: "茶杯", apiConfig }));
+  assert.equal(result.status, 200, await result.text());
+  const custom = resolveProviders({ videoProtocol: "custom-http", videoApiKey: "video-fixture" }).video;
+  assert.equal(custom.baseUrl, "");
+  assert.equal(custom.isLive, false);
+  assert.equal(resolveProviders({ videoProtocol: "kling", videoApiKey: "own-fixture" }).video.baseUrl, "https://kling.example");
+  publicNet.assertNoPendingInterceptors();
+});
+
+test("Fal video uses the configured text-to-video preset when only the protocol and key are selected", async () => {
+  const base = "https://queue.fal.run";
+  const modelPath = "/fal-ai/kling-video/v2.6/pro/text-to-video";
+  const resultPath = "/fal-ai/kling-video/requests/clip-1";
+  const queue = publicNet.get(base);
+  queue.intercept({ path: modelPath, method: "POST" }).reply(async ({ body }) => {
+    const submitted = await new Response(body).json();
+    assert.equal(submitted.prompt, "茶杯");
+    assert.equal(submitted.start_image_url, undefined);
+    return { statusCode: 200, data: { request_id: "clip-1", status_url: base + resultPath + "/status", response_url: base + resultPath } };
+  });
+  queue.intercept({ path: resultPath + "/status" }).reply(200, { status: "COMPLETED" });
+  queue.intercept({ path: resultPath }).reply(200, { video: { url: "https://media.example/clip.mp4" } });
+  const response = await route("generate").POST(json("generate", {
+    appSlug: "video-generate", prompt: "茶杯", apiConfig: { videoProtocol: "fal", videoApiKey: "fixture" },
+  }));
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).outputUrl, "https://media.example/clip.mp4");
+  publicNet.assertNoPendingInterceptors();
+});
+
 test("the socket lookup checks every DNS answer before returning addresses to the connector", async () => {
   const entries = [{ address: "8.8.8.8", family: 4 }, { address: "10.20.30.40", family: 4 }];
   const lookup = allowed => new Promise((resolve, reject) => {
@@ -145,6 +189,10 @@ test("Fal polls a matching status and result pair for the submitted task", async
   queue.intercept({ path: resultPath, headers }).reply(200, { images: [{ url: "https://media.example/cup.png" }] });
   const result = await (await poll(ref)).json();
   assert.equal(result.outputUrl, "https://media.example/cup.png");
+  queue.intercept({ path: resultPath + "/status", headers }).reply(200, { status: "FAILED" });
+  const failed = await poll(ref);
+  assert.equal(failed.status, 502);
+  assert.equal((await failed.json()).status, "failed");
   publicNet.assertNoPendingInterceptors();
 });
 

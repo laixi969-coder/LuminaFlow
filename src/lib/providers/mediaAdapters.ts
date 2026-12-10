@@ -284,8 +284,37 @@ function mapAspectToDimensions(aspectRatio: string): {
   }
 }
 
-async function sleep(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+export class ProviderTaskFailedError extends Error {}
+
+function taskFailed(message: string): never {
+  modelState("failed");
+  throw new ProviderTaskFailedError(message);
+}
+
+function mediaFiles(values: unknown[]) {
+  const outputs = values.filter((value): value is string => typeof value === "string" && !!value.trim());
+  if (!outputs.length) throw new Error("生成通道未返回可读取的媒体文件");
+  return { outputUrl: outputs[0], outputs };
+}
+
+async function pollSubmittedTask(
+  pending: MediaAdapterResult,
+  attempts: number,
+  intervalMs: number,
+  poll: () => Promise<MediaAdapterResult>,
+): Promise<MediaAdapterResult> {
+  for (let i = 0; i < attempts; i++) {
+    await new Promise((resolve) => setTimeout(resolve, intervalMs));
+    try {
+      const result = await poll();
+      if (result.status === "succeeded") return result;
+    } catch (error) {
+      if (error instanceof ProviderPolicyError || error instanceof ProviderTaskFailedError) throw error;
+      // Submission already succeeded. Give the caller the receipt so it can resume this job.
+      return { ...pending, note: "任务已提交，暂时无法查询进度，可在生成任务中继续查询。" };
+    }
+  }
+  return pending;
 }
 
 export function sanitizeSafeId(id: string, label: string): string {
@@ -419,21 +448,7 @@ export async function runKlingAdapter(params: {
   bindJob(base, params.accessKey, params.kind, taskId);
   const pollUrl = `${endpoint}/${taskId}`;
 
-  const maxAttempts = params.kind === "image" ? 6 : 2;
-  for (let i = 0; i < maxAttempts; i++) {
-    await sleep(2000);
-    const poll = await pollKlingTask({
-      baseUrl: base,
-      taskId,
-      videoMode,
-      accessKey: params.accessKey,
-      secretKey: params.secretKey,
-      kind: params.kind,
-    });
-    if (poll.status === "succeeded") return poll;
-  }
-
-  return {
+  const pending: MediaAdapterResult = {
     status: "running",
     providerMode: "live",
     providerLabel: `Kling · ${params.model}`,
@@ -448,6 +463,16 @@ export async function runKlingAdapter(params: {
       videoMode,
     },
   };
+  return pollSubmittedTask(pending, params.kind === "image" ? 6 : 2, 2000, () =>
+    pollKlingTask({
+      baseUrl: base,
+      taskId,
+      videoMode,
+      accessKey: params.accessKey,
+      secretKey: params.secretKey,
+      kind: params.kind,
+    })
+  );
 }
 
 function klingEndpoint(base: string, kind: "image" | "video", videoMode?: string) {
@@ -484,21 +509,17 @@ export async function pollKlingTask(params: {
   const json = await res.json();
   const taskStatus = json?.data?.task_status || json?.task_status;
   if (taskStatus === "failed") {
-    modelState("failed");
-    throw new Error("可灵任务失败，请在供应商任务记录中查看详情");
+    taskFailed("可灵任务失败，请在供应商任务记录中查看详情");
   }
   if (taskStatus === "succeed" || taskStatus === "succeeded") {
     const result = json?.data?.task_result;
     if (params.kind === "image") {
-      const urls: string[] = (result?.images || [])
-        .map((img: { url: string }) => img.url)
-        .filter(Boolean);
+      const urls = (result?.images || []).map((img: { url?: string }) => img?.url);
       return {
         status: "succeeded",
         providerMode: "live",
         providerLabel: "Kling 官方",
-        outputUrl: urls[0],
-        outputs: urls,
+        ...mediaFiles(urls),
         outputMediaType: "image",
         note: "可灵 Kling 图像渲染完成",
       };
@@ -509,8 +530,7 @@ export async function pollKlingTask(params: {
       status: "succeeded",
       providerMode: "live",
       providerLabel: "Kling 官方",
-      outputUrl: videoUrl,
-      outputs: videoUrl ? [videoUrl] : [],
+      ...mediaFiles([videoUrl]),
       outputMediaType: "video",
       note: "可灵 Kling 视频渲染完成",
     };
@@ -568,18 +588,16 @@ export async function runJimengAdapter(params: {
     }
     const json = await res.json();
     recordUsage(json.usage);
-    const urls: string[] = (json?.data || [])
+    const urls = (json?.data || [])
       .map((item: { url?: string; b64_json?: string }) =>
         item.url ? item.url : item.b64_json ? `data:image/png;base64,${item.b64_json}` : ""
-      )
-      .filter(Boolean);
+      );
 
     return {
       status: "succeeded",
       providerMode: "live",
       providerLabel: `即梦 · ${params.model}`,
-      outputUrl: urls[0],
-      outputs: urls,
+      ...mediaFiles(urls),
       outputMediaType: "image",
       note: `即梦 Seedream（${params.model}）出图完成`,
     };
@@ -621,13 +639,7 @@ export async function runJimengAdapter(params: {
   bindJob(base, params.apiKey, "video", taskId);
   const pollUrl = `${base}/contents/generations/tasks/${taskId}`;
 
-  for (let i = 0; i < 2; i++) {
-    await sleep(2000);
-    const poll = await pollJimengTask({ baseUrl: base, taskId, apiKey: params.apiKey });
-    if (poll.status === "succeeded") return poll;
-  }
-
-  return {
+  const pending: MediaAdapterResult = {
     status: "running",
     providerMode: "live",
     providerLabel: `即梦 · ${params.model}`,
@@ -641,6 +653,7 @@ export async function runJimengAdapter(params: {
       kind: "video",
     },
   };
+  return pollSubmittedTask(pending, 2, 2000, () => pollJimengTask({ baseUrl: base, taskId, apiKey: params.apiKey }));
 }
 
 export async function pollJimengTask(params: {
@@ -662,8 +675,7 @@ export async function pollJimengTask(params: {
   const json = await res.json();
   const st = json?.status;
   if (st === "failed" || st === "cancelled") {
-    modelState("failed");
-    throw new Error(`即梦任务未完成（${st}）`);
+    taskFailed(`即梦任务未完成（${st}）`);
   }
   if (st === "succeeded") {
     recordUsage(json.usage);
@@ -673,8 +685,7 @@ export async function pollJimengTask(params: {
       status: "succeeded",
       providerMode: "live",
       providerLabel: "即梦 Seedance",
-      outputUrl: videoUrl,
-      outputs: videoUrl ? [videoUrl] : [],
+      ...mediaFiles([videoUrl]),
       outputMediaType: "video",
       note: "即梦 Seedance 视频渲染完成",
     };
@@ -761,22 +772,7 @@ export async function runFalAdapter(params: {
     throw new Error("Fal.ai 未返回 status_url / response_url");
   }
 
-  const maxAttempts = params.kind === "image" ? 10 : 3;
-  for (let i = 0; i < maxAttempts; i++) {
-    await sleep(1800);
-    const poll = await pollFalTask({
-      baseUrl: base,
-      taskId: requestId,
-      statusUrl,
-      responseUrl,
-      apiKey: params.apiKey,
-      kind: params.kind,
-      modelLabel: modelPath,
-    });
-    if (poll.status === "succeeded") return poll;
-  }
-
-  return {
+  const pending: MediaAdapterResult = {
     status: "running",
     providerMode: "live",
     providerLabel: `Fal.ai · ${modelPath}`,
@@ -791,6 +787,17 @@ export async function runFalAdapter(params: {
       kind: params.kind,
     },
   };
+  return pollSubmittedTask(pending, params.kind === "image" ? 10 : 3, 1800, () =>
+    pollFalTask({
+      baseUrl: base,
+      taskId: requestId,
+      statusUrl,
+      responseUrl,
+      apiKey: params.apiKey,
+      kind: params.kind,
+      modelLabel: modelPath,
+    })
+  );
 }
 
 export async function pollFalTask(params: {
@@ -820,21 +827,19 @@ export async function pollFalTask(params: {
   if (!stRes.ok) throw new Error(`Fal.ai 状态查询失败 (${stRes.status})`);
   const stJson = await stRes.json();
   if (stJson.status === "FAILED") {
-    modelState("failed");
-    throw new Error("Fal.ai 任务失败，请在供应商任务记录中查看详情");
+    taskFailed("Fal.ai 任务失败，请在供应商任务记录中查看详情");
   }
   if (stJson.status === "COMPLETED") {
     const finalRes = await fetchWithTimeout(params.responseUrl, { headers }, 25000, { ...queueOptions, expectedPath: result.pathname });
     if (!finalRes.ok) throw new Error(`Fal.ai 拉取结果失败 (${finalRes.status})`);
     const data = await finalRes.json();
     if (params.kind === "image") {
-      const urls: string[] = (data.images || []).map((x: { url: string }) => x.url).filter(Boolean);
+      const urls = (data.images || []).map((x: { url?: string }) => x?.url);
       return {
         status: "succeeded",
         providerMode: "live",
         providerLabel: `Fal.ai · ${params.modelLabel || "Image"}`,
-        outputUrl: urls[0],
-        outputs: urls,
+        ...mediaFiles(urls),
         outputMediaType: "image",
         note: "Fal.ai 图像渲染完成",
       };
@@ -845,8 +850,7 @@ export async function pollFalTask(params: {
       status: "succeeded",
       providerMode: "live",
       providerLabel: `Fal.ai · ${params.modelLabel || "Video"}`,
-      outputUrl: videoUrl,
-      outputs: videoUrl ? [videoUrl] : [],
+      ...mediaFiles([videoUrl]),
       outputMediaType: "video",
       note: "Fal.ai 视频渲染完成",
     };
@@ -959,13 +963,7 @@ export async function runComfyUIAdapter(params: {
   const promptId = sanitizeSafeId(String(submitJson.prompt_id || ""), "ComfyUI prompt_id");
 
   bindJob(base, "", params.kind, promptId);
-  for (let i = 0; i < 12; i++) {
-    await sleep(1500);
-    const poll = await pollComfyUITask({ baseUrl: base, promptId, kind: params.kind, inlineOutput: !!params.referenceImageUrl });
-    if (poll.status === "succeeded") return poll;
-  }
-
-  return {
+  const pending: MediaAdapterResult = {
     status: "running",
     providerMode: "live",
     providerLabel: "ComfyUI 本地",
@@ -976,8 +974,12 @@ export async function runComfyUIAdapter(params: {
       taskId: promptId,
       baseUrl: base,
       kind: params.kind,
+      inlineOutput: Boolean(params.referenceImageUrl),
     },
   };
+  return pollSubmittedTask(pending, 12, 1500, () =>
+    pollComfyUITask({ baseUrl: base, promptId, kind: params.kind, inlineOutput: !!params.referenceImageUrl })
+  );
 }
 
 export async function pollComfyUITask(params: {
@@ -1006,8 +1008,7 @@ export async function pollComfyUITask(params: {
 
   const urls: string[] = [];
   if (entry.status?.status_str === "error") {
-    modelState("failed");
-    throw new Error("ComfyUI 工作流执行失败，请查看本地队列日志");
+    taskFailed("ComfyUI 工作流执行失败，请查看本地队列日志");
   }
   for (const nodeOut of Object.values(entry.outputs || {}) as Array<{
     images?: Array<{ filename: string; subfolder?: string; type?: string }>;
@@ -1027,7 +1028,7 @@ export async function pollComfyUITask(params: {
     }
   }
 
-  if (entry.status?.completed && !urls.length) throw new Error("ComfyUI 工作流没有输出所需的" + (params.kind === "image" ? "图片" : "视频"));
+  if (entry.status?.completed && !urls.length) taskFailed("ComfyUI 工作流没有输出所需的" + (params.kind === "image" ? "图片" : "视频"));
   if (urls.length > 0) {
     if (params.inlineOutput) {
       const media = await fetchWithTimeout(urls[0], {}, 30000, { ...comfySafeOpts, maxResponseBytes:params.kind==="image"?9*1024*1024:32*1024*1024 });

@@ -4,12 +4,18 @@ import type { ApiProviderConfig } from "@/types/studio";
 import { NextResponse } from "next/server";
 
 import { resolveProviders } from "@/lib/providers";
+import { ProviderPolicyError } from "@/lib/providers/mediaAdapters";
 
 async function handlePOST(req: Request) {
   const body = await readJsonRequest<{ apiConfig?: Partial<ApiProviderConfig> }>(req);
   if (body instanceof Response) return body;
-  const { image, video } = resolveProviders(body.apiConfig);
-  return NextResponse.json({ image: image.isLive, video: video.isLive });
+  try {
+    const { image, video } = resolveProviders(body.apiConfig);
+    return NextResponse.json({ image: image.isLive, video: video.isLive });
+  } catch (error) {
+    if (error instanceof ProviderPolicyError) return NextResponse.json({ error: error.message }, { status: 400 });
+    throw error;
+  }
 }
 
 async function handleGET(req: Request) {

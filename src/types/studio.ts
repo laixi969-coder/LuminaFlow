@@ -276,6 +276,7 @@ export interface ExternalPollRef {
   baseUrl?: string;
   kind: "image" | "video";
   videoMode?: "text2video" | "image2video";
+  inlineOutput?: boolean;
 }
 
 export interface GenerationTask {

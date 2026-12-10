@@ -59,6 +59,7 @@ export function ArtworkEditor({
   node: StudioNode;
   onClose: () => void;
 }) {
+  const activeTeamId = useStudioStore((s) => s.activeTeamId);
   const resolved = useMemo(() => artSource(project, node), [project, node]);
   const [layout, setLayout] = useState<Artwork>(resolved.layout);
   const [selected, setSelected] = useState<string | null>(null);
@@ -686,7 +687,7 @@ export function ArtworkEditor({
                 await exportArtwork(format, node.data.label, [
                   { base, layers: layout.layers, name: node.data.label },
                 ]);
-                activity("export", format, project.id, project.teamId);
+                activity("export", format, project.id, project.teamId ?? activeTeamId);
               } catch (e) {
                 setErr(e instanceof Error ? e.message : "导出失败");
               } finally {

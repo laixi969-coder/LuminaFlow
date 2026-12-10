@@ -27,17 +27,17 @@ async function handlePOST(req: Request) {
     );
   }
   const config = data.apiConfig || {};
-  const { llm } = resolveProviders({
-    llmApiKey: typeof config.llmApiKey === "string" ? config.llmApiKey : "",
-    llmBaseUrl: typeof config.llmBaseUrl === "string" ? config.llmBaseUrl : "",
-    llmModel: typeof config.llmModel === "string" ? config.llmModel : "",
-  });
-  if (!llm.isLive)
-    return NextResponse.json(
-      { error: "请先在 API 配置中设置支持图像输入的对话模型。" },
-      { status: 422 },
-    );
   try {
+    const { llm } = resolveProviders({
+      llmApiKey: config.llmApiKey,
+      llmBaseUrl: config.llmBaseUrl,
+      llmModel: config.llmModel,
+    });
+    if (!llm.isLive)
+      return NextResponse.json(
+        { error: "请先在 API 配置中设置支持图像输入的对话模型。" },
+        { status: 422 },
+      );
     describeModel("text", llm.baseUrl, llm.model, config.llmApiKey);
     const response = await fetchModel(
       llm.baseUrl + "/chat/completions",

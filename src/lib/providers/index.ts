@@ -3,8 +3,8 @@ import type {
   ImageProviderProtocol,
   VideoProviderProtocol,
 } from "@/types/studio";
-import { isMediaProtocolConfigured } from "./mediaAdapters";
-import { defaultBaseUrlForProtocol } from "@/data/models";
+import { isMediaProtocolConfigured, ProviderPolicyError } from "./mediaAdapters";
+import { defaultBaseUrlForProtocol, IMAGE_PROTOCOLS, VIDEO_PROTOCOLS } from "@/data/models";
 export { defaultBaseUrlForProtocol };
 
 export interface ResolvedProviders {
@@ -53,11 +53,12 @@ export function resolveProviders(clientConfig?: Partial<ApiProviderConfig>): Res
 
   const clientImageKey = (clientConfig?.imageApiKey || "").trim();
   const envImageKey = (process.env.IMAGE_API_KEY || "").trim();
+  const envImageProtocol = process.env.IMAGE_PROTOCOL || "fal";
   const useClientImage = Boolean(clientImageKey) || !envImageKey || clientConfig?.imageProtocol === "comfyui";
-  const imageProtocol: ImageProviderProtocol =
-    (useClientImage && clientConfig?.imageProtocol) ||
-    (process.env.IMAGE_PROTOCOL as ImageProviderProtocol) ||
-    "fal";
+  const selectedImage = (useClientImage && clientConfig?.imageProtocol) || envImageProtocol;
+  const imagePreset = IMAGE_PROTOCOLS.find((preset) => preset.id === selectedImage);
+  if (!imagePreset) throw new ProviderPolicyError("不支持的图像通道协议");
+  const imageProtocol = imagePreset.id;
   const imageApiKey = imageProtocol === "comfyui" ? "" : clientImageKey || envImageKey;
   const imageSecretKey = (
     clientImageKey
@@ -65,26 +66,28 @@ export function resolveProviders(clientConfig?: Partial<ApiProviderConfig>): Res
       : process.env.IMAGE_SECRET_KEY || ""
   ).trim();
   const imageBaseUrl = (
-    (clientImageKey ? clientConfig?.imageBaseUrl : undefined) ||
-    process.env.IMAGE_API_BASE_URL ||
+    (clientImageKey && clientConfig?.imageBaseUrl?.trim()) ||
+    (imageProtocol === envImageProtocol && process.env.IMAGE_API_BASE_URL) ||
     defaultBaseUrlForProtocol(imageProtocol)
   )
     .trim()
     .replace(/\/+$/, "");
-  const imageModel = (
-    (useClientImage && clientConfig?.imageModel) ||
-    process.env.IMAGE_MODEL ||
-    clientConfig?.imageModel ||
-    "fal-ai/flux-2-pro"
-  ).trim();
+  const clientImageModel =
+    !clientConfig?.imageProtocol || clientConfig.imageProtocol === imageProtocol ? clientConfig?.imageModel?.trim() : undefined;
+  const imageModel =
+    (useClientImage && clientImageModel) ||
+    (imageProtocol === envImageProtocol && process.env.IMAGE_MODEL?.trim()) ||
+    clientImageModel ||
+    imagePreset.defaultModel;
 
   const clientVideoKey = (clientConfig?.videoApiKey || "").trim();
   const envVideoKey = (process.env.VIDEO_API_KEY || "").trim();
+  const envVideoProtocol = process.env.VIDEO_PROTOCOL || "kling";
   const useClientVideo = Boolean(clientVideoKey) || !envVideoKey || clientConfig?.videoProtocol === "comfyui";
-  const videoProtocol: VideoProviderProtocol =
-    (useClientVideo && clientConfig?.videoProtocol) ||
-    (process.env.VIDEO_PROTOCOL as VideoProviderProtocol) ||
-    "kling";
+  const selectedVideo = (useClientVideo && clientConfig?.videoProtocol) || envVideoProtocol;
+  const videoPreset = VIDEO_PROTOCOLS.find((preset) => preset.id === selectedVideo);
+  if (!videoPreset) throw new ProviderPolicyError("不支持的视频通道协议");
+  const videoProtocol = videoPreset.id;
   const videoApiKey = videoProtocol === "comfyui" ? "" : clientVideoKey || envVideoKey;
   const videoSecretKey = (
     clientVideoKey
@@ -92,18 +95,19 @@ export function resolveProviders(clientConfig?: Partial<ApiProviderConfig>): Res
       : process.env.VIDEO_SECRET_KEY || ""
   ).trim();
   const videoBaseUrl = (
-    (clientVideoKey ? clientConfig?.videoBaseUrl : undefined) ||
-    process.env.VIDEO_API_BASE_URL ||
+    (clientVideoKey && clientConfig?.videoBaseUrl?.trim()) ||
+    (videoProtocol === envVideoProtocol && process.env.VIDEO_API_BASE_URL) ||
     defaultBaseUrlForProtocol(videoProtocol)
   )
     .trim()
     .replace(/\/+$/, "");
-  const videoModel = (
-    (useClientVideo && clientConfig?.videoModel) ||
-    process.env.VIDEO_MODEL ||
-    clientConfig?.videoModel ||
-    "kling-v2-6"
-  ).trim();
+  const clientVideoModel =
+    !clientConfig?.videoProtocol || clientConfig.videoProtocol === videoProtocol ? clientConfig?.videoModel?.trim() : undefined;
+  const videoModel =
+    (useClientVideo && clientVideoModel) ||
+    (videoProtocol === envVideoProtocol && process.env.VIDEO_MODEL?.trim()) ||
+    clientVideoModel ||
+    videoPreset.defaultModel;
 
   const comfyBaseUrl = (
     clientConfig?.comfyBaseUrl ||
