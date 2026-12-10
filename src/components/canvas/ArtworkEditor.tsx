@@ -1,5 +1,6 @@
 "use client";
 
+import { activity } from "@/lib/operations/activity";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Download,
@@ -685,6 +686,7 @@ export function ArtworkEditor({
                 await exportArtwork(format, node.data.label, [
                   { base, layers: layout.layers, name: node.data.label },
                 ]);
+                activity("export", format, project.id, project.teamId);
               } catch (e) {
                 setErr(e instanceof Error ? e.message : "导出失败");
               } finally {

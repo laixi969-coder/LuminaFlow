@@ -1,5 +1,6 @@
 "use client";
 
+import { activity } from "@/lib/operations/activity";
 import React, { useState } from "react";
 import Link from "next/link";
 import {
@@ -98,6 +99,7 @@ export default function EnterprisePage() {
     setCompany("");
     setEmail("");
     setNeeds("");
+    activity("inquiry", "enterprise");
     setSubmitted(true);
   };
 

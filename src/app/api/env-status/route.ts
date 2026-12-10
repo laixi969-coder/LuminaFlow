@@ -1,17 +1,18 @@
+import { measuredApi } from "@/lib/operations/meter";
 import { checkStudioOrigin, readJsonRequest } from "@/lib/api/request";
 import type { ApiProviderConfig } from "@/types/studio";
 import { NextResponse } from "next/server";
 
 import { resolveProviders } from "@/lib/providers";
 
-export async function POST(req: Request) {
+async function handlePOST(req: Request) {
   const body = await readJsonRequest<{ apiConfig?: Partial<ApiProviderConfig> }>(req);
   if (body instanceof Response) return body;
   const { image, video } = resolveProviders(body.apiConfig);
   return NextResponse.json({ image: image.isLive, video: video.isLive });
 }
 
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   const denied = checkStudioOrigin(req);
   if (denied) return denied;
   return NextResponse.json({
@@ -21,3 +22,7 @@ export async function GET(req: Request) {
     comfyConfigured: Boolean(process.env.COMFYUI_BASE_URL),
   });
 }
+
+export const POST = measuredApi("/api/env-status", handlePOST);
+
+export const GET = measuredApi("/api/env-status", handleGET);

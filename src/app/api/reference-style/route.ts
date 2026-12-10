@@ -1,11 +1,12 @@
+import { measuredApi, describeModel, textReceipt } from "@/lib/operations/meter";
 import { readJsonRequest } from "@/lib/api/request";
 import type { ApiProviderConfig } from "@/types/studio";
 import { NextResponse } from "next/server";
 import { resolveProviders } from "@/lib/providers";
-import { fetchWithTimeout, ProviderPolicyError, providerUrlOptions } from "@/lib/providers/mediaAdapters";
+import { fetchModel, ProviderPolicyError, providerUrlOptions } from "@/lib/providers/mediaAdapters";
 import { formatStyleRules, readStyleRules } from "@/lib/skills/styleProfile";
 
-export async function POST(req: Request) {
+async function handlePOST(req: Request) {
   const data = await readJsonRequest<{ images?: unknown; apiConfig?: Partial<ApiProviderConfig> }>(req, 1500000);
   if (data instanceof Response) return data;
   const images = data.images;
@@ -37,7 +38,8 @@ export async function POST(req: Request) {
       { status: 422 },
     );
   try {
-    const response = await fetchWithTimeout(
+    describeModel("text", llm.baseUrl, llm.model, config.llmApiKey);
+    const response = await fetchModel(
       llm.baseUrl + "/chat/completions",
       {
         method: "POST",
@@ -88,6 +90,7 @@ export async function POST(req: Request) {
         { status: 502 },
       );
     const result = await response.json();
+    textReceipt(result);
     const content = result?.choices?.[0]?.message?.content;
     try {
       if (typeof content !== "string" || content.length > 12000) throw new Error();
@@ -110,3 +113,5 @@ export async function POST(req: Request) {
     );
   }
 }
+
+export const POST = measuredApi("/api/reference-style", handlePOST);

@@ -1,5 +1,6 @@
 "use client";
 
+import { activity } from "@/lib/operations/activity";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import type {
@@ -611,6 +612,7 @@ export const useStudioStore = create<StudioState>()(
           brandKitId: get().activeBrandKitId,
         };
         set((s) => ({ projects: [proj, ...s.projects] }));
+        activity("project", "canvas", proj.id, proj.teamId);
         return proj;
       },
 
@@ -618,7 +620,9 @@ export const useStudioStore = create<StudioState>()(
         const catalog = TEMPLATES.find(item => item === template);
         const plan = catalog ? prepareRemake(catalog) : template;
         const { nodes, edges } = copyGraph(plan.nodes, plan.edges);
-        return get().createProject(`${template.name}（同款）`, nodes, edges);
+        const project = get().createProject(`${template.name}（同款）`, nodes, edges);
+        activity("template", template.id, project.id, project.teamId);
+        return project;
       },
 
       duplicateProject: (projectId) => {

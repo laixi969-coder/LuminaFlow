@@ -1,0 +1,21 @@
+export function activity(
+  name: "visit" | "project" | "template" | "export" | "inquiry",
+  feature: string,
+  project?: string,
+  team?: string,
+) {
+  if (typeof window === "undefined" || !globalThis.crypto?.randomUUID) return;
+  void fetch("/api/activity", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: crypto.randomUUID(), name, feature, project, team }),
+    keepalive: true,
+  }).catch(() => {});
+}
+
+export function operationHeaders(team?: string, project?: string): Record<string, string> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (team && /^[a-zA-Z0-9_.-]{1,120}$/.test(team)) headers["X-Studio-Team"] = team;
+  if (project && /^[a-zA-Z0-9_.-]{1,120}$/.test(project)) headers["X-Studio-Project"] = project;
+  return headers;
+}

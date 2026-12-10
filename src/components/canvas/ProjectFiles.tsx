@@ -1,4 +1,5 @@
 "use client";
+import { activity } from "@/lib/operations/activity";
 import { useState } from "react";
 import { Download, X } from "lucide-react";
 import type { CanvasProject, StudioNode } from "@/types/studio";
@@ -126,6 +127,7 @@ export function ProjectFiles({
         }
       }
       await exportArtwork(format, project.name, output);
+      activity("export", format, project.id, project.teamId);
     } catch (e) {
       setError(e instanceof Error ? e.message : "交付文件生成失败");
     } finally {
@@ -190,7 +192,7 @@ export function ProjectFiles({
                 <button
                   className="studio-secondary"
                   title="下载文本"
-                  onClick={() =>
+                  onClick={() => {
                     downloadLocal(
                       [
                         n.data.content,
@@ -208,8 +210,9 @@ export function ProjectFiles({
                         .join("\n"),
                       n.data.label + ".txt",
                       "text/plain;charset=utf-8",
-                    )
-                  }
+                    );
+                    activity("export", "txt", project.id, project.teamId);
+                  }}
                 >
                   <Download size={13} />
                 </button>

@@ -1,3 +1,4 @@
+import { measuredApi, describeModel, finishedMedia, recordUsage, recordSeconds } from "@/lib/operations/meter";
 import { readJsonRequest } from "@/lib/api/request";
 import { NextResponse } from "next/server";
 import { readFile } from "node:fs/promises";
@@ -9,7 +10,7 @@ import {
   providerUrlOptions,
   providerFailureMessage,
   ProviderPolicyError,
-  fetchWithTimeout,
+  fetchModel,
   referenceBlob,
   runComfyUIAdapter,
   runFalAdapter,
@@ -153,7 +154,7 @@ async function studioReference(url?: string) {
   return "data:image/webp;base64," + bytes.toString("base64");
 }
 
-export async function POST(req: Request) {
+async function handlePOST(req: Request) {
   try {
     const body = await readJsonRequest<GenerateRequestBody>(req, 32 * 1024 * 1024);
     if (body instanceof Response) return body;
@@ -192,6 +193,11 @@ export async function POST(req: Request) {
         protocol,
         LATEST_IMAGE_MODELS
       );
+      describeModel(
+        "image", protocol === "comfyui" ? providers.comfy.baseUrl : providers.image.baseUrl,
+        protocol === "comfyui" ? "comfyui-workflow" : modelToUse, body.apiConfig?.imageApiKey,
+        appSlug, protocol === "comfyui"
+      );
       if (styleReferenceUrl && (protocol === "openai-compat" || (protocol === "fal" && modelToUse.includes("flux-2")))) {
         cleanPrompt += "\n第一张图是本次商品，第二张图只参考布光、色彩与构图，以本次商品和文案为准。";
       }
@@ -210,7 +216,7 @@ export async function POST(req: Request) {
           requireReference,
           count: liveCount,
         });
-        return NextResponse.json(result);
+        return NextResponse.json(finishedMedia(result));
       }
 
       if (protocol === "jimeng") {
@@ -223,7 +229,7 @@ export async function POST(req: Request) {
           aspectRatio,
           referenceImageUrl,
         });
-        return NextResponse.json(result);
+        return NextResponse.json(finishedMedia(result));
       }
 
       if (protocol === "kling") {
@@ -238,7 +244,7 @@ export async function POST(req: Request) {
           referenceImageUrl,
           count: liveCount,
         });
-        return NextResponse.json(result);
+        return NextResponse.json(finishedMedia(result));
       }
 
       if (protocol === "comfyui") {
@@ -250,7 +256,7 @@ export async function POST(req: Request) {
           prompt: cleanPrompt,
           aspectRatio,
         });
-        return NextResponse.json(result);
+        return NextResponse.json(finishedMedia(result));
       }
 
       const options = providerUrlOptions("image", providers.image.baseUrl);
@@ -278,7 +284,7 @@ export async function POST(req: Request) {
         headers["Content-Type"]="application/json";
         payload=JSON.stringify({model:modelToUse || "gpt-image-1.5",prompt:cleanPrompt,n:liveCount,size});
       }
-      const res=await fetchWithTimeout(providers.image.baseUrl+path,{method:"POST",headers,body:payload},60000,{...options,maxResponseBytes:32*1024*1024});
+      const res=await fetchModel(providers.image.baseUrl+path,{method:"POST",headers,body:payload},60000,{...options,maxResponseBytes:32*1024*1024});
 
       if (!res.ok) {
 
@@ -289,6 +295,7 @@ export async function POST(req: Request) {
       }
 
       const data = await res.json();
+      recordUsage(data?.usage);
       const outputs: string[] = (data?.data || [])
         .map((item: { url?: string; b64_json?: string }) =>
           item.url ? item.url : item.b64_json ? `data:image/png;base64,${item.b64_json}` : ""
@@ -296,7 +303,7 @@ export async function POST(req: Request) {
         .filter(Boolean);
 
       if(!outputs.length)return NextResponse.json({error:"图像通道未返回媒体文件"},{status:502});
-      return NextResponse.json({
+      return NextResponse.json(finishedMedia({
         status: "succeeded",
         providerMode: "live",
         providerLabel: `OpenAI-Compat · ${modelToUse}`,
@@ -304,7 +311,7 @@ export async function POST(req: Request) {
         outputs,
         outputMediaType: "image",
         note: `已由图像模型 ${modelToUse} 生成`,
-      });
+      }));
     }
 
     // ===============================================================
@@ -317,6 +324,11 @@ export async function POST(req: Request) {
         providers.video.model,
         protocol,
         LATEST_VIDEO_MODELS
+      );
+      describeModel(
+        "video", protocol === "comfyui" ? providers.comfy.baseUrl : providers.video.baseUrl,
+        protocol === "comfyui" ? "comfyui-workflow" : modelToUse, body.apiConfig?.videoApiKey,
+        appSlug, protocol === "comfyui"
       );
 
       if (protocol === "kling") {
@@ -332,7 +344,7 @@ export async function POST(req: Request) {
           mode: providers.video.qualityMode,
           referenceImageUrl,
         });
-        return NextResponse.json(result);
+        return NextResponse.json(finishedMedia(result));
       }
 
       if (protocol === "jimeng") {
@@ -345,7 +357,7 @@ export async function POST(req: Request) {
           aspectRatio,
           referenceImageUrl,
         });
-        return NextResponse.json(result);
+        return NextResponse.json(finishedMedia(result));
       }
 
       if (protocol === "fal") {
@@ -360,7 +372,7 @@ export async function POST(req: Request) {
           referenceImageUrl,
           requireReference,
         });
-        return NextResponse.json(result);
+        return NextResponse.json(finishedMedia(result));
       }
 
       if (protocol === "comfyui") {
@@ -372,11 +384,11 @@ export async function POST(req: Request) {
           prompt: cleanPrompt,
           aspectRatio,
         });
-        return NextResponse.json(result);
+        return NextResponse.json(finishedMedia(result));
       }
 
       const options = providerUrlOptions("video", providers.video.baseUrl);
-      const res = await fetchWithTimeout(
+      const res = await fetchModel(
         `${providers.video.baseUrl}`,
         {
           method: "POST",
@@ -404,9 +416,11 @@ export async function POST(req: Request) {
         );
       }
       const data = await res.json();
+      recordUsage(data?.usage);
+      recordSeconds(data.duration_seconds ?? data.duration);
       const videoUrl = data.video_url || data.url || data.outputUrl;
       if (!videoUrl) return NextResponse.json({ error: "视频通道未返回媒体文件" }, { status: 502 });
-      return NextResponse.json({
+      return NextResponse.json(finishedMedia({
         status: "succeeded",
         providerMode: "live",
         providerLabel: `Custom · ${modelToUse}`,
@@ -414,7 +428,7 @@ export async function POST(req: Request) {
         outputs: videoUrl ? [videoUrl] : [],
         outputMediaType: "video",
         note: `已由自定义视频接口 ${modelToUse} 生成`,
-      });
+      }));
     }
 
     // ===============================================================
@@ -465,3 +479,5 @@ export async function POST(req: Request) {
     );
   }
 }
+
+export const POST = measuredApi("/api/generate", handlePOST);

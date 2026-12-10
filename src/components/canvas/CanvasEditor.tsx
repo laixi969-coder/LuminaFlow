@@ -1,5 +1,6 @@
 "use client";
 
+import { operationHeaders } from "@/lib/operations/activity";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -364,7 +365,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
           const referenceImage = textSkill && upstreamImage ? await visionThumbnail({ url: upstreamImage }) : undefined;
           const res = await fetch("/api/agent", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: operationHeaders(project?.teamId || activeTeamId, projectId),
             body: JSON.stringify({
               skill: textSkill,
               referenceImage,
@@ -415,7 +416,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
         }
         const res = await fetch("/api/generate", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: operationHeaders(project?.teamId || activeTeamId, projectId),
           body: JSON.stringify({
             appSlug,
             appName,
@@ -733,7 +734,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
         : undefined;
       const res = await fetch("/api/agent", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: operationHeaders(project?.teamId || activeTeamId, projectId),
         signal: controller.signal,
         body: JSON.stringify({
           prompt: text,

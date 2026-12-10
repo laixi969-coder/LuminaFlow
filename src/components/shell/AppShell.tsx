@@ -1,5 +1,6 @@
 "use client";
 
+import { activity } from "@/lib/operations/activity";
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -63,6 +64,7 @@ function BrandMark() {
 
 export function AppShell({ children, hideSidebar = false, fullBleed = false }: AppShellProps) {
   const pathname = usePathname();
+  useEffect(() => { activity("visit", pathname.split("/")[1] || "home", undefined, useStudioStore.getState().activeTeamId); }, [pathname]);
   const router = useRouter();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { operationHeaders } from "@/lib/operations/activity";
 import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
@@ -333,7 +334,7 @@ export default function SingleAppWorkbenchPage() {
     try {
       const res = await fetch("/api/rewrite-prompt", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: operationHeaders(useStudioStore.getState().activeTeamId),
         body: JSON.stringify({
           prompt,
           appSlug: app.slug,
@@ -516,7 +517,7 @@ export default function SingleAppWorkbenchPage() {
         promptVariants.map(async (variantPrompt) => {
           const res = await fetch("/api/generate", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: operationHeaders(useStudioStore.getState().activeTeamId),
             signal: controller.signal,
             body: JSON.stringify({
               appSlug: app.slug,

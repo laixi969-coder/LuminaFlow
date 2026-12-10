@@ -1,7 +1,8 @@
+import { measuredApi, describeModel, textReceipt } from "@/lib/operations/meter";
 import { readJsonRequest } from "@/lib/api/request";
 import { NextResponse } from "next/server";
 import { resolveProviders } from "@/lib/providers";
-import { ProviderPolicyError, providerUrlOptions, fetchWithTimeout } from "@/lib/providers/mediaAdapters";
+import { ProviderPolicyError, providerUrlOptions, fetchModel } from "@/lib/providers/mediaAdapters";
 import { IMAGE_REWRITE_SYSTEM_PROMPT, VIDEO_REWRITE_SYSTEM_PROMPT } from "@/data/directorAndAestheticSkills";
 import type { ApiProviderConfig } from "@/types/studio";
 
@@ -32,7 +33,7 @@ function buildLlmPayload(model: string, systemPrompt: string, userPrompt: string
   return payload;
 }
 
-export async function POST(req: Request) {
+async function handlePOST(req: Request) {
   try {
     const body = await readJsonRequest<RewriteBody>(req);
     if (body instanceof Response) return body;
@@ -47,7 +48,8 @@ export async function POST(req: Request) {
       const options = providerUrlOptions("llm", providers.llm.baseUrl);
       const sys = `目标应用：「${appName}」。\n${isVideoRewrite ? VIDEO_REWRITE_SYSTEM_PROMPT : IMAGE_REWRITE_SYSTEM_PROMPT}`;
 
-      const res = await fetchWithTimeout(
+      describeModel("text", providers.llm.baseUrl, providers.llm.model, body.apiConfig?.llmApiKey, body.appSlug);
+      const res = await fetchModel(
         `${providers.llm.baseUrl}/chat/completions`,
         {
           method: "POST",
@@ -69,6 +71,7 @@ export async function POST(req: Request) {
 
       if (res.ok) {
         const data = await res.json();
+        textReceipt(data);
         const msg = data?.choices?.[0]?.message;
         const rewritten = (msg?.content || msg?.reasoning_content || "").trim();
         if (rewritten) {
@@ -105,3 +108,5 @@ export async function POST(req: Request) {
     );
   }
 }
+
+export const POST = measuredApi("/api/rewrite-prompt", handlePOST);

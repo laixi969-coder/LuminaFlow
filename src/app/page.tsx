@@ -1,5 +1,6 @@
 "use client";
 
+import { operationHeaders } from "@/lib/operations/activity";
 import React, { useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -188,7 +189,7 @@ export default function HomePage() {
       if (heroTab === "canvas" || creationMode === "agent") {
         const res = await fetch("/api/agent", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: operationHeaders(useStudioStore.getState().activeTeamId),
           signal: controller.signal,
           body: JSON.stringify({
             prompt,
@@ -297,7 +298,7 @@ export default function HomePage() {
       const generationPrompt = [prompt, selectedSkill && skillInstructions(selectedSkill), designPreference].filter(Boolean).join("\n");
       const res = await fetch("/api/generate", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: operationHeaders(useStudioStore.getState().activeTeamId),
         signal: controller.signal,
         body: JSON.stringify({
           appSlug: isVid ? "video-generate" : "image-generate",

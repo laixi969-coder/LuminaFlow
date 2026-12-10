@@ -1,3 +1,4 @@
+import { operationHeaders } from "@/lib/operations/activity";
 import { useStudioStore } from "@/store/useStudioStore";
 import type {
   ApiProviderConfig,
@@ -15,10 +16,10 @@ const executable = (n: StudioNode) =>
   n.data.remake &&
   ["image", "video", "video-compose"].includes(n.data.nodeType);
 
-async function post(path: string, body: unknown) {
+async function post(path: string, body: unknown, project?: CanvasProject) {
   const response = await fetch(path, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: operationHeaders(project?.teamId, project?.id),
     body: JSON.stringify(body),
   });
   const data = await response.json();
@@ -196,7 +197,7 @@ async function runStep(
           !video && styleReference !== reference ? styleReference : undefined,
         requireLive: true,
         apiConfig: cfg,
-      });
+      }, project);
       if (data.providerMode !== "live" || data.outputMediaType !== mediaType)
         throw new Error("生成通道未返回所需媒体类型");
       providerLabel = data.providerLabel;

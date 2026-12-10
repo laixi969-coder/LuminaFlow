@@ -1,3 +1,4 @@
+import { measuredApi, bindJob, finishedMedia } from "@/lib/operations/meter";
 import { readJsonRequest } from "@/lib/api/request";
 import { NextResponse } from "next/server";
 import { resolveProviders } from "@/lib/providers";
@@ -10,7 +11,7 @@ import {
 } from "@/lib/providers/mediaAdapters";
 import type { ApiProviderConfig, ExternalPollRef } from "@/types/studio";
 
-export async function POST(req: Request) {
+async function handlePOST(req: Request) {
   try {
     const body = await readJsonRequest<{
       externalPoll: ExternalPollRef;
@@ -35,6 +36,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "任务通道与当前配置不一致，请切回原通道后刷新。" }, { status: 400 });
     }
 
+    bindJob(base, ref.protocol === "comfyui" ? "" : channel.apiKey, ref.kind, ref.taskId, true);
     if (ref.protocol === "kling") {
       const result = await pollKlingTask({
         baseUrl: channel.baseUrl,
@@ -45,7 +47,7 @@ export async function POST(req: Request) {
         secretKey: channel.secretKey,
         kind: ref.kind,
       });
-      return NextResponse.json(result);
+      return NextResponse.json(finishedMedia(result));
     }
 
     if (ref.protocol === "jimeng") {
@@ -55,7 +57,7 @@ export async function POST(req: Request) {
         statusUrl: ref.statusUrl,
         apiKey: channel.apiKey,
       });
-      return NextResponse.json(result);
+      return NextResponse.json(finishedMedia(result));
     }
 
     if (ref.protocol === "fal") {
@@ -70,7 +72,7 @@ export async function POST(req: Request) {
         apiKey: channel.apiKey,
         kind: ref.kind,
       });
-      return NextResponse.json(result);
+      return NextResponse.json(finishedMedia(result));
     }
 
     if (ref.protocol === "comfyui") {
@@ -80,7 +82,7 @@ export async function POST(req: Request) {
         promptId: ref.taskId,
         kind: ref.kind,
       });
-      return NextResponse.json(result);
+      return NextResponse.json(finishedMedia(result));
     }
 
     return NextResponse.json({ error: `不支持轮询协议：${ref.protocol}` }, { status: 400 });
@@ -91,3 +93,5 @@ export async function POST(req: Request) {
     );
   }
 }
+
+export const POST = measuredApi("/api/generate/poll", handlePOST);

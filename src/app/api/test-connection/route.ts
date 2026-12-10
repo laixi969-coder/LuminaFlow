@@ -1,3 +1,4 @@
+import { measuredApi, describeModel, textReceipt } from "@/lib/operations/meter";
 import { readJsonRequest } from "@/lib/api/request";
 import { NextResponse } from "next/server";
 import { resolveProviders } from "@/lib/providers";
@@ -7,11 +8,11 @@ import {
   providerFailureMessage,
   ProviderPolicyError,
   buildKlingBearerToken,
-  fetchWithTimeout,
+  fetchModel, fetchWithTimeout,
 } from "@/lib/providers/mediaAdapters";
 import type { ApiProviderConfig } from "@/types/studio";
 
-export async function POST(req: Request) {
+async function handlePOST(req: Request) {
   try {
     const body = await readJsonRequest<{
       target: "llm" | "image" | "video" | "comfyui";
@@ -25,7 +26,8 @@ export async function POST(req: Request) {
         return NextResponse.json({ ok: false, message: "请先填入 LLM API Key" }, { status: 400 });
       }
       const options = providerUrlOptions("llm", providers.llm.baseUrl);
-      const res = await fetchWithTimeout(
+      describeModel("text", providers.llm.baseUrl, providers.llm.model, body.apiConfig?.llmApiKey);
+      const res = await fetchModel(
         `${providers.llm.baseUrl}/chat/completions`,
         {
           method: "POST",
@@ -49,6 +51,7 @@ export async function POST(req: Request) {
           { status: 502 }
         );
       }
+      textReceipt(await res.json().catch(() => null));
       return NextResponse.json({
         ok: true,
         message: `LLM 连接正常（${providers.llm.model}）`,
@@ -87,3 +90,5 @@ export async function POST(req: Request) {
     );
   }
 }
+
+export const POST = measuredApi("/api/test-connection", handlePOST);

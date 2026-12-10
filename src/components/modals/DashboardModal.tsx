@@ -145,12 +145,12 @@ export function DashboardModal() {
             <span>存储管理</span>
           </button>
           <a
-            href="/admin/operations-preview.html"
+            href="/admin/operations"
             target="_blank"
             rel="noopener noreferrer"
             className="ml-auto inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-[var(--ink-2)] hover:bg-[var(--panel-3)]"
           >
-            运营看板示例
+            管理员运营看板
             <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
           </a>
         </div>

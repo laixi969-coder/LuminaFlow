@@ -1,3 +1,4 @@
+import { startModel, modelState, bindJob, recordSeconds, recordUsage } from "@/lib/operations/meter";
 import crypto from "node:crypto";
 import { FormData, Headers as UpstreamHeaders, fetch as fetchUpstream, type RequestInit as UpstreamRequestInit } from "undici";
 import { checkAddress, publicConnection, localConnection, ProviderPolicyError } from "./addresses";
@@ -134,11 +135,17 @@ export function assertSafeUrl(
   return parsed;
 }
 
+// Only inference submissions use this entry point. Polls and media transfers are not submissions.
+export function fetchModel(url: string, init: UpstreamRequestInit, timeoutMs: number, options: SafeUrlOptions, actualModel?: string) {
+  return fetchWithTimeout(url, init, timeoutMs, options, { actualModel });
+}
+
 export async function fetchWithTimeout(
   url: string,
   init: UpstreamRequestInit = {},
   timeoutMs = 30000,
-  safeUrlOptions?: SafeUrlOptions
+  safeUrlOptions?: SafeUrlOptions,
+  submission?: { actualModel?: string }
 ): Promise<Response> {
   const maxRedirects = 3;
   let currentUrl = url;
@@ -157,6 +164,7 @@ export async function fetchWithTimeout(
         redirect: "manual" as const,
         signal: AbortSignal.timeout(remainingMs),
       };
+      if (submission && hop === 0) startModel(submission.actualModel);
       const res = await fetchUpstream(currentUrl, request);
 
       if (res.status >= 300 && res.status < 400) {
@@ -176,6 +184,7 @@ export async function fetchWithTimeout(
         continue;
       }
 
+      if (submission && !res.ok) modelState("failed");
       const responseInit = {status:res.status, statusText:res.statusText, headers:Object.fromEntries(res.headers)};
       if (!res.body) return new Response(null, responseInit);
       const maxBytes = safeUrlOptions?.maxResponseBytes ?? 512 * 1024;
@@ -199,6 +208,7 @@ export async function fetchWithTimeout(
     }
     throw new Error("上游重定向次数过多");
   } catch (err) {
+    if (submission) modelState("unknown");
     if (err instanceof Error && err.name === "TimeoutError") {
       throw new Error(`上游服务请求超时（${Math.round(timeoutMs / 1000)}s）`);
     }
@@ -390,7 +400,7 @@ export async function runKlingAdapter(params: {
             cfg_scale: 0.5,
           };
 
-  const submitRes = await fetchWithTimeout(
+  const submitRes = await fetchModel(
     endpoint,
     { method: "POST", headers, body: JSON.stringify(body) },
     30000,
@@ -406,6 +416,7 @@ export async function runKlingAdapter(params: {
     throw new Error("可灵 Kling 未返回 task_id");
   }
   const taskId = sanitizeSafeId(rawTaskId, "Kling task_id");
+  bindJob(base, params.accessKey, params.kind, taskId);
   const pollUrl = `${endpoint}/${taskId}`;
 
   const maxAttempts = params.kind === "image" ? 6 : 2;
@@ -473,6 +484,7 @@ export async function pollKlingTask(params: {
   const json = await res.json();
   const taskStatus = json?.data?.task_status || json?.task_status;
   if (taskStatus === "failed") {
+    modelState("failed");
     throw new Error("可灵任务失败，请在供应商任务记录中查看详情");
   }
   if (taskStatus === "succeed" || taskStatus === "succeeded") {
@@ -491,6 +503,7 @@ export async function pollKlingTask(params: {
         note: "可灵 Kling 图像渲染完成",
       };
     }
+    recordSeconds(result?.videos?.[0]?.duration);
     const videoUrl: string | undefined = result?.videos?.[0]?.url;
     return {
       status: "succeeded",
@@ -532,7 +545,7 @@ export async function runJimengAdapter(params: {
 
   if (params.kind === "image") {
     const { width, height } = mapAspectToDimensions(params.aspectRatio);
-    const res = await fetchWithTimeout(
+    const res = await fetchModel(
       `${base}/images/generations`,
       {
         method: "POST",
@@ -554,6 +567,7 @@ export async function runJimengAdapter(params: {
       throw new Error(providerFailureMessage("即梦 Seedream 生图失败", res.status));
     }
     const json = await res.json();
+    recordUsage(json.usage);
     const urls: string[] = (json?.data || [])
       .map((item: { url?: string; b64_json?: string }) =>
         item.url ? item.url : item.b64_json ? `data:image/png;base64,${item.b64_json}` : ""
@@ -581,7 +595,7 @@ export async function runJimengAdapter(params: {
     });
   }
 
-  const submitRes = await fetchWithTimeout(
+  const submitRes = await fetchModel(
     `${base}/contents/generations/tasks`,
     {
       method: "POST",
@@ -604,6 +618,7 @@ export async function runJimengAdapter(params: {
     throw new Error("即梦 Seedance 未返回任务 ID");
   }
   const taskId = sanitizeSafeId(rawTaskId, "Jimeng task_id");
+  bindJob(base, params.apiKey, "video", taskId);
   const pollUrl = `${base}/contents/generations/tasks/${taskId}`;
 
   for (let i = 0; i < 2; i++) {
@@ -647,9 +662,12 @@ export async function pollJimengTask(params: {
   const json = await res.json();
   const st = json?.status;
   if (st === "failed" || st === "cancelled") {
+    modelState("failed");
     throw new Error(`即梦任务未完成（${st}）`);
   }
   if (st === "succeeded") {
+    recordUsage(json.usage);
+    recordSeconds(json.duration);
     const videoUrl = json?.content?.video_url || json?.output?.video_url;
     return {
       status: "succeeded",
@@ -723,11 +741,11 @@ export async function runFalAdapter(params: {
           ...(params.referenceImageUrl ? { [modelPath.includes("/kling-video/") ? "start_image_url" : "image_url"]: params.referenceImageUrl } : {}),
         };
 
-  const submitRes = await fetchWithTimeout(
+  const submitRes = await fetchModel(
     `${base}/${modelPath}`,
     { method: "POST", headers, body: JSON.stringify(payload) },
     30000,
-    { ...queueOptions, expectedPath: new URL(base + "/" + modelPath).pathname }
+    { ...queueOptions, expectedPath: new URL(base + "/" + modelPath).pathname }, modelPath
   );
   if (!submitRes.ok) {
 
@@ -738,6 +756,7 @@ export async function runFalAdapter(params: {
   const responseUrl: string = submitJson.response_url;
   const requestId = sanitizeSafeId(submitJson.request_id || "", "Fal request_id");
 
+  bindJob(base, params.apiKey, params.kind, requestId);
   if (!statusUrl || !responseUrl) {
     throw new Error("Fal.ai 未返回 status_url / response_url");
   }
@@ -801,6 +820,7 @@ export async function pollFalTask(params: {
   if (!stRes.ok) throw new Error(`Fal.ai 状态查询失败 (${stRes.status})`);
   const stJson = await stRes.json();
   if (stJson.status === "FAILED") {
+    modelState("failed");
     throw new Error("Fal.ai 任务失败，请在供应商任务记录中查看详情");
   }
   if (stJson.status === "COMPLETED") {
@@ -819,6 +839,7 @@ export async function pollFalTask(params: {
         note: "Fal.ai 图像渲染完成",
       };
     }
+    recordSeconds(data.video?.duration);
     const videoUrl: string | undefined = data.video?.url || data.url;
     return {
       status: "succeeded",
@@ -920,7 +941,7 @@ export async function runComfyUIAdapter(params: {
     }
   }
 
-  const submitRes = await fetchWithTimeout(
+  const submitRes = await fetchModel(
     `${base}/prompt`,
     {
       method: "POST",
@@ -937,6 +958,7 @@ export async function runComfyUIAdapter(params: {
   const submitJson = await submitRes.json();
   const promptId = sanitizeSafeId(String(submitJson.prompt_id || ""), "ComfyUI prompt_id");
 
+  bindJob(base, "", params.kind, promptId);
   for (let i = 0; i < 12; i++) {
     await sleep(1500);
     const poll = await pollComfyUITask({ baseUrl: base, promptId, kind: params.kind, inlineOutput: !!params.referenceImageUrl });
@@ -983,7 +1005,10 @@ export async function pollComfyUITask(params: {
   }
 
   const urls: string[] = [];
-  if (entry.status?.status_str === "error") throw new Error("ComfyUI 工作流执行失败，请查看本地队列日志");
+  if (entry.status?.status_str === "error") {
+    modelState("failed");
+    throw new Error("ComfyUI 工作流执行失败，请查看本地队列日志");
+  }
   for (const nodeOut of Object.values(entry.outputs || {}) as Array<{
     images?: Array<{ filename: string; subfolder?: string; type?: string }>;
     gifs?: Array<{ filename: string; subfolder?: string; type?: string }>;

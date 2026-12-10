@@ -1,0 +1,77 @@
+import { DatabaseSync } from "node:sqlite";
+import { closeSync, mkdirSync, openSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+
+let opened: { path: string; connection: DatabaseSync } | undefined;
+
+export function database() {
+  const path =
+    process.env.LUMINAFLOW_OPERATIONS_DB ||
+    (process.env.NODE_TEST_CONTEXT ? ":memory:" : resolve(".luminaflow", "operations.sqlite"));
+  if (opened?.path === path) return opened.connection;
+  if (path !== ":memory:") {
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    closeSync(openSync(path, "a", 0o600));
+  }
+  const db = new DatabaseSync(path);
+  try {
+    db.exec(`
+      PRAGMA busy_timeout=5000;
+      PRAGMA journal_mode=WAL;
+      CREATE TABLE IF NOT EXISTS requests (
+        id TEXT PRIMARY KEY, at INTEGER NOT NULL, route TEXT NOT NULL, visitor TEXT,
+        status INTEGER, duration_ms INTEGER, project TEXT, team TEXT
+      );
+      CREATE INDEX IF NOT EXISTS requests_at ON requests(at);
+      CREATE TABLE IF NOT EXISTS calls (
+        id TEXT PRIMARY KEY, request_id TEXT NOT NULL, at INTEGER NOT NULL,
+        provider TEXT NOT NULL, model TEXT NOT NULL, kind TEXT NOT NULL,
+        payer TEXT NOT NULL, state TEXT NOT NULL, job TEXT,
+        input_tokens INTEGER, output_tokens INTEGER, images INTEGER, seconds REAL,
+        feature TEXT
+      );
+      CREATE INDEX IF NOT EXISTS calls_at ON calls(at);
+      CREATE INDEX IF NOT EXISTS calls_request ON calls(request_id);
+      CREATE INDEX IF NOT EXISTS calls_job ON calls(job);
+      CREATE TABLE IF NOT EXISTS events (
+        id TEXT PRIMARY KEY, at INTEGER NOT NULL, visitor TEXT NOT NULL,
+        name TEXT NOT NULL, feature TEXT, team TEXT, project TEXT
+      );
+      CREATE INDEX IF NOT EXISTS events_at ON events(at);
+      CREATE INDEX IF NOT EXISTS events_project ON events(visitor,project,name);
+      CREATE TABLE IF NOT EXISTS visitors (id TEXT PRIMARY KEY, first_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS rates (
+        provider TEXT NOT NULL, model TEXT NOT NULL, since TEXT NOT NULL,
+        currency TEXT NOT NULL, unit TEXT NOT NULL, price REAL NOT NULL, output_price REAL NOT NULL,
+        PRIMARY KEY(provider,model,since)
+      );
+      CREATE TABLE IF NOT EXISTS bill_lines (
+        provider TEXT NOT NULL, line_id TEXT NOT NULL, day TEXT NOT NULL,
+        model TEXT NOT NULL, currency TEXT NOT NULL, micros INTEGER NOT NULL,
+        PRIMARY KEY(provider,line_id)
+      );
+      CREATE INDEX IF NOT EXISTS bills_day ON bill_lines(day);
+      CREATE TABLE IF NOT EXISTS admin_sessions (digest TEXT PRIMARY KEY, expires INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS login_attempts (at INTEGER NOT NULL);
+    `);
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+  opened?.connection.close();
+  opened = { path, connection: db };
+  return db;
+}
+
+export function atomic<T>(work: (db: DatabaseSync) => T) {
+  const db = database();
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const result = work(db);
+    db.exec("COMMIT");
+    return result;
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}

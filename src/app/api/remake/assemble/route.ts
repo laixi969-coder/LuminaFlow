@@ -1,3 +1,4 @@
+import { measuredApi } from "@/lib/operations/meter";
 import { readRequestBody } from "@/lib/api/request";
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -16,7 +17,7 @@ const ratios: Record<string, [number, number]> = {
   "4:3": [960, 720],
 };
 
-export async function POST(req: Request) {
+async function handlePOST(req: Request) {
   let dir: string | undefined;
   try {
     const body = await readRequestBody(req, "multipart/form-data", limit);
@@ -222,3 +223,5 @@ export async function POST(req: Request) {
     if (dir) await rm(dir, { recursive: true, force: true });
   }
 }
+
+export const POST = measuredApi("/api/remake/assemble", handlePOST);
