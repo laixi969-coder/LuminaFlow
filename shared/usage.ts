@@ -27,7 +27,7 @@ export type UsageEvent =
       payer: string;
       feature: string | null;
     }
-  | { type: "patch"; target: string; change: ModelPatch }
+  | { type: "patch"; target: string; change: ModelPatch; at?: number }
   | { type: "bind"; id: string; job: string }
   | { type: "poll"; request: string; job: string }
   | {

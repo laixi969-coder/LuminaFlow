@@ -7,6 +7,7 @@ import { CommerceView } from "./CommerceView";
 import type { CommerceReport } from "../../../../../../shared/commerce-types";
 type Report = {
   commerce: CommerceReport;
+  weeklyDeliveries?: Row[];
   first: string;
   last: string;
   days: number;
@@ -671,22 +672,36 @@ export default function Operations() {
     );
   else if (page === "作品交付" || page === "企业咨询")
     view = (
-      <Card title={page === "作品交付" ? "按导出格式查看" : "按咨询入口查看"}>
-        <Table
-          head={["格式 / 入口", "事件次数", "去重浏览器", ...(page === "作品交付" ? ["去重项目"] : [])]}
-          rows={events(page === "作品交付" ? "export" : "inquiry").map((r) => [
-            r.feature,
-            r.events,
-            r.people,
-            ...(page === "作品交付" ? [r.projects] : []),
-          ])}
-        />
-        <p>
-          {page === "作品交付"
-            ? "统计编辑台及项目文件的导出事件。"
-            : "仅采集咨询提交事件。联系方式和需求正文保留在本地工作区。"}
-        </p>
-      </Card>
+      <>
+        {page === "作品交付" && data.weeklyDeliveries && (
+          <Card title="每周真实创作后导出的项目">
+            <Table
+              head={["周一开始 · UTC", "符合条件的项目", "缺成功时间的项目", "缺标识的导出事件", "无先前成功记录的项目"]}
+              rows={data.weeklyDeliveries.map(r => [
+                r.week, r.delivered, r.unknownTime, r.missingIds, r.noPriorSuccess,
+              ])}
+            />
+            <p>按导出周、浏览器、团队及画布去重。首次成功可早于本周，连接测试和 Demo 不计入。
+              首周从周一算起，本周截至当前。旧记录不能确定先后时单列。导出事件无法证明已收件。</p>
+          </Card>
+        )}
+        <Card title={page === "作品交付" ? "按导出格式查看" : "按咨询入口查看"}>
+          <Table
+            head={["格式 / 入口", "事件次数", "去重浏览器", ...(page === "作品交付" ? ["去重项目"] : [])]}
+            rows={events(page === "作品交付" ? "export" : "inquiry").map((r) => [
+              r.feature,
+              r.events,
+              r.people,
+              ...(page === "作品交付" ? [r.projects] : []),
+            ])}
+          />
+          <p>
+            {page === "作品交付"
+              ? "统计编辑台及项目文件的导出事件。"
+              : "仅采集咨询提交事件。联系方式和需求正文保留在本地工作区。"}
+          </p>
+        </Card>
+      </>
     );
   else if (page === "模型计价")
     view = (

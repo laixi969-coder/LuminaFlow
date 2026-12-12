@@ -1,3 +1,4 @@
+import { weeklyDeliveries } from "./weekly-deliveries";
 import { applicable, date, rated } from "./pricing";
 import { decisionReport } from "./decisions";
 import { commerceReport } from "./commerce-report";
@@ -138,6 +139,7 @@ function readReport(days: number, now: number) {
     teams,
     features,
     attribution,
+    weeklyDeliveries: weeklyDeliveries(db, start, now),
     models,
     previousModels,
     apis,

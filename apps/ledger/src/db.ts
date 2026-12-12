@@ -33,6 +33,10 @@ export function database() {
         input_tokens INTEGER, output_tokens INTEGER, images INTEGER, seconds REAL,
         feature TEXT
       );
+      CREATE INDEX IF NOT EXISTS requests_project ON requests(visitor,team,project);
+      CREATE TABLE IF NOT EXISTS call_success_times (
+        call_id TEXT PRIMARY KEY, at INTEGER NOT NULL
+      );
       CREATE INDEX IF NOT EXISTS calls_at ON calls(at);
       CREATE INDEX IF NOT EXISTS calls_request ON calls(request_id);
       CREATE INDEX IF NOT EXISTS calls_job ON calls(job);

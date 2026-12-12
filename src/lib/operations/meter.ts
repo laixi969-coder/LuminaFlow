@@ -15,7 +15,7 @@ export function visitorOf(req: Request) {
 }
 function patch(change: ModelPatch) {
   const target = context.getStore()?.callId;
-  if (target) usage.enqueue({ type: "patch", target, change });
+  if (target) usage.enqueue({ type: "patch", target, change, at: Date.now() });
 }
 export function measuredApi(route: string, handle: (req: Request) => Promise<Response>) {
   return async (req: Request) => {

@@ -68,7 +68,7 @@ function valid(e: UsageEvent) {
       return (
         (uuid(e.target) ||
           (typeof e.target === "string" && e.target.startsWith("job:") && job(e.target.slice(4)))) &&
-        validPatch(e.change)
+        (e.at === undefined || time(e.at)) && validPatch(e.change)
       );
     case "bind":
       return uuid(e.id) && job(e.job);
@@ -78,7 +78,14 @@ function valid(e: UsageEvent) {
       return false;
   }
 }
-function change(db: DatabaseSync, id: string, c: ModelPatch) {
+function change(db: DatabaseSync, id: string, c: ModelPatch, at?: number) {
+  // Capture the first successful transition, even for a delayed or replayed job
+  // binding. An old client's untimed success must stay unknown on later polls.
+  if (at !== undefined && (c.op === "media" || (c.op === "state" && c.state === "success"))) {
+    db.prepare(`INSERT OR IGNORE INTO call_success_times(call_id,at)
+      SELECT id,? FROM calls WHERE id=? AND at<=? AND state!='success'
+      AND (state!='failed' OR ?='media')`).run(at, id, at, c.op);
+  }
   switch (c.op) {
     case "media":
       db.prepare("UPDATE calls SET state='success',images=COALESCE(?,images) WHERE id=?").run(c.images, id);
@@ -148,7 +155,7 @@ function apply(db: DatabaseSync, e: UsageEvent) {
     case "poll":
     case "patch": {
       if (e.type === "patch" && !e.target.startsWith("job:")) {
-        change(db, e.target, e.change);
+        change(db, e.target, e.change, e.at);
         break;
       }
       const key = e.type === "poll" ? e.job : e.target.slice(4);
@@ -161,7 +168,7 @@ function apply(db: DatabaseSync, e: UsageEvent) {
         db.prepare("INSERT INTO usage_pending_jobs(job,body) VALUES(?,?)").run(key, JSON.stringify(e));
         break;
       }
-      if (e.type === "patch") change(db, String(call.id), e.change);
+      if (e.type === "patch") change(db, String(call.id), e.change, e.at);
       else if (call.team && call.visitor)
         db.prepare("UPDATE requests SET team=?,project=? WHERE id=? AND visitor=?").run(
           call.team,
