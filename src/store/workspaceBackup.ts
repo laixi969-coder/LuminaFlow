@@ -21,7 +21,7 @@ export function exportWorkspaceBackup() {
   return JSON.stringify({ state, version }, null, 2);
 }
 
-export async function restoreWorkspaceBackup(raw: string) {
+async function parseBackup(raw: string) {
   const backup = JSON.parse(raw);
   if (!isRecord(backup) || !isRecord(backup.state) || !Array.isArray(backup.state.projects))
     throw new Error("备份缺少工作区项目");
@@ -51,6 +51,16 @@ export async function restoreWorkspaceBackup(raw: string) {
     validateCanvasGraph(workflow.nodes, edges);
     return { ...workflow, edges };
   });
+  return { sourceVersion, state };
+}
+
+export async function previewWorkspaceBackup(raw: string) {
+  const { sourceVersion, state } = await parseBackup(raw);
+  return { version: sourceVersion, projects: state.projects.length, assets: state.assets.length };
+}
+
+export async function restoreWorkspaceBackup(raw: string) {
+  const { state } = await parseBackup(raw);
   // Publish through Zustand so subsequent actions persist the restored workspace.
   const previous = selectWorkspaceData(useStudioStore.getState());
   try {

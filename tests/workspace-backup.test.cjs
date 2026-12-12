@@ -227,3 +227,18 @@ test("concurrent queries resume one canvas run after reload without resubmitting
   await refreshTask("legacy");
   assert.equal(store.getState().tasks[0].outputUrl, "/legacy");
 });
+
+test("backup preview validates the legacy format without publishing on preview or cancellation", async () => {
+  const { previewWorkspaceBackup } = load("@/store/workspaceBackup");
+  const before = store.getState();
+  const disk = new Map(values);
+  const raw = JSON.stringify({ version: 3, state: { projects: [], assets: [] } });
+  assert.deepEqual(await previewWorkspaceBackup(raw), { version: 3, projects: 0, assets: 0 });
+  await assert.rejects(previewWorkspaceBackup('{"state":{"projects":[]},"version":999}'));
+  await assert.rejects(previewWorkspaceBackup('{"state":{"projects":[{}]}}'));
+  assert.equal(store.getState(), before);
+  assert.deepEqual(values, disk);
+  await restoreWorkspaceBackup(raw);
+  await store.persist.rehydrate();
+  assert.equal(store.getState().projects.length, 0);
+});

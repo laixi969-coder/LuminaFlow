@@ -14,7 +14,7 @@ import {
 import { useStudioStore } from "@/store/useStudioStore";
 
 import { flushStudioStorage, studioStorage, studioStorageKey } from "@/store/studioStorage";
-import { exportWorkspaceBackup, restoreWorkspaceBackup } from "@/store/workspaceBackup";
+import { exportWorkspaceBackup, previewWorkspaceBackup, restoreWorkspaceBackup } from "@/store/workspaceBackup";
 import { downloadLocal } from "@/lib/download";
 
 export function DashboardModal() {
@@ -34,6 +34,10 @@ export function DashboardModal() {
 
   const [tab, setTab] = useState<"credits" | "storage">("credits");
   const [notice, setNotice] = useState<string | null>(null);
+  const [pending, setPending] = useState<{
+    name: string; raw: string; version: number; projects: number; assets: number;
+  } | null>(null);
+  const [busy, setBusy] = useState(false);
   const importRef = useRef<HTMLInputElement>(null);
 
   const [storageBytes, setStorageBytes] = useState<number | null>(null);
@@ -70,12 +74,31 @@ export function DashboardModal() {
   const handleImportBackup = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = "";
-    if (!file) return;
+    if (!file || busy) return;
+    setBusy(true);
+    setPending(null);
+    setNotice(null);
     try {
-      await restoreWorkspaceBackup(await file.text());
+      const raw = await file.text();
+      setPending({ name: file.name, raw, ...await previewWorkspaceBackup(raw) });
+    } catch (error) {
+      setNotice(error instanceof Error && !(error instanceof SyntaxError) ? error.message : "备份文件格式无效，请检查 JSON 文件");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const confirmRestore = async () => {
+    if (!pending || busy) return;
+    setBusy(true);
+    try {
+      await restoreWorkspaceBackup(pending.raw);
+      setPending(null);
       setNotice("工作区已恢复，已保留本机 API 配置。");
     } catch (error) {
       setNotice(error instanceof Error && !(error instanceof SyntaxError) ? error.message : "备份文件格式无效，请检查 JSON 文件");
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -88,7 +111,8 @@ export function DashboardModal() {
             <h2 className="text-base font-medium text-[var(--ink-1)]">仪表盘 · 算力与存储管理</h2>
           </div>
           <button
-            onClick={() => setDashboardModalOpen(false)}
+            disabled={busy}
+            onClick={() => { setPending(null); setDashboardModalOpen(false); }}
             className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ink-3)] hover:bg-[var(--panel-3)] hover:text-[var(--ink-1)]"
           >
             <X className="h-4 w-4" strokeWidth={1.5} />
@@ -104,7 +128,7 @@ export function DashboardModal() {
             </div>
           </div>
           <div className="rounded-xl border border-[var(--border)] bg-[var(--panel-2)] p-3">
-            <div className="text-[11px] text-[var(--ink-3)]">累计生成任务</div>
+            <div className="text-[11px] text-[var(--ink-3)]">本地任务记录</div>
             <div className="mt-1 font-mono text-lg font-medium text-[var(--ink-1)] tabular-nums">
               {tasks.length}
             </div>
@@ -219,6 +243,23 @@ export function DashboardModal() {
                 </div>
               </div>
 
+              {pending && (
+                <section aria-label="恢复前预览" className="space-y-3 rounded-xl border border-[var(--accent)] p-4 text-xs">
+                  <h3 className="break-all text-sm font-medium">恢复前预览 · {pending.name}</h3>
+                  <p>备份版本 v{pending.version} · {pending.projects} 个画布 · {pending.assets} 份素材（含回收站）</p>
+                  <p className="leading-5 text-[var(--ink-2)]">
+                    将替换整个工作区，包括当前 {projects.length} 个画布、{assets.length} 份素材、任务记录、技能和团队。
+                    本机 API 配置及密钥会保留。建议先导出现有备份。
+                  </p>
+                  <div className="flex flex-wrap justify-end gap-2">
+                    <button className="studio-secondary" disabled={busy} onClick={() => setPending(null)}>取消</button>
+                    <button className="studio-secondary" disabled={busy} onClick={handleExportBackup}>先导出现有备份</button>
+                    <button className="lf-btn-primary rounded-lg px-3 py-2" disabled={busy} onClick={confirmRestore}>
+                      {busy ? "正在恢复…" : "确认替换并恢复"}
+                    </button>
+                  </div>
+                </section>
+              )}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <button
                   onClick={handleExportBackup}
@@ -235,6 +276,7 @@ export function DashboardModal() {
                   className="hidden"
                 />
                 <button
+                  disabled={busy || !!pending}
                   onClick={() => importRef.current?.click()}
                   className="flex items-center justify-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--panel-2)] px-4 py-3 text-xs font-medium text-[var(--ink-1)] hover:bg-[var(--panel-3)]"
                 >
@@ -242,7 +284,7 @@ export function DashboardModal() {
                   <span>导入备份恢复</span>
                 </button>
                 <button
-                  disabled={trashCount === 0}
+                  disabled={busy || !!pending || trashCount === 0}
                   onClick={() => {
                     emptyRecycleBin();
                     setNotice("已彻底清空回收站，释放本地存储空间");
