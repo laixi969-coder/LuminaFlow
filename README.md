@@ -1,5 +1,7 @@
 # LuminaFlow — Local-First AI Visual Canvas & Multi-Provider Studio
 
+**产品与开发入口** · [产品需求文档（PRD）](PRD.md) · [升级候选与验收条件](PRD.md#roadmap) · [Agent 接手与回归指南](PRD.md#handoff)
+
 面向电商视觉与商业短片团队的本地优先 AI 节点画布与 Skill 创作平台。无需后端数据库，克隆到本地 `npm run dev` 即可直接运行（默认本地 Demo 预览模式），在界面右上角 **「API 配置」** 中填入密钥即可无缝切换为真实生产生成。
 
 ## 核心能力
