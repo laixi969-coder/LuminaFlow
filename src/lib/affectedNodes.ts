@@ -1,4 +1,5 @@
 import type { ApiProviderConfig, CanvasProject, GenerationTask, StudioNode } from "@/types/studio";
+import { referenceLimit } from "./skills/references";
 import { sourceStamp } from "./artwork/layout";
 
 const media = (n: StudioNode) => ["image", "video"].includes(n.data.nodeType);
@@ -16,7 +17,7 @@ export function mediaInputStamp(node: StudioNode, parents: StudioNode[], api: Ap
     protocol === "comfyui" ? [api.comfyBaseUrl, api.comfyWorkflowJson] : null,
     parents.map(({ id, data }) => [
       id, data.nodeType, data.content || data.prompt || [data.label, data.focalLength],
-      data.outputMediaType, data.outputUrl && sourceStamp(data.outputUrl), data.generationTaskId,
+      data.outputMediaType, data.outputUrl && sourceStamp(data.outputUrl), data.generationTaskId,...(data.referenceRole?[data.referenceRole]:[]),
     ]),
   ]));
 }
@@ -47,6 +48,7 @@ export function affectedPlan(project: CanvasProject, api: ApiProviderConfig, acc
       const downstream = inputs.some(n => changed.has(n.id));
       if (d.status === "running" || (d.generationTaskId && pending.has(d.generationTaskId)))
         throw new Error(`${d.label} 仍在执行，请先查询任务`);
+      if(d.approved && d.outputUrl)continue;
       if (!media(node)) {
         if (downstream && !d.artwork && !d.reviewState) throw new Error(`${d.label} 无法自动更新，请单独运行此分支`);
         continue;
@@ -60,9 +62,12 @@ export function affectedPlan(project: CanvasProject, api: ApiProviderConfig, acc
         if (["text", "script"].includes(p.nodeType) && (p.content || p.prompt) && p.status !== "error") continue;
         throw new Error(`${d.label} 无法确定上游「${p.label}」的输入，请先检查素材`);
       }
-      if (inputs.filter(n => ["upload", "image"].includes(n.data.nodeType)).length > 1 ||
-          inputs.some(n => n.data.nodeType === "video"))
-        throw new Error(`${d.label} 需要明确的单张参考图，请检查连线`);
+      const limit = d.nodeType === "video" ? 1 : referenceLimit(api.imageProtocol, d.model || api.imageModel);
+      if (
+        inputs.filter((n) => ["upload", "image"].includes(n.data.nodeType)).length > limit ||
+        inputs.some((n) => n.data.nodeType === "video")
+      )
+        throw new Error(`${d.label} 最多支持 ${limit} 张参考图，请检查连线`);
       if (!d.prompt?.trim() && !inputs.length && !d.inputStamp)
         throw new Error(`${d.label} 缺少制作说明`);
       const stamp = mediaInputStamp(node, inputs, api, accent);

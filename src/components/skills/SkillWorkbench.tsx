@@ -27,7 +27,9 @@ import {
   skillInstructions,
   type CustomSkillInput,
 } from "@/lib/skills/workflow";
-import { readReferenceFile } from "@/lib/skills/referenceStyle";
+import { SkillPreview } from "./TaskStarts";
+import { ReferenceRoles } from "./ReferenceRoles";
+import { referenceLimit, type InputImage } from "@/lib/skills/references";
 import { StyleProfileEditor } from "./StyleProfileEditor";
 import { readStyleRules, styleSubjectInstruction } from "@/lib/skills/styleProfile";
 import { useStudioStore } from "@/store/useStudioStore";
@@ -277,23 +279,20 @@ function RunBrief({
   const [brandId, setBrandId] = useState(
     existing?.brandKitId || activeBrandKitId || "",
   );
-  const [chosenRef, setRef] = useState<{ name: string; url: string } | null>();
   const examples = skillExamples(skill, assets);
-  const ref = chosenRef === undefined ? skillExample(skill, assets) : chosenRef;
-  const [busy, setBusy] = useState(false);
-  const file = useRef<HTMLInputElement>(null);
+  const [references, setReferences] = useState<InputImage[]>(() => {
+    const ref = skillExample(skill, assets);
+    return ref ? [ref] : [];
+  });
+  const api = useStudioStore((s) => s.apiConfig);
   const workflow = getWorkflow(skill);
-  async function pickFile(blob?: File) {
-    if (!blob) return;
-    setBusy(true);
-    try {
-      setRef({ name: blob.name, url: await readReferenceFile(blob) });
-    } catch (err) {
-      pushToast(err instanceof Error ? err.message : "读取图片失败", "error");
-    } finally {
-      setBusy(false);
-    }
-  }
+  const limit =
+    skill.responseMode === "visual-text"
+      ? 4
+      : workflow.deliverables.some((d) => d.nodeType === "image")
+        ? referenceLimit(api.imageProtocol, api.imageModel)
+        : 1;
+  const busy = references.length > limit;
   return (
     <form
       className="skill-author space-y-3 border-t border-[var(--border-strong)] pt-5"
@@ -306,7 +305,7 @@ function RunBrief({
             {
               subject,
               details,
-              reference: ref,
+              reference: references[0] ?? null, references,
               brand: brandKits.find((b) => b.id === brandId),
             },
             projectId,
@@ -330,8 +329,8 @@ function RunBrief({
             {examples.map(a => skill.styleProfile ? (
               <img key={a.id} src={a.url} alt={a.name} title={a.name} className="h-11 w-14 rounded-md object-cover"/>
             ) : <button key={a.id} type="button" title={a.name} aria-label={"使用风格参考图 " + a.name}
-              aria-pressed={ref?.url === a.url} onClick={() => setRef({name:a.name,url:a.url})}
-              className={"overflow-hidden rounded-md border-2 " + (ref?.url === a.url ? "border-[var(--accent)]" : "border-transparent")}>
+              aria-pressed={references[0]?.url === a.url} onClick={() => setReferences([{name:a.name,url:a.url}])}
+              className={"overflow-hidden rounded-md border-2 " + (references[0]?.url === a.url ? "border-[var(--accent)]" : "border-transparent")}>
               <img src={a.url} alt="" className="h-11 w-14 object-cover"/>
             </button>)}
           </div>
@@ -376,59 +375,14 @@ function RunBrief({
             ))}
           </select>
         </label>
-        <label>
-          {skill.styleProfile ? "本次主体图（可选）" : "素材库参考"}
-          <select
-            className={field}
-            value={assets.find((a) => a.url === ref?.url)?.id || ""}
-            onChange={(e) => {
-              const a = assets.find((a) => a.id === e.target.value);
-              setRef(a ? { name: a.name, url: a.url } : null);
-            }}
-          >
-            <option value="">{skill.styleProfile ? "仅使用风格规则" : "选择参考图"}</option>
-            {assets
-              .filter(
-                (a) =>
-                  !a.deleted && (a.type === "image" || a.type === "character"),
-              )
-              .map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-          </select>
-        </label>
       </div>
-      <input
-        hidden
-        ref={file}
-        type="file"
-        accept="image/png,image/jpeg,image/webp"
-        onChange={(e) => {
-          void pickFile(e.target.files?.[0]);
-          e.target.value = "";
-        }}
+      <ReferenceRoles
+        review={skill.responseMode === "visual-text"}
+        images={references}
+        onChange={setReferences}
+        limit={limit}
       />
       <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          className={secondary}
-          onClick={() => file.current?.click()}
-        >
-          <ImageIcon size={14} />
-          {busy ? "读取中…" : skill.styleProfile ? "上传本次主体图" : "上传参考图"}
-        </button>
-        {ref && (
-          <button
-            type="button"
-            className={secondary}
-            onClick={() => setRef(null)}
-          >
-            {ref.name}
-            <X size={13} />
-          </button>
-        )}
         <button
           disabled={!subject.trim() || !details.trim() || busy}
           className="lf-btn-primary ml-auto inline-flex items-center gap-2 rounded-lg px-4 py-2.5 text-sm"
@@ -457,7 +411,16 @@ export function SkillWorkbench() {
   const [selected, setSelected] = useState(
     params.get("skill") || "promo-system",
   );
-  const initialDraft = (): CustomSkillInput => ({
+  const baseSkill = all.find(s=>s.id===params.get("base")&&sourceProject?.messages.some(m=>m.skillId===s.id));
+  const initialDraft = (): CustomSkillInput => {
+    if(baseSkill&&sourceProject){
+      const {id,source,usageCount,exampleAssetIds,...original}=baseSkill;
+      const brand=state.brandKits.find(b=>b.id===sourceProject.brandKitId);
+      const rules=brand?.rules?.map(r=>r.text)??[];
+      return {...original,name:(brand?.name||sourceProject.name)+" · "+baseSkill.name,
+        systemPrompt:[original.systemPrompt,...rules.map(rule=>"已确认制作要求 · "+rule)].join("\n").slice(0,60000)};
+    }
+    return {
     name: sourceProject ? sourceProject.name + " · 工作方法" : "",
     category: "通用创作",
     description: "",
@@ -481,7 +444,8 @@ export function SkillWorkbench() {
     )
       ? ["text", "image", "video"]
       : ["text", "image"],
-  });
+  };
+  };
   const [author, setAuthor] = useState<{
     draft: CustomSkillInput;
     editId?: string;
@@ -599,6 +563,7 @@ export function SkillWorkbench() {
               </button>
             </div>
           </div>
+          <SkillPreview skill={selectedSkill} projects={state.projects} />
           <div>
             <h3 className="mb-2 text-xs font-medium text-[var(--ink-3)]">
               制作步骤

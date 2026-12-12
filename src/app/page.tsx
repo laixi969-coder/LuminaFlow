@@ -26,7 +26,16 @@ import {
   Workflow,
   X,
 } from "lucide-react";
-import { searchSkills, skillExample, skillInstructions, slashQuery } from "@/lib/skills/workflow";
+import { TaskStarts, starterText } from "@/components/skills/TaskStarts";
+import { ReferenceRoles } from "@/components/skills/ReferenceRoles";
+import { referenceInstructions, referenceLimit, type InputImage } from "@/lib/skills/references";
+import {
+  getWorkflow,
+  searchSkills,
+  skillExample,
+  skillInstructions,
+  slashQuery,
+} from "@/lib/skills/workflow";
 import { StudioImage } from "@/components/StudioImage";
 import { studioImageUrl } from "@/data/studioImages";
 import { AppShell } from "@/components/shell/AppShell";
@@ -84,7 +93,7 @@ export default function HomePage() {
   const [mediaPickerTab, setMediaPickerTab] = useState<null | "products" | "assets">(null);
 
   const [prompt, setPrompt] = useState("");
-  const [chosenRef, setRefImage] = useState<{ name: string; url: string } | null>();
+  const [chosenRef, setRefImage] = useState<InputImage | null>();
   const [submitting, setSubmitting] = useState(false);
   const [quick, setQuickResult] = useState<{
     url?: string;
@@ -110,7 +119,33 @@ export default function HomePage() {
     if (sk?.id !== selectedSkillId && chosenRef === null) setRefImage(undefined);
     setSelectedSkillId(sk?.id || null);
   };
-  const topSkills = allSkills.slice(0, 4);
+  const [roleImages, setRoleImages] = useState<InputImage[]>([]);
+  const [mainRole, setMainRole] = useState<InputImage["role"]>();
+  const composer = useRef<HTMLTextAreaElement>(null);
+  const lastSuggestion = useRef("");
+  const images = refImage ? [{ ...refImage, role: mainRole }, ...roleImages] : [];
+  const planning = heroTab === "canvas" || creationMode === "agent";
+  const limit =
+    planning && selectedSkill?.responseMode === "visual-text"
+      ? 4
+      : !planning && creationMode === "video"
+        ? 1
+        : referenceLimit(apiConfig.imageProtocol, apiConfig.imageModel);
+  const productInfo = products.find((p) => !p.deleted && p.id === chosenRef?.productId);
+  const lastSkill = useRef<string | null>(null);
+  React.useEffect(() => {
+    if (!selectedSkill) {
+      lastSkill.current = null;
+      return;
+    }
+    if (lastSkill.current === selectedSkill.id) return;
+    lastSkill.current = selectedSkill.id;
+    const suggested = starterText(selectedSkill);
+    const previous = lastSuggestion.current;
+    setPrompt((value) => (!value.trim() || value.trim() === previous ? suggested : value));
+    lastSuggestion.current = suggested.trim();
+    setCreationMode("agent");
+  }, [selectedSkill]);
   const activeBrandKit = brandKits.find((b) => b.id === activeBrandKitId) || null;
   const featuredApps = AI_APPS.filter((a) => a.featured);
   const spotlightApps = featuredApps.slice(0, 2);
@@ -139,15 +174,19 @@ export default function HomePage() {
   const handlePickSkill = (sk: SkillDefinition) => {
     setSelectedSkill(sk);
     setSlashMenuOpen(false);
-    if (slashQuery(prompt) !== null) {
-      setPrompt(prompt.replace(/\/[^/\s]*$/, ""));
-    }
+    const current =
+      !slashMenuOpen || slashQuery(prompt) === null ? prompt.trim() : prompt.replace(/\/[^/\s]*$/, "").trim();
+    const suggested = starterText(sk);
+    setPrompt(!current || current === lastSuggestion.current ? suggested : current);
+    lastSuggestion.current = suggested.trim();
+    setCreationMode("agent");
+    composer.current?.focus();
   };
 
-  const handleMentionPick = (label: string, imageUrl?: string) => {
+  const handleMentionPick = (label: string, imageUrl?: string, productId?: string) => {
     setPrompt((prev) => `${prev.replace(/@$/, "")}@[${label}] `);
     if (imageUrl && !refImage) {
-      setRefImage({ name: label, url: imageUrl });
+      setRefImage({ name: label, url: imageUrl, productId });
     }
     setMentionMenuOpen(false);
   };
@@ -164,6 +203,8 @@ export default function HomePage() {
   };
 
   const handleUseDemoProduct = () => {
+    setRoleImages([]);
+    setMainRole(undefined);
     setRefImage({ name: "Lumina Air Pro 示例商品", url: studioImageUrl("cyber-audio") });
     setPrompt(
       "为这款磨砂深空灰无线降噪耳机规划一套 3:4 电商主图与 5 秒质感短视频开场，强调阳极氧化金属光泽与静谧空间感"
@@ -184,6 +225,16 @@ export default function HomePage() {
 
   const handleSubmit = async () => {
     if (!prompt.trim() || submitting) return;
+    if (images.length > limit) {
+      pushToast("请先减少参考图或切换支持多图的模型", "error");
+      return;
+    }
+    const intent = [
+      prompt,
+      productInfo && [productInfo.name, productInfo.sku, productInfo.sellingPoints].join(" · "),
+    ]
+      .filter(Boolean)
+      .join("\n");
     const controller = new AbortController();
     abortRef.current = controller;
     const startedAt = Date.now();
@@ -191,6 +242,25 @@ export default function HomePage() {
     setQuickResult(null);
 
     try {
+      if (
+        planning &&
+        selectedSkill &&
+        (images.length > 1 ||
+          selectedSkill.responseMode === "visual-text" ||
+          selectedSkill.id === "reference-director")
+      ) {
+        const id = useStudioStore
+          .getState()
+          .launchSkill(selectedSkill, {
+            subject: prompt.trim().slice(0, 38),
+            details: intent,
+            brand: activeBrandKit,
+            reference: refImage,
+            references: images,
+          });
+        router.push("/canvas/" + id);
+        return;
+      }
       if (selectedSkill) {
         incrementSkillUsage(selectedSkill.id);
       }
@@ -201,7 +271,7 @@ export default function HomePage() {
           headers: operationHeaders(useStudioStore.getState().activeTeamId),
           signal: controller.signal,
           body: JSON.stringify({
-            prompt,
+            prompt: images.length ? [intent, referenceInstructions(images)].join("\n") : intent,
             skill: selectedSkill,
             preference: designPreference,
             referenceName: refImage?.name,
@@ -226,13 +296,24 @@ export default function HomePage() {
             {
               label: refImage.name,
               outputUrl: refImage.url,
+              referenceRole: mainRole,
               status: "done",
-            }
+            },
           );
           createdNodes.push(uploadNode);
           prevId = uploadNode.id;
         }
 
+        for (const [i, im] of roleImages.entries())
+          if (refImage)
+            createdNodes.push(
+              addNodeToProject(
+                proj.id,
+                "upload",
+                { x: 60, y: 580 + 460 * i },
+                { label: im.name, outputUrl: im.url, referenceRole: im.role, status: "done" },
+              ),
+            );
         const planned = Array.isArray(data.plannedNodes) ? data.plannedNodes : [];
         planned.forEach(
           (
@@ -263,9 +344,23 @@ export default function HomePage() {
               }
             );
             createdNodes.push(node);
-            const parent = p.fromIndex !== undefined ? createdNodes[(refImage ? 1 : 0)+p.fromIndex]?.id : p.connectToPrev === false ? null : prevId;
+            const parent =
+              p.fromIndex !== undefined
+                ? createdNodes[images.length + p.fromIndex]?.id
+                : p.connectToPrev === false
+                  ? null
+                  : prevId;
             const parents = new Set([parent]);
-            if (refImage && (idx===0 || p.nodeType==="image" || (p.nodeType==="video" && p.fromIndex===0))) parents.add(createdNodes[0].id);
+            if (
+              refImage &&
+              (idx === 0 ||
+                (p.nodeType === "image" &&
+                  (p.fromIndex === 0 ||
+                    (p.fromIndex === undefined &&
+                      !createdNodes.some((n) => n.id === parent && n.data.nodeType === "image")))) ||
+                (p.nodeType === "video" && p.fromIndex === 0))
+            )
+              for (const upload of createdNodes.slice(0, images.length)) parents.add(upload.id);
             for (const source of parents) if (source) createdEdges.push({id:"edge-"+source+"-"+node.id, source, target:node.id, animated:true});
             prevId = node.id;
           }
@@ -304,7 +399,15 @@ export default function HomePage() {
       const skillAspect = selectedSkill?.workflow?.deliverables.find(
         (output) => output.nodeType === (isVid ? "video" : "image")
       )?.aspectRatio;
-      const generationPrompt = [prompt, selectedSkill && skillInstructions(selectedSkill), designPreference].filter(Boolean).join("\n");
+      const generationPrompt = [
+        intent,
+        referenceInstructions(images),
+        activeBrandKit?.rules?.map((r) => r.text).join("、"),
+        selectedSkill && skillInstructions(selectedSkill),
+        designPreference,
+      ]
+        .filter(Boolean)
+        .join("\n");
       const res = await fetch("/api/generate", {
         method: "POST",
         headers: operationHeaders(useStudioStore.getState().activeTeamId),
@@ -315,6 +418,8 @@ export default function HomePage() {
           prompt: generationPrompt,
           aspectRatio: skillAspect || (isVid ? "16:9" : "3:4"),
           referenceImageUrl: refImage?.url,
+          additionalImages: images.slice(1).map((im) => im.url),
+          requireReference: !!refImage,
           accentHex: activeBrandKit?.secondaryColor || "#e5a03b",
           apiConfig,
         }),
@@ -375,11 +480,11 @@ export default function HomePage() {
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div className="min-w-0">
               <h1 className="text-[26px] font-semibold leading-[1.18] tracking-[-0.02em] text-[var(--ink-1)] sm:text-[30px]">
-                让视觉创意从此刻开始
+                今天想做什么设计？
               </h1>
               <p className="mt-1.5 text-[13.5px] text-[var(--ink-2)]">
                 输入 <span className="lf-kbd">/</span> 调用专业技能，输入{" "}
-                <span className="lf-kbd">@</span> 挂载商品与素材主体，在节点画布中编排商拍与短片
+                <span className="lf-kbd">@</span> 引用商品或素材，也可以从下方的任务开始。
               </p>
             </div>
 
@@ -432,16 +537,6 @@ export default function HomePage() {
             </div>
           )}
 
-          <Link href="/inspiration" className="group flex items-center gap-3 rounded-xl border border-[var(--accent)]/35 bg-[var(--accent-soft)] px-4 py-3 hover:border-[var(--accent)]">
-            <Puzzle size={20} aria-hidden="true" className="shrink-0 text-[var(--accent)]" />
-            <span className="min-w-0 flex-1">
-              <strong className="block text-sm font-semibold text-[var(--ink-1)]">灵感采集与风格 Skill</strong>
-              <span className="block text-xs leading-relaxed text-[var(--ink-2)]">从 Pinterest、小红书、花瓣收集参考图，提炼风格后用于新设计。</span>
-            </span>
-            <span className="hidden text-xs text-[var(--accent)] sm:inline">查看采集插件</span>
-            <ArrowRight size={16} aria-hidden="true" className="shrink-0 text-[var(--accent)]" />
-          </Link>
-
           {/* Composer Centerpiece */}
           <div className="lf-composer-shell relative rounded-2xl p-4 sm:p-5">
             {(selectedSkill || refImage) && (
@@ -459,27 +554,38 @@ export default function HomePage() {
                     </button>
                   </span>
                 )}
-                {refImage && (
-                  <span className="inline-flex h-7 items-center gap-2 rounded-lg border border-[var(--border-strong)] bg-[var(--panel-2)] px-2 text-xs text-[var(--ink-1)]">
-                    <img
-                      src={refImage.url}
-                      alt={refImage.name}
-                      className="h-4 w-4 rounded-sm object-cover"
-                    />
-                    <span className="max-w-[180px] truncate">{refImage.name}</span>
-                    <button
-                      onClick={() => setRefImage(null)}
-                      aria-label="移除参考图"
-                      className="text-[var(--ink-3)] hover:text-[var(--ink-1)]"
-                    >
-                      <X className="h-3.5 w-3.5" strokeWidth={1.5} />
-                    </button>
+                {selectedSkill && (
+                  <span className="text-xs text-[var(--ink-2)]">
+                    {getWorkflow(selectedSkill)
+                      .deliverables.map((d) => d.name)
+                      .join(" · ")}
                   </span>
                 )}
               </div>
             )}
-
-            <textarea
+            {(refImage || selectedSkill?.id === "reference-director") && (
+              <div className="mb-4 max-w-xl">
+                <ReferenceRoles
+                  review={selectedSkill?.responseMode === "visual-text"}
+                  images={images}
+                  onChange={(items) => {
+                    setRefImage(items[0] ?? null);
+                    setMainRole(items[0]?.role);
+                    setRoleImages(items.slice(1));
+                  }}
+                  limit={limit}
+                />
+              </div>
+            )}
+            {productInfo && selectedSkill?.id === "shop-gallery" && (
+              <Link
+                className="mb-3 inline-block text-xs text-[var(--accent)]"
+                href={"/apps/ecommerce-kit?product=" + encodeURIComponent(productInfo.id)}
+              >
+                用 {productInfo.name} 先试拍 1 张 →
+              </Link>
+            )}
+            <textarea ref={composer}
               rows={3}
               value={prompt}
               onChange={(e) => handlePromptChange(e.target.value)}
@@ -527,7 +633,7 @@ export default function HomePage() {
                   {activeProducts.map((p) => (
                     <button
                       key={p.id}
-                      onClick={() => handleMentionPick(p.name, p.imageUrl)}
+                      onClick={() => handleMentionPick(p.name, p.imageUrl,p.id)}
                       className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs text-[var(--ink-1)] hover:bg-[var(--panel-2)]"
                     >
                       <span className="truncate">@{p.name}</span>
@@ -655,6 +761,14 @@ export default function HomePage() {
                         <button
                           key={m}
                           onClick={() => {
+                            if (
+                              m !== "agent" &&
+                              selectedSkill &&
+                              !getWorkflow(selectedSkill).deliverables.some((o) => o.nodeType === m)
+                            ) {
+                              setSelectedSkill(null);
+                              if (prompt.trim() === lastSuggestion.current) setPrompt("");
+                            }
                             setCreationMode(m);
                             setModeMenuOpen(false);
                           }}
@@ -773,7 +887,7 @@ export default function HomePage() {
                 </button>
 
                 <button
-                  disabled={!prompt.trim() || submitting}
+                  disabled={!prompt.trim() || submitting || images.length>limit}
                   onClick={handleSubmit}
                   className="lf-btn-primary flex h-9 items-center gap-2 whitespace-nowrap rounded-lg px-4 text-xs"
                 >
@@ -793,37 +907,17 @@ export default function HomePage() {
             </div>
           </div>
 
-          {/* Quick Skills Bar */}
-          <div className="flex flex-wrap items-center gap-2">
-            {topSkills.map((sk) => (
-              <button
-                key={sk.id}
-                onClick={() => handlePickSkill(sk)}
-                title={sk.description}
-                className={`flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-xs transition-colors ${
-                  selectedSkill?.id === sk.id
-                    ? "border-[var(--accent)]/50 bg-[var(--accent-soft)] text-[var(--ink-1)]"
-                    : "border-[var(--border)] bg-[var(--bg)] text-[var(--ink-2)] hover:border-[var(--border-strong)] hover:text-[var(--ink-1)]"
-                }`}
-              >
-                <span className="font-mono text-[var(--accent)]">/</span>
-                <span>{sk.name}</span>
-                {sk.hot && (
-                  <span className="rounded bg-[var(--accent-soft)] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[var(--accent)]">
-                    HOT
-                  </span>
-                )}
-              </button>
-            ))}
-            <button
-              onClick={() => setSkillModalOpen(true)}
-              className="flex h-8 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 text-xs text-[var(--ink-3)] transition-colors hover:text-[var(--ink-1)]"
-            >
-              <span>全部技能</span>
-              <span className="font-mono tabular-nums">({allSkills.length})</span>
-            </button>
+          <div className="flex items-center justify-between gap-3 text-xs text-[var(--ink-2)]">
+            <strong className="text-sm text-[var(--ink-1)]">从任务开始</strong>
+            <Link className="ml-auto flex gap-1 hover:text-[var(--accent)]" href="/inspiration">
+              <Puzzle size={14} />
+              灵感采集
+            </Link>
+            <Link className="flex gap-1 hover:text-[var(--accent)]" href="/skills">
+              全部技能 ({allSkills.length}) <ArrowRight size={14} />
+            </Link>
           </div>
-
+          <TaskStarts active={selectedSkill?.id} skills={allSkills} onSelect={handlePickSkill} />
           {/* Quick Direct Result */}
           {quickResult && (
             <div className="lf-surface lf-enter rounded-2xl p-4">
@@ -1076,9 +1170,12 @@ export default function HomePage() {
         key={mediaPickerTab}
         open={mediaPickerTab !== null}
         initialTab={mediaPickerTab || "products"}
+        imagesOnly
         onClose={() => setMediaPickerTab(null)}
         onSelect={(picked) => {
-          setRefImage(picked.url ? { name: picked.name, url: picked.url } : null);
+          setRefImage(
+            picked.url ? { name: picked.name, url: picked.url, productId: picked.productId } : null,
+          );
           if (picked.description && !prompt.trim()) {
             setPrompt(picked.description);
           }

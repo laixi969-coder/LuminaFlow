@@ -712,6 +712,7 @@ export async function runFalAdapter(params: {
   duration?: string;
   referenceImageUrl?: string;
   styleReferenceUrl?: string;
+  additionalImages?: string[];
   requireReference?: boolean;
   count?: number;
 }): Promise<MediaAdapterResult> {
@@ -743,7 +744,7 @@ export async function runFalAdapter(params: {
           prompt: params.prompt,
           image_size: falSize,
           num_images: Math.min(Math.max(params.count || 1, 1), 4),
-          ...(params.referenceImageUrl ? { [modelPath.endsWith("/edit") ? "image_urls" : "image_url"]: modelPath.endsWith("/edit") ? [params.referenceImageUrl, params.styleReferenceUrl].filter(Boolean) : params.referenceImageUrl } : {}),
+          ...(params.referenceImageUrl ? { [modelPath.endsWith("/edit") ? "image_urls" : "image_url"]: modelPath.endsWith("/edit") ? [params.referenceImageUrl, params.styleReferenceUrl,...(params.additionalImages||[])].filter(Boolean) : params.referenceImageUrl } : {}),
         }
       : {
           prompt: params.prompt,

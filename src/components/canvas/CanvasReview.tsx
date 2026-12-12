@@ -3,6 +3,7 @@
 import { useState, type FormEvent } from "react";
 import { useStudioStore } from "@/store/useStudioStore";
 import type { CanvasProject, StudioNode } from "@/types/studio";
+import { reviewBatch, revisionGraph } from "@/lib/production";
 import { X } from "lucide-react";
 
 type Tab = "交付检查" | "修改意见" | "参考链接";
@@ -65,20 +66,24 @@ function webLink(raw: string) {
 }
 
 export function CanvasReview({
-  project,
+  project,initialTarget="",
   onClose,
   onLocate,
   onDraft,
   onGraphChange,
 }: {
-  project: CanvasProject;
+  project: CanvasProject;initialTarget?:string;
   onClose: () => void;
   onLocate: (id: string) => void;
   onDraft: (instruction: string) => void;
   onGraphChange: () => void;
 }) {
-  const [tab, setTab] = useState<Tab>("交付检查");
-  const [targetId, setTargetId] = useState("");
+  const [tab, setTab] = useState<Tab>(initialTarget ? "修改意见" : "交付检查");
+  const [targetId, setTargetId] = useState(initialTarget);
+  const [ids, select] = useState<string[]>([]);
+  const [decision, decide] = useState("");
+  const batch = reviewBatch(project, ids);
+  const instructions = batch.conflicts.length ? decision : batch.comments.join("\n");
   const [comment, setComment] = useState("");
   const [url, setUrl] = useState("");
   const [title, setTitle] = useState("");
@@ -293,6 +298,56 @@ export function CanvasReview({
                 {tab === "修改意见" ? "保存意见" : "加入参考"}
               </button>
             </form>
+            {tab === "修改意见" && ids.length > 0 && (
+              <section className="space-y-2 text-xs">
+                <strong>
+                  合并后 {batch.comments.length} 条 · {batch.target?.data.label || "跨稿件"}
+                </strong>
+                <p className="whitespace-pre-line">{batch.comments.join("\n")}</p>
+                {!!batch.conflicts.length && (
+                  <label className="block text-[var(--warn)]">
+                    可能冲突 · {batch.conflicts.join("、")}，请写下裁定后的全部要求
+                    <textarea
+                      className="studio-field"
+                      value={decision}
+                      onChange={(e) => decide(e.target.value)}
+                    />
+                  </label>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    className="studio-secondary"
+                    disabled={
+                      !batch.target?.data.outputUrl ||
+                      batch.target.data.outputMediaType === "video" ||
+                      !instructions.trim()
+                    }
+                    onClick={() => {
+                      const graph = revisionGraph(project, ids, instructions);
+                      onGraphChange();
+                      setProjectGraph(project.id, graph.nodes, graph.edges);
+                      onLocate(graph.version.id);
+                    }}
+                  >
+                    建立修订稿 · 暂不生成
+                  </button>
+                  <button
+                    className="studio-secondary"
+                    onClick={() =>
+                      onDraft(
+                        "请按稿件合并意见，标出冲突，暂不自动生成。\n" +
+                          batch.notes
+                            .map((n) => (related(n)?.data.label || "全局") + " · " + n.data.content)
+                            .join("\n"),
+                      )
+                    }
+                  >
+                    交给助手整理
+                  </button>
+                </div>
+                <p>选择同一张图的意见可创建修订节点。新稿通过后，在「作品」中采纳并解决意见。</p>
+              </section>
+            )}
             {(tab === "修改意见" ? notes : links)
               .slice()
               .reverse()
@@ -306,7 +361,22 @@ export function CanvasReview({
                     className="space-y-2 rounded-lg border border-[var(--border)] p-3"
                   >
                     <div className="flex justify-between gap-2 text-xs text-[var(--ink-3)]">
-                      <span>{subject?.data.label || "整个画布"}</span>
+                      <label className="flex items-center gap-2">
+                        {node.data.reviewState === "open" && (
+                          <input
+                            type="checkbox"
+                            aria-label={"合并意见 " + node.data.content}
+                            checked={ids.includes(node.id)}
+                            onChange={(e) => {
+                              select(
+                                e.target.checked ? [...ids, node.id] : ids.filter((id) => id !== node.id),
+                              );
+                              decide("");
+                            }}
+                          />
+                        )}
+                        {subject?.data.label || "整个画布"}
+                      </label>
                       {note && (
                         <span>
                           {node.data.reviewState === "open"
@@ -364,6 +434,8 @@ export function CanvasReview({
                           className="studio-secondary"
                           onClick={() => {
                             onGraphChange();
+                            select(ids.filter((id) => id !== node.id));
+                            decide("");
                             updateNodeData(project.id, node.id, {
                               reviewState:
                                 node.data.reviewState === "open"

@@ -2,6 +2,9 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { CalendarClock, Pause, Play, Save } from "lucide-react";
+import { commissionPlan } from "@/lib/production";
+import { readReferenceFile } from "@/lib/skills/referenceStyle";
+import { BrandMemory } from "@/components/skills/BrandMemory";
 import { AppShell } from "@/components/shell/AppShell";
 import { executeCommission } from "@/components/skills/CommissionClock";
 import { useStudioStore } from "@/store/useStudioStore";
@@ -26,6 +29,12 @@ const presets = [
     details: "用我的项目主题整理三个不同的视觉方向和参考筛选标准。",
   },
   {
+    name: "每周竞品图追踪",
+    skill: "competitive-brief",
+    details:
+      "查看本期提供的竞品截图，与上期结论比较，按证据规划两种方向和一张优先试拍图。请填写来源与采集时间。",
+  },
+  {
     name: "营销节点备稿",
     skill: "promo-system",
     details: "按已确定的活动日期、商品与优惠信息准备主稿和不同渠道尺寸。",
@@ -44,8 +53,48 @@ export default function CommissionPage() {
   const [editing, setEditing] = useState<string | null>(null);
   const [working, setWorking] = useState<string | null>(null);
   const all = state.getAllSkills();
+  const [attachments, attach] = useState<string[]>([]);
+  const [previousNotes, setPrevious] = useState("");
+  const [budget, setBudget] = useState("");
+  const [target, setTarget] = useState("");
+  const [preview, setPreview] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const extras = {
+    attachments,
+    previousNotes,
+    targetProjectId: target || undefined,
+    creditLimit: budget.trim() ? Number(budget) : undefined,
+  };
+  const selected = all.find((s) => s.id === skill);
+  const plan =
+    selected &&
+    commissionPlan(
+      {
+        ...extras,
+        details,
+        brandKitId: brand || null,
+        runs: state.commissions.find((j) => j.id === editing)?.runs || [],
+      },
+      selected,
+      state.assets,
+      state.brandKits,
+      state.projects,
+    );
+  function clearExtras() {
+    attach([]);
+    setBudget("");
+    setPrevious("");
+    setTarget("");
+    setPreview(false);
+  }
+
   function edit(j: DesignCommission) {
     setEditing(j.id);
+    attach(j.attachments || []);
+    setBudget(j.creditLimit?.toString() || "");
+    setPrevious(j.previousNotes || "");
+    setTarget(j.targetProjectId || "");
+    setPreview(false);
     setTitle(j.name);
     setSubject(j.subject);
     setDetails(j.details);
@@ -83,6 +132,8 @@ export default function CommissionPage() {
                   className="studio-secondary"
                   key={p.skill}
                   onClick={() => {
+                    clearExtras();
+                    setEditing(null);
                     setTitle(p.name);
                     setSkill(p.skill);
                     setDetails(p.details);
@@ -98,9 +149,18 @@ export default function CommissionPage() {
               className="skill-author space-y-3"
               onSubmit={(e) => {
                 e.preventDefault();
-                if (!title.trim() || !subject.trim() || !details.trim() || !due)
+                if (
+                  !title.trim() ||
+                  !subject.trim() ||
+                  !details.trim() ||
+                  !due ||
+                  !plan ||
+                  uploading ||
+                  plan.reason
+                )
                   return;
                 const entry = {
+                  ...extras,
                   name: title.trim(),
                   subject: subject.trim(),
                   details: details.trim(),
@@ -112,10 +172,13 @@ export default function CommissionPage() {
                 if (editing)
                   useStudioStore.setState((s) => ({
                     commissions: s.commissions.map((j) =>
-                      j.id === editing ? { ...j, ...entry } : j,
+                      j.id === editing
+                        ? { ...j, ...entry, pauseReason: undefined, paused: j.pauseReason ? false : j.paused }
+                        : j,
                     ),
                   }));
                 else state.addCommission(entry);
+                clearExtras();
                 setTitle("");
                 setSubject("");
                 setDetails("");
@@ -184,6 +247,101 @@ export default function CommissionPage() {
                   ))}
                 </select>
               </label>
+              <label>
+                目标画布
+                <select className="studio-field" value={target} onChange={(e) => setTarget(e.target.value)}>
+                  <option value="">每期新建画布</option>
+                  {state.projects
+                    .filter((p) => !p.deleted && (p.brandKitId || "") === brand)
+                    .map((p) => (
+                      <option key={p.id} value={p.id}>
+                        追加到 · {p.name}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <label>
+                参考附件 · 最多 4 张
+                <select
+                  className="studio-field"
+                  value=""
+                  disabled={attachments.length >= 4 || uploading}
+                  onChange={(e) => attach([...attachments, e.target.value])}
+                >
+                  <option value="" disabled>
+                    从素材库添加
+                  </option>
+                  {state.assets
+                    .filter(
+                      (a) =>
+                        !a.deleted && ["image", "character"].includes(a.type) && !attachments.includes(a.id),
+                    )
+                    .map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <div className="flex flex-wrap gap-2">
+                {attachments.map((id) => (
+                  <button
+                    type="button"
+                    key={id}
+                    className="studio-secondary"
+                    onClick={() => attach(attachments.filter((v) => v !== id))}
+                  >
+                    {state.assets.find((a) => a.id === id)?.name || "失效附件"} ×
+                  </button>
+                ))}
+                <label className="studio-secondary cursor-pointer">
+                  {uploading ? "读取中…" : "上传到素材库"}
+                  <input
+                    hidden
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    disabled={uploading || attachments.length >= 4}
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = "";
+                      if (!file) return;
+                      setUploading(true);
+                      try {
+                        const url = await readReferenceFile(file);
+                        const a = state.addAsset({ name: file.name, url, type: "image", source: "设计委托" });
+                        attach((prev) => [...prev, a.id]);
+                      } catch {
+                        state.pushToast("无法读取附件", "error");
+                      } finally {
+                        setUploading(false);
+                      }
+                    }}
+                  />
+                </label>
+              </div>
+              <label>
+                上期结论（可选）
+                <textarea
+                  className="studio-field"
+                  rows={2}
+                  maxLength={1200}
+                  value={previousNotes}
+                  onChange={(e) => setPrevious(e.target.value)}
+                  placeholder="看图文字任务会自动带入上次已完成的结果"
+                />
+              </label>
+              <label>
+                每期媒体预估上限（积分）
+                <input
+                  className="studio-field"
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={budget}
+                  onChange={(e) => setBudget(e.target.value)}
+                  placeholder="留空不限，超过上限暂停创建画布"
+                />
+              </label>
               <div className="grid grid-cols-[.7fr_1.3fr] gap-2">
                 <label>
                   频率
@@ -212,7 +370,10 @@ export default function CommissionPage() {
                 </label>
               </div>
               <div className="flex gap-2">
-                <button className="lf-btn-primary rounded-lg px-4 py-2 text-sm">
+                <button type="button" className="studio-secondary" onClick={() => setPreview(!preview)}>
+                  试运行预览
+                </button>
+                <button disabled={!plan||uploading||!!plan.reason} className="lf-btn-primary rounded-lg px-4 py-2 text-sm">
                   保存委托
                 </button>
                 {editing && (
@@ -220,6 +381,7 @@ export default function CommissionPage() {
                     className="studio-secondary"
                     type="button"
                     onClick={() => {
+                      clearExtras();
                       setEditing(null);
                       setTitle("");
                       setSubject("");
@@ -230,9 +392,27 @@ export default function CommissionPage() {
                   </button>
                 )}
               </div>
+              {plan?.reason && (
+                <p role="alert" className="text-xs text-[var(--warn)]">
+                  {plan.reason}
+                </p>
+              )}
+              {preview && plan && (
+                <div className="space-y-2 rounded-xl bg-[var(--panel-2)] p-4 text-xs">
+                  <strong>
+                    {target ? "追加到已有画布" : "新建画布"} · 预估 {plan.estimate} 媒体积分
+                  </strong>
+                  <p>{plan.outputs.map((d) => d.name).join(" · ")}</p>
+                  <p className="whitespace-pre-line">{plan.details}</p>
+                  <p>
+                    本次仅预览，不提交模型。上限用于建稿前预估，不限制后续手动操作及对话费用。附件由你提供，不联网采集。
+                  </p>
+                </div>
+              )}
             </form>
           </section>
           <div className="space-y-4">
+            <BrandMemory/>
             <section className="lf-surface rounded-xl p-5">
               <h2 className="mb-3 text-lg font-medium">创作偏好</h2>
               <label className="text-xs text-[var(--ink-3)]">
@@ -281,6 +461,7 @@ export default function CommissionPage() {
                         : "已排期"}
                     </span>
                   </div>
+                  {j.pauseReason&&<p className="text-xs text-[var(--warn)]">{j.pauseReason}</p>}
                   <p className="my-2 flex items-center gap-2 text-xs text-[var(--ink-2)]">
                     <CalendarClock size={13} />
                     {new Date(j.dueAt).toLocaleString()} ·{" "}
@@ -327,7 +508,7 @@ export default function CommissionPage() {
                       <summary>运行记录 · {j.runs.length}</summary>
                       {j.runs.map((r) => (
                         <p
-                          key={r.projectId}
+                          key={r.projectId+r.at}
                           className="mt-2 text-[var(--ink-2)]"
                         >
                           {new Date(r.at).toLocaleString()}　

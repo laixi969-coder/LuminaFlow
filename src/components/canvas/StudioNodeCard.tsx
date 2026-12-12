@@ -105,8 +105,8 @@ export function StudioNodeCard({ data, selected }: StudioNodeCardProps) {
           {data.nodeType !== "upload" && !(data.remake && ["script","text"].includes(data.nodeType)) && (
             <button
               onClick={data.onQuery || data.onRun}
-              disabled={data.status === "running" && !data.remake && !data.onQuery}
-              title={data.onQuery ? "查看生成任务" : "运行此节点"}
+              disabled={data.approved || (data.status === "running" && !data.remake && !data.onQuery)}
+              title={data.approved ? "到作品模式解除锁定后可运行" : data.onQuery ? "查看生成任务" : "运行此节点"}
               className="nodrag flex h-6 items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--panel-3)] px-2 text-[11px] font-medium text-[var(--ink-1)] transition-colors hover:bg-[var(--accent)] hover:text-[var(--on-accent)] disabled:opacity-50"
             >
               {data.status === "running" ? (
@@ -114,7 +114,7 @@ export function StudioNodeCard({ data, selected }: StudioNodeCardProps) {
               ) : (
                 <Play className="h-3 w-3" strokeWidth={1.5} />
               )}
-              <span>{data.onQuery ? "查询" : "运行"}</span>
+              <span>{data.approved ? "已定稿" : data.onQuery ? "查询" : "运行"}</span>
             </button>
           )}
           <button

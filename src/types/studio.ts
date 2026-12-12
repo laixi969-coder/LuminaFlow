@@ -137,6 +137,9 @@ export interface StudioNodeData extends Record<string, unknown> {
   voiceTone?: string;
   voiceSpeed?: string;
   editMode?: string;
+  referenceRole?: import("@/lib/skills/references").ReferenceRole;
+  approved?: boolean;
+  revisionNoteIds?: string[];
   reviewState?: "open" | "resolved";
   referenceLink?: string;
   artwork?: { sourceId: string; sourceStamp: string; layout: Artwork };
@@ -256,6 +259,7 @@ export interface BrandKit {
   fixedModelImage?: string;
   forbiddenRules: string;
   toneOfVoice: string;
+  rules?: Array<{ id: string; text: string; source: string; at: string }>;
   updatedAt: string;
 }
 
@@ -294,6 +298,7 @@ export interface GenerationTask {
   outputMediaType?: "image" | "video";
   outputText?: string;
   outputs?: string[];
+  kit?: { signature: string; slot: string; trial: boolean; accepted: boolean; productId?: string };
   origin?: { projectId: string; nodeId: string; teamId?: string };
   remake?: boolean;
   externalPoll?: ExternalPollRef;
@@ -326,7 +331,12 @@ export interface DesignCommission {
   cadence: "once" | "daily" | "weekly";
   dueAt: string;
   paused: boolean;
-  runs: { at: string; projectId: string }[];
+  targetProjectId?: string;
+  creditLimit?: number;
+  attachments?: string[];
+  previousNotes?: string;
+  pauseReason?: string;
+  runs: { at: string; projectId: string; attachments?: string[] }[];
 }
 
 export interface TutorialStep {

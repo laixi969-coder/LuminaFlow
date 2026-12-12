@@ -1,5 +1,6 @@
 "use client";
 
+import {commissionPlan} from "@/lib/production";
 import { patchTasks, retainTasks } from "./generationTasks";
 import { activity } from "@/lib/operations/activity";
 import { create } from "zustand";
@@ -973,16 +974,40 @@ export const useStudioStore = create<StudioState>()(
         const job=s.commissions.find(c=>c.id===id);
         const skill=job && s.getAllSkills().find(sk=>sk.id===job.skillId);
         if (!job || !skill || (scheduled && (job.paused || Date.parse(job.dueAt)>Date.now()))) return null;
-        const brand=s.brandKits.find(b=>b.id===job.brandKitId);
-        const projectId=s.launchSkill(skill,{subject:job.subject,details:job.details,brand});
+        const plan = commissionPlan(job, skill, s.assets, s.brandKits, s.projects);
+        if (plan.reason) {
+          set((state) => ({
+            commissions: state.commissions.map((c) =>
+              c.id === id ? { ...c, paused: true, pauseReason: plan.reason } : c,
+            ),
+          }));
+          s.pushToast(job.name + " 已暂停 · " + plan.reason, "warn");
+          return null;
+        }
+        const projectId = s.launchSkill(
+          skill,
+          { subject: job.subject, details: plan.details, brand: plan.brand, references: plan.references },
+          job.targetProjectId,
+        );
         const at=new Date().toISOString();
         const next=new Date(job.dueAt);
         if (job.cadence!=="once") {
           const days=job.cadence==="weekly"?7:1;
           do { next.setDate(next.getDate()+days); } while (next.getTime()<=Date.now());
         }
-        set(state=>({commissions:state.commissions.map(c=>c.id===id ? {...c,
-          paused:job.cadence==="once" || c.paused, dueAt:next.toISOString(),runs:[{at,projectId},...c.runs]} : c)}));
+        set((state) => ({
+          commissions: state.commissions.map((c) =>
+            c.id === id
+              ? {
+                  ...c,
+                  paused: job.cadence === "once" || c.paused,
+                  dueAt: next.toISOString(),
+                  pauseReason: undefined,
+                  runs: [{ at, projectId, attachments: job.attachments }, ...c.runs],
+                }
+              : c,
+          ),
+        }));
         return projectId;
       },
 

@@ -62,6 +62,13 @@ import {
 } from "lucide-react";
 import { useStudioStore } from "@/store/useStudioStore";
 import { NODE_META, StudioNodeCard } from "./StudioNodeCard";
+import {
+  inputImages,
+  referenceLimit,
+  requireSupportedImages,
+  referenceInstructions,
+} from "@/lib/skills/references";
+import { Works, type EditAction } from "./Works";
 import { ArtworkEditor } from "./ArtworkEditor";
 import { ProjectFiles } from "./ProjectFiles";
 import { CanvasReview } from "./CanvasReview";
@@ -163,6 +170,12 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [zoomPercent, setZoomPercent] = useState(100);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [works, setWorks] = useState(false);
+  useEffect(() => {
+    setWorks(window.location.hash === "#works");
+  }, [projectId]);
+  const [action, setAction] = useState<EditAction>("edit");
+  const [reviewTarget, setReviewTarget] = useState("");
   const [artNodeId,setArtNodeId]=useState<string|null>(null);
   const [affected, setAffected] = useState<AffectedStep[] | null>(null);
   const [updating, setUpdating] = useState(false);
@@ -287,6 +300,10 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
       const currentProj = useStudioStore.getState().projects.find((p) => p.id === projectId);
       if (!currentProj || currentProj.deleted) return;
       const targetNode = currentProj.nodes.find((n) => n.id === nodeId);
+      if (targetNode?.data.approved) {
+        useStudioStore.getState().pushToast("已锁定定稿，如需重做请在作品中解除锁定", "info");
+        return;
+      }
       if (targetNode?.data.remake) {
         if (["image","video","video-compose"].includes(targetNode.data.nodeType)) await runRemake(projectId,nodeId);
         return;
@@ -306,6 +323,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
       if(upstreamNodes.some(n=>(n.data.nodeType==="image" || n.data.nodeType==="image-editor" || n.data.nodeType==="video") && (!n.data.outputUrl || n.data.status==="running" || n.data.status==="error"))){
         updateNodeData(projectId,nodeId,{status:"error",outputNote:"请先完成上游媒体节点，再运行此节点。"});return;
       }
+      const images = inputImages(upstreamNodes);
       const upstreamText = upstreamNodes
         .map(
           (n) => n.data.content || n.data.prompt || `${n.data.label} (${n.data.focalLength || ""})`
@@ -331,13 +349,16 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
           if (targetNode.data.textSkillId && textSkill?.responseMode !== "visual-text") {
             throw new Error("原文字技能已变更或删除，请在技能工作台重新选择。");
           }
-          const referenceImage = textSkill && upstreamImage ? await visionThumbnail({ url: upstreamImage }) : undefined;
+          if (textSkill) requireSupportedImages(images, 4);
+          const referenceImages = textSkill
+            ? await Promise.all(images.map((im) => visionThumbnail(im)))
+            : undefined;
           const res = await fetch("/api/agent", {
             method: "POST",
             headers: operationHeaders(currentProj.teamId || activeTeamId, projectId),
             body: JSON.stringify({
               skill: textSkill,
-              referenceImage,
+              referenceImages,
               prompt: `${targetNode.data.content || targetNode.data.label}${
                 upstreamText ? `（上游参考：${upstreamText}）` : ""
               }`,
@@ -367,7 +388,17 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
           return;
         }
 
-        const combinedPrompt = [targetNode.data.prompt || targetNode.data.label, upstreamText]
+        requireSupportedImages(
+          images,
+          ["video", "video-compose"].includes(nt)
+            ? 1
+            : referenceLimit(apiConfig.imageProtocol, targetNode.data.model || apiConfig.imageModel),
+        );
+        const combinedPrompt = [
+          images.some((i) => i.role) && referenceInstructions(images),
+          targetNode.data.prompt || targetNode.data.label,
+          upstreamText,
+        ]
           .filter(Boolean)
           .join(" · ");
 
@@ -395,6 +426,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
             quality: targetNode.data.quality || "2K",
             duration: targetNode.data.duration || "5s",
             referenceImageUrl,
+            additionalImages: images.slice(1).map((im) => im.url),
             requireReference: Boolean(referenceImageUrl),
             accentHex: activeBrandKit?.secondaryColor || "#e5a03b",
             apiConfig,
@@ -530,7 +562,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
         onRun: () => runSingleNode(n.id),
         onPreview: (url: string) => setLightboxUrl(url),
         onPickMedia: () => setPickingNodeId(n.id),
-        onArtEdit: () => setArtNodeId(n.id),
+        onArtEdit: () => {setAction("edit");setArtNodeId(n.id)},
       },
     }));
   }, [
@@ -634,6 +666,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
   // Global Keyboard Shortcuts (Undo / Redo / Auto Layout)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (works||artNodeId||showFiles||showReview)return;
       if (e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
         e.preventDefault();
@@ -646,7 +679,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleAutoLayout, handleRedo, handleUndo]);
+  }, [handleAutoLayout, handleRedo, handleUndo,works,artNodeId,showFiles,showReview]);
 
   const handleSaveAsWorkflow = () => {
     if (!project) return;
@@ -739,18 +772,22 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
     });
 
     try {
-      const referenceUrl = requestedReferences[0]?.data.outputUrl ?? savedExample?.url;
-      const referenceImage = activeSkill?.responseMode === "visual-text" && referenceUrl
-        ? await visionThumbnail({ url: referenceUrl })
+      const selectedImages = savedExample ? [savedExample] : inputImages(requestedReferences);
+      const inspect = activeSkill?.responseMode === "visual-text";
+      if (inspect) requireSupportedImages(selectedImages, 4);
+      const referenceImages = inspect
+        ? await Promise.all(selectedImages.map((im) => visionThumbnail(im)))
         : undefined;
       const res = await fetch("/api/agent", {
         method: "POST",
         headers: operationHeaders(project?.teamId || activeTeamId, projectId),
         signal: controller.signal,
         body: JSON.stringify({
-          prompt: text,
+          prompt: selectedImages.some((im) => "role" in im && im.role)
+            ? [text, referenceInstructions(selectedImages)].join("\n")
+            : text,
           skill: activeSkill,
-          referenceImage,
+          referenceImages,
           referenceName: requestedReferences[0]?.data.label ?? savedExample?.name,
           preference: useStudioStore.getState().designPreference,
           brandKit: activeBrandKit,
@@ -778,7 +815,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
       if (planned.length > 0) pushUndoState();
       const visualReferences = baseNodes.filter(n => requestedReferences.some(ref => ref.id === n.id));
       let firstColumn = baseNodes.length;
-      if (savedExample && planned.some((p: {nodeType: CanvasNodeType}) => p.nodeType === "image" || p.nodeType === "video")) {
+      if (savedExample && (inspect||planned.some((p: {nodeType: CanvasNodeType}) => p.nodeType === "image" || p.nodeType === "video"))) {
         const existing = baseNodes.find(n => n.data.outputUrl === savedExample.url && n.data.outputMediaType !== "video");
         const exampleNode = existing ?? addNodeToProject(
           projectId, "upload", {x: 120 + firstColumn * 350, y: 120},
@@ -816,15 +853,21 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
               prompt: p.prompt,
               aspectRatio: p.aspectRatio,
               ...(p.nodeType === "script" && { shots: p.shots ?? [] }),
-              status: p.nodeType === "text" || p.nodeType === "script" ? "done" : "idle",
+              status: inspect&&data.providerMode==="demo"&&p.label===activeSkill?.workflow?.deliverables[0].name?"idle":p.nodeType === "text" || p.nodeType === "script" ? "done" : "idle",
             }
           );
           createdIds.push(added.id);
           const parent = p.fromIndex !== undefined ? createdIds[p.fromIndex] : p.connectToPrev === false ? null : prevId;
           if (parent) newEdges.push({id:"e-"+parent+"-"+added.id,source:parent,target:added.id,animated:true});
           if (activeSkill?.responseMode === "visual-text" && p.label === activeSkill.workflow?.deliverables[0].name) {
-            const ref = visualReferences[0];
-            if (ref && ref.id !== parent) newEdges.push({id:"e-"+ref.id+"-"+added.id,source:ref.id,target:added.id,animated:true});
+            for (const ref of visualReferences)
+              if (ref.id !== parent)
+                newEdges.push({
+                  id: "e-" + ref.id + "-" + added.id,
+                  source: ref.id,
+                  target: added.id,
+                  animated: true,
+                });
           }
           const parentIsImage = p.fromIndex !== undefined && planned[p.fromIndex]?.nodeType === "image";
           if ((p.nodeType === "image" && !parentIsImage) || (p.nodeType === "video" && !p.fromIndex)) {
@@ -931,6 +974,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
       <div className="relative flex flex-1 flex-col overflow-hidden">
         <div className="relative flex-1">
           <ReactFlow
+            deleteKeyCode={works||showFiles||showReview||artNodeId?null:"Backspace"}
             nodes={enrichedNodes}
             edges={project.edges}
             nodeTypes={nodeTypes}
@@ -996,9 +1040,10 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                   {project.name}
                 </button>
               )}
-              <span className="hidden rounded bg-[var(--panel-3)] px-1.5 py-0.5 text-[10px] text-[var(--ink-2)] sm:inline">
-                团队画布
-              </span>
+              <button className="studio-secondary shrink-0" onClick={() => setWorks(true)}>
+                <LayoutGrid size={14} />
+                作品 · {canvasGeneratedAssets.length}
+              </button>
               <span
                 suppressHydrationWarning
                 className="hidden font-mono text-[11px] text-[var(--ink-3)] tabular-nums md:inline"
@@ -1637,7 +1682,16 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                   await runRemake(projectId);
                   return;
                 }
-                const queued=new Set(project.nodes.filter(n=>n.data.nodeType!=="upload" && !(n.data.nodeType==="text" && n.data.status==="done")).map(n=>n.id));
+                const queued = new Set(
+                  project.nodes
+                    .filter(
+                      (n) =>
+                        !n.data.approved &&
+                        n.data.nodeType !== "upload" &&
+                        !(n.data.nodeType === "text" && n.data.status === "done"),
+                    )
+                    .map((n) => n.id),
+                );
                 const order:string[]=[];
                 while(queued.size){
                   const ready=[...queued].filter(id=>!project.edges.some(e=>e.target===id && queued.has(e.source)));
@@ -2173,9 +2227,53 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
         </>
       )}
 
-      {showReview && <CanvasReview project={project} onClose={() => setShowReview(false)} onGraphChange={pushUndoState}
+      {works && (
+        <Works
+          project={project}
+          close={() => setWorks(false)}
+          edit={(id, mode) => {
+            setArtNodeId(id);
+            setAction(mode);
+          }}
+          review={(id) => {
+            setReviewTarget(id);
+            setShowReview(true);
+          }}
+          exportFiles={() => setShowFiles(true)}
+          preview={setLightboxUrl}
+          locate={(id) => {
+            setWorks(false);
+            void fitView({ nodes: [{ id }], padding: 0.2, maxZoom: 1.1, duration: 260 });
+          }}
+          clone={(n) => {
+            pushUndoState();
+            const next = addNodeToProject(
+              projectId,
+              "image",
+              { x: n.position.x + 390, y: Math.max(...project.nodes.map((o) => o.position.y + 470)) },
+              {
+                label: n.data.label + " · 同款",
+                prompt: "沿用参考图的构图、光影与色调，保留商品外观，制作新的画面。",
+                aspectRatio: n.data.aspectRatio,
+                status: "idle",
+              },
+            );
+            const graph = currentGraph();
+            if (graph)
+              setProjectGraph(projectId, graph.nodes, [
+                ...graph.edges,
+                { id: crypto.randomUUID(), source: n.id, target: next.id },
+              ]);
+            setWorks(false);
+            void fitView({ nodes: [{ id: next.id }], padding: 0.2, maxZoom: 1, duration: 260 });
+          }}
+        />
+      )}
+      {showReview && <CanvasReview initialTarget={reviewTarget} project={project} onClose={() => {setShowReview(false);setReviewTarget("")}} onGraphChange={pushUndoState}
         onLocate={(id) => {
           setShowReview(false);
+          setWorks(false);
+          setReviewTarget("");
           void fitView({nodes:[{id}], padding:0.2, maxZoom:1.1, duration:260});
         }}
         onDraft={(instruction) => {
@@ -2183,11 +2281,13 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
           setAiOpen(true);
           setAiTab("chat");
           setShowReview(false);
+          setWorks(false);
+          setReviewTarget("");
         }}
       />}
       {showFiles && <ProjectFiles project={project} onClose={()=>setShowFiles(false)}/>}
       {artNodeId && project.nodes.filter(n => n.id === artNodeId && n.data.outputUrl).map(n => (
-        <ArtworkEditor key={n.id} project={project} node={n} onClose={() => setArtNodeId(null)}
+        <ArtworkEditor initialAction={action} key={n.id} project={project} node={n} onClose={() => setArtNodeId(null)}
           showVersions={ids => {
             setArtNodeId(null);
             void fitView({ nodes: ids.map(id => ({ id })), padding: 0.5, maxZoom: 1, duration: 250 });

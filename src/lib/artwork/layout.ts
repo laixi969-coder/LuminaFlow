@@ -1,7 +1,10 @@
+import { samplePatch, type Region } from "./extract";
 export type Point = { x: number; y: number };
 export type ArtLayer = {
   id: string;
-  kind: "text" | "rect" | "ellipse" | "path";
+  kind: "text" | "rect" | "ellipse" | "path" | "repair" | "cutout";
+  region?: Region;
+  keyBackground?: boolean;
   x: number;
   y: number;
   width: number;
@@ -147,11 +150,42 @@ export function renderBase(
   return canvas;
 }
 
+const patchCache = new WeakMap<HTMLCanvasElement, WeakMap<Region, HTMLCanvasElement>>();
+function sourcePatch(base: HTMLCanvasElement, l: ArtLayer) {
+  const r = l.region!;
+  const w = base.width,
+    h = base.height;
+  const left = Math.min(w - 1, Math.max(0, Math.round(r.x * w))),
+    top = Math.min(h - 1, Math.max(0, Math.round(r.y * h)));
+  const width = Math.max(1, Math.min(w - left, Math.round((r.x + r.width) * w) - left)),
+    height = Math.max(1, Math.min(h - top, Math.round((r.y + r.height) * h) - top));
+  if (l.kind === "repair") {
+    const cache = patchCache.get(base) ?? new WeakMap<Region, HTMLCanvasElement>();
+    patchCache.set(base, cache);
+    const saved = cache.get(r);
+    if (saved) return saved;
+    const patch = newCanvas(width, height);
+    const data = base.getContext("2d")!.getImageData(0, 0, w, h);
+    const ctx = patch.getContext("2d")!;
+    const filled = ctx.createImageData(width, height);
+    filled.data.set(samplePatch(data.data, w, h, left, top, width, height));
+    ctx.putImageData(filled, 0, 0);
+    cache.set(r, patch);
+    return patch;
+  }
+  const patch = newCanvas(width, height);
+  const ctx = patch.getContext("2d")!;
+  ctx.drawImage(base, left, top, width, height, 0, 0, width, height);
+  if (l.keyBackground) keyCorner(ctx, width, height);
+  return patch;
+}
+
 export function paintLayer(
   ctx: CanvasRenderingContext2D,
   l: ArtLayer,
   w: number,
   h: number,
+  base?: HTMLCanvasElement,
 ) {
   if (l.hidden) return;
   const x = l.x * w,
@@ -159,6 +193,18 @@ export function paintLayer(
     width = l.width * w,
     height = l.height * h;
   ctx.save();
+  if (l.kind === "cutout" || l.kind === "repair") {
+    if (base && l.region)
+      ctx.drawImage(
+        sourcePatch(base, l),
+        Math.round(x),
+        Math.round(y),
+        Math.round(x + width) - Math.round(x),
+        Math.round(y + height) - Math.round(y),
+      );
+    ctx.restore();
+    return;
+  }
   ctx.translate(x, y);
   ctx.fillStyle = l.color;
   ctx.strokeStyle = l.color;
@@ -198,7 +244,7 @@ export function composite(base: HTMLCanvasElement, layers: ArtLayer[]) {
   const c = newCanvas(base.width, base.height);
   const ctx = c.getContext("2d")!;
   ctx.drawImage(base, 0, 0);
-  for (const l of layers) paintLayer(ctx, l, c.width, c.height);
+  for (const l of layers) paintLayer(ctx, l, c.width, c.height, base);
   return c;
 }
 export function toBlob(
@@ -237,6 +283,11 @@ export function toSvg(base: HTMLCanvasElement, layers: ArtLayer[]) {
         width = l.width * w,
         height = l.height * h,
         fill = xml(l.color);
+      if (l.kind === "cutout" || l.kind === "repair") {
+        const canvas = newCanvas(w, h);
+        paintLayer(canvas.getContext("2d")!, l, w, h, base);
+        return '<image width="' + w + '" height="' + h + '" href="' + canvas.toDataURL() + '"/>';
+      }
       if (l.kind === "rect")
         return (
           '<rect x="' +

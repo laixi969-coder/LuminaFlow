@@ -77,7 +77,7 @@ export async function exportArtwork(
           );
         else {
           const layer = newCanvas(pw, ph);
-          paintLayer(layer.getContext("2d")!, l, pw, ph);
+          paintLayer(layer.getContext("2d")!, l, pw, ph, page.base);
           slide.addImage({
             data: layer.toDataURL(),
             x: ox,
@@ -225,7 +225,7 @@ export async function exportArtwork(
             c.getContext("2d")!,
             { ...l, hidden: false },
             originalW,
-            originalH,
+            originalH, page.base,
           );
           return { name: l.text || l.kind, canvas: fit(c), hidden: !!l.hidden };
         }),

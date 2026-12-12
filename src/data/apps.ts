@@ -141,7 +141,7 @@ export const AI_APPS: AIAppDefinition[] = [
     guideSteps: [
       "上传 1 张商品原图或从商品库直接选择",
       "勾选白底主图/场景图/卖点图，选发布平台与语言",
-      "一键并发输出整套统一风格商拍套图",
+      "先试一张，采纳后按图位逐张制作剩余套图",
     ],
     estimatedCredits: 32,
     iconName: "ShoppingBag",

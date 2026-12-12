@@ -27,11 +27,18 @@ export function applyReceipt(s: StudioState, id: string, patch: Partial<Generati
   const next: Partial<StudioState> = { tasks: patchTasks(s.tasks, id, patch) };
   const success = patch.status === "succeeded";
   if (success && patch.outputUrl) {
-    next.assets = [{
-      id: crypto.randomUUID(), createdAt: new Date().toISOString(),
-      name: task.appName, type: patch.outputMediaType === "video" ? "video" : "image",
-      url: patch.outputUrl, source: task.providerLabel || "Live API",
-    }, ...s.assets];
+    next.assets = [
+      {
+        id: crypto.randomUUID(),
+        createdAt: new Date().toISOString(),
+        name: task.appName,
+        productId: task.kit?.productId,
+        type: patch.outputMediaType === "video" ? "video" : "image",
+        url: patch.outputUrl,
+        source: task.providerLabel || "Live API",
+      },
+      ...s.assets,
+    ];
   }
   const origin = task.origin;
   if (!origin) return next;

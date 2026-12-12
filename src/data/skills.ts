@@ -1,3 +1,4 @@
+import { productionSkills } from "./productionSkills";
 import type { SkillCategory, SkillDefinition } from "@/types/studio";
 import { DESIGN_WORKFLOWS } from "./designWorkflows";
 import { SCENE_WORKFLOWS } from "./sceneWorkflows";
@@ -414,4 +415,5 @@ export const OFFICIAL_SKILLS: SkillDefinition[] = [
   ...DIRECTOR_AND_AESTHETIC_SKILLS,
   ...DESIGN_WORKFLOWS,
   ...SCENE_WORKFLOWS,
+  ...productionSkills,
 ];

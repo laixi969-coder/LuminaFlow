@@ -1,5 +1,9 @@
 "use client";
 
+import type { EditAction } from "./Works";
+import { operationHeaders } from "@/lib/operations/activity";
+import { visionThumbnail } from "@/lib/skills/referenceStyle";
+import { box, detector, readDetections, splitLayers, type Detection } from "@/lib/artwork/extract";
 import { activity } from "@/lib/operations/activity";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -41,7 +45,7 @@ export function artSource(project: CanvasProject, node: StudioNode) {
   return { source: node, layout: newArtwork() };
 }
 const labelOf = (l: ArtLayer) =>
-  l.kind === "text"
+  l.region?l.text.slice(0,18):l.kind === "text"
     ? l.text.slice(0, 20) || "文字"
     : l.kind === "rect"
       ? "矩形"
@@ -50,23 +54,37 @@ const labelOf = (l: ArtLayer) =>
         : "画笔";
 const bound = (v: number, min: number, max: number) =>
   Math.max(min, Math.min(max, v));
-type Mark = Point & { note: string };
+type Mark = Point & { note: string; object?: string };
 export function ArtworkEditor({
   project,
   node,
   onClose,
-  showVersions,
+  showVersions,initialAction="edit",
 }: {
   project: CanvasProject;
   node: StudioNode;
   onClose: () => void;
+  initialAction?:EditAction;
   showVersions: (ids: string[]) => void;
 }) {
   const activeTeamId = useStudioStore((s) => s.activeTeamId);
   const resolved = useMemo(() => artSource(project, node), [project, node]);
-  const [layout, setLayout] = useState<Artwork>(resolved.layout);
-  const [selected, setSelected] = useState<string | null>(null);
-  const [tool, setTool] = useState<"move" | "mark" | "draw">("move");
+  const [layout, setLayout] = useState<Artwork>(() =>
+    initialAction === "background" ? { ...resolved.layout, removeCorner: true } : resolved.layout,
+  );
+  const [detections, setDetections] = useState<Detection[]>([]);
+  const [scan, setScan] = useState(false);
+  const anchor = useRef<Point | null>(null);
+  const defaultText =
+    initialAction === "type" ? resolved.layout.layers.find((l) => l.kind === "text" && !l.hidden) : undefined;
+  const [selected, setSelected] = useState<string | null>(defaultText?.id || null);
+  const [tool, setTool] = useState<"move" | "mark" | "draw" | "type" | "split">(
+    defaultText
+      ? "move"
+      : initialAction === "edit" || initialAction === "background"
+        ? "move"
+        : initialAction,
+  );
   const [marks, setMarks] = useState<Mark[]>([]);
   const [im, setIm] = useState<HTMLImageElement | null>(null);
   const [err, setErr] = useState("");
@@ -119,6 +137,70 @@ export function ArtworkEditor({
     view.height = base.height;
     view.getContext("2d")!.drawImage(composite(base, layout.layers), 0, 0);
   }, [base, layout.layers]);
+  useEffect(() => {
+    setDetections([]);
+  }, [base]);
+  async function recognize() {
+    if (!base || scan) return;
+    setErr("");
+    setScan(true);
+    try {
+      const store = useStudioStore.getState();
+      const referenceImage = await visionThumbnail({ url: base.toDataURL() });
+      const res = await fetch("/api/agent", {
+        method: "POST",
+        headers: operationHeaders(project.teamId || activeTeamId, project.id),
+        body: JSON.stringify({
+          skill: detector,
+          referenceImage,
+          apiConfig: store.apiConfig,
+          prompt:
+            tool === "mark"
+              ? "按每个点识别所在对象并返回对应边框。坐标使用千分制：" +
+                marks.map((m) => [Math.round(m.x * 1000), Math.round(m.y * 1000)].join(",")).join("；")
+              : tool === "type"
+                ? "逐行识别文字及其边框。"
+                : "识别互不遮挡的独立物体和文字区域。",
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw Error(data.error || "识别失败");
+      if (data.providerMode !== "live") throw Error("自动识别需要支持图片的对话模型。也可以手动画框提取。");
+      const found = readDetections(data.plannedNodes[1].content).filter(
+        (d) => tool !== "type" || d.kind === "text",
+      );
+      if (!found.length) throw Error("没有可靠的识别结果。请在图上拖动绘制选区。");
+      if (tool === "mark") {
+        setMarks((items) =>
+          items.map((p) => ({
+            ...p,
+            object: found.find(
+              (d) => p.x >= d.x && p.y >= d.y && p.x <= d.x + d.width && p.y <= d.y + d.height,
+            )?.label,
+          })),
+        );
+      } else setDetections(found);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "识别失败");
+    } finally {
+      setScan(false);
+    }
+  }
+  function applySelection(erase = false) {
+    if (
+      !detections.length ||
+      detections.some((d) => d.width < 0.005 || d.height < 0.005 || !d.label.trim())
+    ) {
+      setErr("请核对选区和文字");
+      return;
+    }
+    const layers = splitLayers(detections).filter((l) => !erase || l.kind === "repair");
+    patch({ layers: [...layers, ...layout.layers] });
+    setSelected(erase ? null : layers.at(-1)!.id);
+    setTool("move");
+    setDetections([]);
+    setErr("");
+  }
   function record(previous: Artwork) {
     setUndo((items) => [...items.slice(-24), previous]);
     setRedo([]);
@@ -157,8 +239,36 @@ export function ArtworkEditor({
       y: bound((e.clientY - bounds.top) / bounds.height, 0, 1),
     };
   }
+  function endSelection(e: React.PointerEvent<HTMLCanvasElement>) {
+    if (anchor.current && base && tool === "type") {
+      const r = box(anchor.current, getPoint(e));
+      const x = bound(Math.floor((r.x + r.width / 2) * base.width), 0, base.width - 1);
+      const y = bound(Math.floor(r.y * base.height) - 1, 0, base.height - 1);
+      const [red, green, blue] = base.getContext("2d")!.getImageData(x, y, 1, 1).data;
+      const color = red * 0.2126 + green * 0.7152 + blue * 0.0722 < 120 ? "#ffffff" : "#111111";
+      setDetections((items) => items.map((item) => ({ ...item, ...r, color })));
+    }
+    anchor.current = null;
+    drawing.current = null;
+  }
   function start(e: React.PointerEvent<HTMLCanvasElement>) {
+    if(scan)return;
     const p = getPoint(e);
+    if (tool === "type" || tool === "split") {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      anchor.current = p;
+      setDetections([
+        {
+          ...p,
+          width: 0,
+          height: 0,
+          label: tool === "type" ? "" : "主体",
+          color: "#111111",
+          kind: tool === "type" ? "text" : "object",
+        },
+      ]);
+      return;
+    }
     if (tool === "mark") {
       if (marks.length < 10) setMarks([...marks, { ...p, note: "" }]);
       return;
@@ -187,7 +297,7 @@ export function ArtworkEditor({
       .find(
         (l) =>
           !l.hidden &&
-          l.kind !== "path" &&
+          l.kind !== "path" && l.kind!=="repair" &&
           p.x >= l.x &&
           p.x <= l.x + l.width &&
           p.y >= l.y &&
@@ -204,6 +314,11 @@ export function ArtworkEditor({
     }
   }
   function move(e: React.PointerEvent<HTMLCanvasElement>) {
+    if (anchor.current) {
+      const r = box(anchor.current, getPoint(e));
+      setDetections((prev) => prev.map((d) => ({ ...d, ...r })));
+      return;
+    }
     const d = drawing.current;
     if (!d) return;
     const p = getPoint(e);
@@ -244,7 +359,7 @@ export function ArtworkEditor({
         p = s.projects.find((p) => p.id === project.id && !p.deleted);
       if (!p || !p.nodes.some((n) => n.id === node.id))
         throw new Error("原节点已移除");
-      const url = composite(base, layout.layers).toDataURL("image/webp", 0.9);
+      const url = composite(base, layout.layers).toDataURL("image/png");
       const version: StudioNode = {
         id: crypto.randomUUID(),
         type: "studioNode",
@@ -303,6 +418,7 @@ export function ArtworkEditor({
                   "%，纵向 " +
                   Math.round(m.y * 100) +
                   "% · " +
+                  (m.object ? m.object + " · " : "") +
                   m.note.trim(),
               )
               .join("\n"),
@@ -348,7 +464,7 @@ export function ArtworkEditor({
           </button>
         </header>
         <div className="grid min-h-0 overflow-auto lg:grid-cols-[minmax(0,1fr)_290px]">
-          <div className="flex min-h-48 flex-col items-center justify-center gap-3 bg-[var(--page)] p-3">
+          <div className="flex min-h-48 flex-col items-center justify-center gap-3 bg-[var(--page)] p-3 lg:sticky lg:top-0 lg:self-start">
             {base ? (
               <div
                 className="relative w-fit max-w-full"
@@ -361,13 +477,26 @@ export function ArtworkEditor({
                   style={{ cursor: tool === "move" ? "move" : "crosshair" }}
                   onPointerDown={start}
                   onPointerMove={move}
-                  onPointerUp={() => {
-                    drawing.current = null;
-                  }}
+                  onPointerUp={endSelection}
                   onPointerCancel={() => {
+                    anchor.current = null;
                     drawing.current = null;
                   }}
                 />
+                {detections.map((d, i) => (
+                  <span
+                    key={i}
+                    className="pointer-events-none absolute border-2 border-amber-400 text-xs"
+                    style={{
+                      top: d.y * 100 + "%",
+                      left: d.x * 100 + "%",
+                      width: d.width * 100 + "%",
+                      height: d.height * 100 + "%",
+                    }}
+                  >
+                    <span className="bg-amber-400 px-1 text-black">{i + 1}</span>
+                  </span>
+                ))}
                 {marks.map((m, i) => (
                   <span
                     key={i}
@@ -408,19 +537,95 @@ export function ArtworkEditor({
               >
                 <Redo2 size={14} />
               </button>
-              {(["move", "draw", "mark"] as const).map((m, i) => (
+              {(["move", "draw", "mark","type","split"] as const).map((m, i) => (
                 <button
                   key={m}
                   className="studio-secondary"
                   aria-pressed={tool === m}
-                  onClick={() => setTool(m)}
+                  onClick={() => {setTool(m);setDetections([]);setErr("")}}
                 >
-                  {["移动图层", "画笔", "标记修改"][i]}
+                  {["移动图层", "画笔", "标记修改","改文字","拆分图层"][i]}
                 </button>
               ))}
             </div>
           </div>
           <aside className="skill-author space-y-3 p-4">
+            {(tool === "type" || tool === "split" || tool === "mark") && (
+              <fieldset disabled={scan} className="space-y-2 text-xs">
+                <h3 className="text-sm font-semibold">
+                  {tool === "type" ? "改底图文字" : tool === "split" ? "提取底图元素" : "识别标记对象"}
+                </h3>
+                <p>
+                  {tool === "mark"
+                    ? "先点图再识别，核对下方对象与指令。"
+                    : "拖动框选，或用视觉模型定位。重新画框可替换选区。边缘插值修补适合纯色背景，复杂纹理请核对预览。"}
+                </p>
+                <button
+                  className="studio-secondary"
+                  disabled={!base || (tool === "mark" && !marks.length)}
+                  onClick={recognize}
+                >
+                  {scan ? "正在识别…" : "AI 识别 · 发送底图缩略图"}
+                </button>
+                {detections.map((d, i) => (
+                  <div key={i} className="flex items-center gap-1">
+                    {i + 1}
+                    <input
+                      className="studio-field min-w-0"
+                      value={d.label}
+                      aria-label={"选区 " + (i + 1)}
+                      placeholder="输入替换文字"
+                      maxLength={200}
+                      onChange={(e) =>
+                        setDetections((items) =>
+                          items.map((item, j) => (i === j ? { ...item, label: e.target.value } : item)),
+                        )
+                      }
+                    />
+                    {d.kind === "text" && (
+                      <input
+                        type="color"
+                        className="w-8"
+                        aria-label="替换文字颜色"
+                        value={d.color}
+                        onChange={(e) =>
+                          setDetections((items) =>
+                            items.map((item, j) => (i === j ? { ...item, color: e.target.value } : item)),
+                          )
+                        }
+                      />
+                    )}
+                    <button
+                      onClick={() => setDetections((items) => items.filter((_, j) => i !== j))}
+                      aria-label="移除选区"
+                    >
+                      <X size={12} />
+                    </button>
+                  </div>
+                ))}
+                {!!detections.length && (
+                  <div className="flex gap-2">
+                    <button className="studio-secondary" onClick={() => applySelection()}>
+                      提取并预览
+                    </button>
+                    {tool === "split" && (
+                      <button className="studio-secondary" onClick={() => applySelection(true)}>
+                        消除选区
+                      </button>
+                    )}
+                  </div>
+                )}
+              </fieldset>
+            )}
+            {selectedLayer?.kind === "cutout" && (
+              <button
+                className="studio-secondary"
+                aria-pressed={!!selectedLayer.keyBackground}
+                onClick={() => editLayer(selectedLayer.id, { keyBackground: !selectedLayer.keyBackground })}
+              >
+                提取层去纯色底
+              </button>
+            )}
             <label>
               画幅
               <select
@@ -626,7 +831,7 @@ export function ArtworkEditor({
                 </p>
                 {marks.map((m, i) => (
                   <div className="flex gap-1" key={i}>
-                    <input
+                    {m.object&&<span>{m.object}</span>}<input
                       className="studio-field"
                       aria-label={"标记 " + (i + 1)}
                       maxLength={300}
@@ -668,7 +873,7 @@ export function ArtworkEditor({
           </p>
         )}
         <footer className="flex flex-wrap justify-end gap-2 border-t border-[var(--border)] p-3">
-          <button className="studio-secondary" disabled={!base || exporting} onClick={() => setVersions(true)}>
+          <button className="studio-secondary" disabled={!base || exporting || scan || !!detections.length} onClick={() => setVersions(true)}>
             同版换品
           </button>
           <select
@@ -685,7 +890,7 @@ export function ArtworkEditor({
           </select>
           <button
             className="studio-secondary"
-            disabled={!base || exporting}
+            disabled={!base || exporting || scan || !!detections.length}
             onClick={async () => {
               if (!base) return;
               setExporting(true);
@@ -707,7 +912,8 @@ export function ArtworkEditor({
           </button>
           <button
             className="lf-btn-primary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm"
-            disabled={!base}
+            disabled={!base || scan || !!detections.length}
+            title={detections.length?"先提取并预览选区，或移除选区":undefined}
             onClick={() => save()}
           >
             <ImagePlus size={15} />

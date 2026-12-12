@@ -15,6 +15,7 @@ interface AgentRequestBody {
   preference?: string;
   referenceName?: string;
   referenceImage?: string;
+  referenceImages?: string[];
   existingNodes?: Array<{ id: string; label: string; nodeType: CanvasNodeType; content?: string }>;
   apiConfig?: Partial<ApiProviderConfig>;
 }
@@ -52,7 +53,7 @@ function readPlan(value: unknown): PlannedNodeAction[] {
   });
 }
 
-function buildLlmRequestBody(model: string, system: string, user: string, image?: string) {
+function buildLlmRequestBody(model: string, system: string, user: string, images: string[]) {
   const lower = model.toLowerCase();
   const isReasoning =
     lower.includes("reasoner") || /^o[134](-|$)/.test(lower) || lower.includes("/o1") || lower.includes("/o3");
@@ -60,9 +61,9 @@ function buildLlmRequestBody(model: string, system: string, user: string, image?
     model,
     messages: [
       { role: "system", content: system },
-      { role: "user", content: image ? [
+      { role: "user", content: images.length ? [
         { type: "text", text: user },
-        { type: "image_url", image_url: { url: image } },
+        ...images.map(url=>({ type: "image_url", image_url: { url } })),
       ] : user },
     ],
   };
@@ -94,10 +95,20 @@ async function handlePOST(req: Request) {
     }
 
     const visualText = skill?.responseMode === "visual-text";
-    const image = visualText ? body.referenceImage : undefined;
-    if (image !== undefined && (typeof image !== "string" || image.length > 360000 ||
-        !/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(image)))
-      return NextResponse.json({ error: "请重新选择一张可读取的海报或商品图。" }, { status: 400 });
+    const images = visualText
+      ? (body.referenceImages ?? (body.referenceImage !== undefined ? [body.referenceImage] : []))
+      : [];
+    if (
+      !Array.isArray(images) ||
+      images.length > 4 ||
+      images.some(
+        (image) =>
+          typeof image !== "string" ||
+          image.length > 360000 ||
+          !/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(image),
+      )
+    )
+      return NextResponse.json({ error: "请提供至多四张可读取的图片。" }, { status: 400 });
 
     const existingSummary =
       existingNodes.length > 0
@@ -110,7 +121,7 @@ async function handlePOST(req: Request) {
       const options = providerUrlOptions("llm", providers.llm.baseUrl);
       const instructions = skill ? skillInstructions(skill) : "";
       const brandInstruction = brandKit
-        ? `【品牌套件：${brandKit.name}】主色 ${brandKit.primaryColor}/${brandKit.secondaryColor}，调性：${brandKit.toneOfVoice}，固定模特：${brandKit.fixedModelName || "无"}，禁忌：${brandKit.forbiddenRules}`
+        ? `【品牌套件：${brandKit.name}】主色 ${brandKit.primaryColor}/${brandKit.secondaryColor}，调性：${brandKit.toneOfVoice}，固定模特：${brandKit.fixedModelName || "无"}，禁忌：${brandKit.forbiddenRules}，已确认规则：${brandKit.rules?.map((r) => r.text).join("、") || "无"}`
         : "";
       const systemLines = [
         "你是 LuminaFlow AI 视觉画布编排助手。你的任务是把用户的创作需求拆解为清晰的视觉执行方案，并返回 JSON 结构。",
@@ -153,10 +164,12 @@ async function handlePOST(req: Request) {
             "Content-Type": "application/json",
             Authorization: `Bearer ${providers.llm.apiKey}`,
           },
-          body: JSON.stringify(buildLlmRequestBody(providers.llm.model, textInstructions || systemLines, prompt, image)),
+          body: JSON.stringify(
+            buildLlmRequestBody(providers.llm.model, textInstructions || systemLines, prompt, images),
+          ),
         },
         60000,
-        options
+        options,
       );
 
       if (!res.ok) {

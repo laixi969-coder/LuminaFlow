@@ -11,6 +11,8 @@ export interface PickedMedia {
   name: string;
   url?: string;
   description?: string;
+  productId?: string;
+  assetId?: string;
   templateId?: string;
   sourceType: "product" | "asset" | "template";
 }
@@ -127,6 +129,7 @@ export function MediaPickerModal({
                         url: p.imageUrl,
                         description: `${p.name}（${p.category}）：${p.sellingPoints}`,
                         sourceType: "product",
+                        productId: p.id,
                       });
                       onClose();
                     }}
@@ -174,6 +177,7 @@ export function MediaPickerModal({
                         url: a.url,
                         description: a.source,
                         sourceType: "asset",
+                        assetId: a.id,
                       });
                       onClose();
                     }}

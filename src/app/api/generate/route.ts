@@ -3,6 +3,7 @@ import { readJsonRequest } from "@/lib/api/request";
 import { NextResponse } from "next/server";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { referenceLimit } from "@/lib/skills/references";
 import { studioImages } from "@/data/studioImages";
 import { FormData } from "undici";
 import { buildDemoVisualDataUrl, resolveProviders } from "@/lib/providers";
@@ -32,6 +33,7 @@ interface GenerateRequestBody {
   requireLive?: boolean;
   requireReference?: boolean;
   referenceImageUrl?: string;
+  additionalImages?: string[];
   styleReferenceUrl?: string;
   accentHex?: string;
   extraMeta?: Record<string, unknown>;
@@ -175,6 +177,18 @@ async function handlePOST(req: Request) {
     if (body.requireLive && !live) return NextResponse.json({error:"请先配置本次生成需要的模型通道"},{status:409});
     const referenceImageUrl = (live && await studioReference(body.referenceImageUrl)) || body.referenceImageUrl;
     const requireReference = body.requireLive === true || body.requireReference === true;
+    const extras = body.additionalImages ?? [];
+    if (
+      !Array.isArray(extras) ||
+      extras.length > 3 ||
+      (extras.length && (!referenceImageUrl || body.styleReferenceUrl || isVideoApp)) ||
+      extras.some(
+        (url) =>
+          typeof url !== "string" ||
+          !/^(data:image\/(webp|jpeg|png);base64,|\/images\/studio\/[a-z0-9-]+\.webp$|https:\/\/)/.test(url),
+      )
+    )
+      return NextResponse.json({ error: "附加参考图格式或数量无效" }, { status: 400 });
     const styleReferenceUrl = live && !isVideoApp && body.styleReferenceUrl !== body.referenceImageUrl ? await studioReference(body.styleReferenceUrl) : undefined;
     let cleanPrompt = enrichPromptWithMeta(
       (prompt || `${appName} commercial studio visual`).trim(),
@@ -198,6 +212,14 @@ async function handlePOST(req: Request) {
         protocol === "comfyui" ? "comfyui-workflow" : modelToUse, body.apiConfig?.imageApiKey,
         appSlug, protocol === "comfyui"
       );
+      if (extras.length >= referenceLimit(protocol, modelToUse))
+        return NextResponse.json(
+          { error: "所选模型不支持这么多张参考图，请减少参考图或切换模型" },
+          { status: 400 },
+        );
+      const additionalImages = await Promise.all(
+        extras.map(async (url) => (await studioReference(url)) || url),
+      );
       if (styleReferenceUrl && (protocol === "openai-compat" || (protocol === "fal" && modelToUse.includes("flux-2")))) {
         cleanPrompt += "\n第一张图是本次商品，第二张图只参考布光、色彩与构图，以本次商品和文案为准。";
       }
@@ -212,7 +234,7 @@ async function handlePOST(req: Request) {
           prompt: cleanPrompt,
           aspectRatio,
           referenceImageUrl,
-          styleReferenceUrl,
+          styleReferenceUrl, additionalImages,
           requireReference,
           count: liveCount,
         });
@@ -273,10 +295,14 @@ async function handlePOST(req: Request) {
       if(referenceImageUrl){
         path="/images/edits";
         const form=new FormData();
-        for (const [index, ref] of [referenceImageUrl, styleReferenceUrl].entries()) {
+        for (const [index, ref] of [referenceImageUrl, styleReferenceUrl, ...additionalImages].entries()) {
           if (!ref) continue;
           const blob = await referenceBlob(ref);
-          form.append(styleReferenceUrl ? "image[]" : "image", blob, (index === 0 ? "product." : "style.") + blob.type.split("/")[1]);
+          form.append(
+            styleReferenceUrl || additionalImages.length ? "image[]" : "image",
+            blob,
+            (index === 0 ? "product." : "reference" + index + ".") + blob.type.split("/")[1],
+          );
         }
         form.append("model",modelToUse || "gpt-image-1.5");form.append("prompt",cleanPrompt);form.append("n",String(liveCount));form.append("size",size);
         payload=form;

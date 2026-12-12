@@ -1,11 +1,15 @@
 "use client";
 
 import { operationHeaders } from "@/lib/operations/activity";
-import { refreshTask } from "@/lib/api/taskProgress";
+import { KitPlan } from "@/components/apps/KitPlan";
+import { sourceStamp } from "@/lib/artwork/layout";
+import { referenceLimit } from "@/lib/skills/references";
+import { kitPlan, productFacts, slotDirections } from "@/lib/kit";
+import { refreshTask, submissionNotice } from "@/lib/api/taskProgress";
 import { taskRetentionNote } from "@/store/generationTasks";
 import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useSearchParams, useRouter } from "next/navigation";
 import {
   ArrowLeft,
   Camera,
@@ -113,6 +117,10 @@ function expandBatchPrompts(template: string, maxVariants = 4): string[] {
 }
 
 export default function SingleAppWorkbenchPage() {
+  return <React.Suspense fallback={null}><Workbench/></React.Suspense>;
+}
+function Workbench() {
+  const query=useSearchParams();
   const params = useParams<{ slug: string }>();
   const router = useRouter();
   const app = getAppBySlug(params?.slug || "image-generate");
@@ -121,6 +129,9 @@ export default function SingleAppWorkbenchPage() {
 
   const {
     tasks,
+    products,
+    projects,
+    assets,
     brandKits,
     activeBrandKitId,
     apiConfig,
@@ -141,6 +152,9 @@ export default function SingleAppWorkbenchPage() {
   const [prompt, setPrompt] = useState("");
   const [rewriting, setRewriting] = useState(false);
   const [refImage, setRefImage] = useState<string | null>(null);
+  const [skuId, setSkuId] = useState<string | null>(null);
+  const product = products.find((p) => !p.deleted && p.id === skuId);
+  const [trialSlot, setTrialSlot] = useState("");
   const [secondaryImage, setSecondaryImage] = useState<string | null>(null);
   const [chosenTemplate, setChosenTemplate] = useState<CatalogTemplate | null>(null);
   const [remakeOpen, setRemakeOpen] = useState(false);
@@ -237,6 +251,43 @@ export default function SingleAppWorkbenchPage() {
   const [resultNote, setResultNote] = useState<string | null>(null);
   const [activePoll, setActivePoll] = useState<string | null>(null);
 
+  const initialProduct = app?.slug === "ecommerce-kit" ? query.get("product") : null;
+  const initialAsset = app?.slug === "ecommerce-kit" ? query.get("asset") : null;
+  const sourceAsset = assets.find((a) => a.id === initialAsset && !a.deleted);
+  useEffect(
+    () => () => {
+      genAbortRef.current?.abort();
+    },
+    [params.slug],
+  );
+  const sourceNode = projects
+    .find((p) => !p.deleted && p.id === query.get("project"))
+    ?.nodes.find((n) => n.id === query.get("node"));
+  const loaded = useRef("");
+  useEffect(() => {
+    const sku = products.find((p) => !p.deleted && p.id === initialProduct);
+    const key = JSON.stringify([
+      params.slug,
+      initialProduct,
+      initialAsset,
+      sourceAsset?.id,
+      sku?.sellingPoints,
+      sku?.name,
+      sku?.imageUrl && sourceStamp(sku.imageUrl),
+      sourceNode?.id,
+    ]);
+    if (loaded.current === key) return;
+    loaded.current = key;
+    setSkuId(initialProduct);
+    setRefImage(
+      initialProduct ? sku?.imageUrl || null : sourceAsset?.url || sourceNode?.data.outputUrl || null,
+    );
+    setResults([]);
+    setResultNote(null);
+    setActivePoll(null);
+  }, [initialProduct, initialAsset, sourceAsset, params.slug, products, sourceNode]);
+  const imageStamp = React.useMemo(() => (refImage ? sourceStamp(refImage) : ""), [refImage]);
+
   if (!app) {
     return (
       <AppShell hideSidebar>
@@ -261,6 +312,41 @@ export default function SingleAppWorkbenchPage() {
     if (kitSelling) ecommerceSlotLabels.push("卖点图 #1", "卖点图 #2", "卖点图 #3", "卖点图 #4");
   }
 
+  const kit = app.slug === "ecommerce-kit";
+  const facts = productFacts(product);
+  const kitBrief = [
+    facts,
+    prompt,
+    activeBrand &&
+      [
+        activeBrand.name,
+        activeBrand.toneOfVoice,
+        activeBrand.primaryColor,
+        activeBrand.forbiddenRules,
+        ...(activeBrand.rules || []).map((r) => r.text),
+      ].join(" · "),
+  ]
+    .filter(Boolean)
+    .join("\n");
+  const signature = sourceStamp(
+    JSON.stringify([
+      skuId,
+      imageStamp,
+      kitBrief,
+      platform,
+      copyLanguage,
+      aspectRatio,
+      clarity,
+      model,
+      activeProtocol,
+      Boolean(apiConfig.imageApiKey),
+      apiConfig.imageBaseUrl,
+      activeBrand?.id,
+    ]),
+  );
+  const plan = kitPlan(ecommerceSlotLabels, appTasks, signature, trialSlot);
+  const guide = plan.saved.find((t) => t.kit?.trial && t.providerMode === "live")?.outputUrl;
+  const useGuide = !!guide && referenceLimit(apiConfig.imageProtocol, model) > 1;
   const expandedPreviewCount = batchEnabled ? expandBatchPrompts(prompt.trim(), 4).length : 1;
   const effectiveBatchMultiplier =
     app.slug === "ecommerce-kit"
@@ -273,7 +359,7 @@ export default function SingleAppWorkbenchPage() {
 
   const estimatedTotalCredits =
     app.slug === "ecommerce-kit"
-      ? ecommerceSlotLabels.length * 4
+      ? plan.remaining.length * 4
       : app.estimatedCredits * (app.slug === "character" ? 1 : effectiveBatchMultiplier);
 
   const needsPortraitConsent = app.slug === "lipsync" || app.slug === "face-swap";
@@ -381,7 +467,97 @@ export default function SingleAppWorkbenchPage() {
     if (task.status !== "running") setActivePoll(null);
   };
 
+  async function generateKit(trial: boolean) {
+    const slots = trial ? [plan.trial] : plan.remaining;
+    if (!app || running || !slots.length || !slots[0] || !refImage || (skuId && !product)) return;
+    const controller = new AbortController();
+    genAbortRef.current = controller;
+    setRunning(true);
+    setResults([]);
+    setResultNote("正在提交 " + slots.length + " 张");
+    const failures: string[] = [];
+    // A provider can accept and charge the current request after a browser abort.
+    // Stop the queue between slots so the last receipt remains queryable.
+    let completed = 0;
+    // Keep receipts as each slot is accepted, including when another request fails.
+    for (const slot of slots) {
+      if (controller.signal.aborted) break;
+      const instruction = [
+        slot,
+        slotDirections[slot],
+        "保留第一张图中的商品身份、包装和标志。",
+        useGuide && "第二张仅参考光色，不复制构图或文字。",
+        kitBrief,
+      ]
+        .filter(Boolean)
+        .join("\n");
+      try {
+        const response = await fetch("/api/generate", {
+          method: "POST",
+          headers: operationHeaders(useStudioStore.getState().activeTeamId),
+          body: JSON.stringify({
+            appSlug: app.slug,
+            appName: app.name,
+            prompt: instruction,
+            aspectRatio,
+            quality: clarity,
+            model,
+            count: 1,
+            referenceImageUrl: refImage,
+            additionalImages: useGuide ? [guide] : [],
+            requireReference: true,
+            extraMeta: { platform, copyLanguage, slotLabels: [slot] },
+            apiConfig,
+          }),
+        });
+        const data = await response.json();
+        if (!response.ok) throw Error(data.error || "生成失败");
+        const notice = submissionNotice(data, false);
+        const id = crypto.randomUUID();
+        addTask({
+          id,
+          appSlug: app.slug,
+          appName: app.name + " · " + slot,
+          prompt: instruction,
+          status: data.status,
+          creditsUsed: 4,
+          providerMode: data.providerMode,
+          providerLabel: data.providerLabel,
+          outputUrl: data.outputUrl,
+          outputMediaType: "image",
+          outputText: notice,
+          externalPoll: data.externalPoll,
+          createdAt: new Date().toISOString(),
+          kit: { signature, slot, productId: product?.id, trial, accepted: !trial },
+        });
+        deductCredits(4, "电商套图 · " + slot);
+        completed++;
+        if (data.status === "succeeded") {
+          addAsset({
+            name: (product?.name || app.name) + " · " + slot,
+            type: "image",
+            url: data.outputUrl,
+            productId: product?.id,
+            source: "电商套图",
+          });
+          setResults((prev) => [...prev, { url: data.outputUrl, mediaType: "image", label: slot }]);
+        }
+        setResultNote(notice + " · " + completed + "/" + slots.length);
+      } catch (e) {
+        failures.push(slot + " · " + (e instanceof Error ? e.message : "请求失败"));
+        break;
+      }
+    }
+    if (genAbortRef.current === controller) {
+      if (controller.signal.aborted) setResultNote("已停止后续提交，本次已受理 " + completed + " 张");
+      if (failures.length) setResultNote("已受理 " + completed + " 张，" + failures[0]);
+      setRunning(false);
+      genAbortRef.current = null;
+    }
+  }
+
   const handleGenerate = async () => {
+    if(kit)return generateKit(false);
     if (selectedRecipe && (app.slug === "poster-remake" || app.slug === "video-remake")) {
       setRemakeOpen(true);
       return;
@@ -412,10 +588,6 @@ export default function SingleAppWorkbenchPage() {
       extraMeta.cameraBody = cameraBody;
       extraMeta.lens = cinemaLens;
       extraMeta.aperture = aperture;
-    } else if (app.slug === "ecommerce-kit") {
-      extraMeta.slotLabels = ecommerceSlotLabels.length > 0 ? ecommerceSlotLabels : ["白底主图"];
-      extraMeta.platform = platform;
-      extraMeta.copyLanguage = copyLanguage;
     } else if (app.slug === "region") {
       extraMeta.regionMode = regionMode;
       extraMeta.hasMask = hasMask;
@@ -454,9 +626,7 @@ export default function SingleAppWorkbenchPage() {
             ? `专属数字模特资产生成（${charOutputs.join("、")}）`
             : app.slug === "camera"
               ? `电影摄影机商业静帧（${cameraBody} · ${cinemaLens} · ${aperture}）`
-              : app.slug === "ecommerce-kit"
-                ? `${platform} ${copyLanguage} 电商全套商拍（${ecommerceSlotLabels.join("、")}）`
-                : app.slug === "poster-remake"
+              : app.slug === "poster-remake"
                   ? `海报做同款：主标题「${posterTitle || "焕新登场"}」· 卖点「${posterSelling || "旗舰质感升级"}」`
                   : app.slug === "color-grade"
                     ? `视频调色：${colorGrade.lut}（曝光 ${colorGrade.exposure}% · 对比 ${colorGrade.contrast}%）`
@@ -469,9 +639,7 @@ export default function SingleAppWorkbenchPage() {
     const finalPrompt = prompt.trim() || fallbackDesc;
     const promptVariants = batchEnabled ? expandBatchPrompts(finalPrompt, 4) : [finalPrompt];
     const batchItemCount =
-      app.slug === "ecommerce-kit"
-        ? Math.max(1, ecommerceSlotLabels.length)
-        : app.slug === "character"
+      app.slug === "character"
           ? Math.max(1, charOutputs.length)
           : batchEnabled && promptVariants.length > 1
             ? 1
@@ -524,10 +692,7 @@ export default function SingleAppWorkbenchPage() {
         }
         const { variantPrompt, data } = outcome.value;
         succeededCount += 1;
-        const cost =
-          app.slug === "ecommerce-kit"
-            ? ecommerceSlotLabels.length * 4
-            : app.estimatedCredits * (app.slug === "character" ? 1 : batchItemCount);
+        const cost = app.estimatedCredits * (app.slug === "character" ? 1 : batchItemCount);
         totalCost += cost;
         const taskId = `task-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
 
@@ -642,7 +807,7 @@ export default function SingleAppWorkbenchPage() {
       <div className="flex min-h-full flex-col lg:h-full lg:flex-row">
         {/* Left Inspector */}
         <aside className="flex w-full shrink-0 flex-col border-b border-[var(--border)] bg-[var(--bg)] lg:w-[356px] lg:border-b-0 lg:border-r">
-          <div className="flex-1 space-y-5 p-5 lg:overflow-y-auto">
+          <div inert={kit&&running} className="flex-1 space-y-5 p-5 lg:overflow-y-auto">
             <div>
               <Link
                 href="/apps"
@@ -738,6 +903,23 @@ export default function SingleAppWorkbenchPage() {
               </div>
             )}
 
+            {kit && (
+              <div className="space-y-2 text-xs">
+                <div className="flex items-center justify-between">
+                  <strong>{product?.name || "自选商品"}</strong>
+                  <span>{product?.sku}</span>
+                </div>
+                {skuId && !product ? (
+                  <p role="alert" className="text-[var(--warn)]">
+                    商品不存在或已移除，请重新选择。
+                  </p>
+                ) : (
+                  <p className="text-[var(--ink-2)]">{product?.sellingPoints}</p>
+                )}
+                {activeBrand && <p>品牌 · {activeBrand.name}</p>}
+                {!refImage && <p>请补充商品原图</p>}
+              </div>
+            )}
             {/* Primary Upload Slot */}
             {!(app.slug === "video-generate" && videoGenMode === "t2v") &&
               !(app.slug === "character" && charInputMode === "text") && (
@@ -893,6 +1075,34 @@ export default function SingleAppWorkbenchPage() {
             {/* SPECIALIZED INSPECTOR 2: ECOMMERCE KIT */}
             {app.slug === "ecommerce-kit" && (
               <div className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--panel-2)] p-4 text-xs">
+                <KitPlan plan={plan} onSelect={setTrialSlot} busy={running} canReference={useGuide} />
+                {plan.saved.length > 0 && (
+                  <button
+                    className="studio-secondary w-full justify-center"
+                    onClick={() => {
+                      const project = createProject(
+                        (product?.name || "商品") + " · 电商套图",
+                        plan.saved.map((task, i) => ({
+                          id: crypto.randomUUID(),
+                          type: "studioNode",
+                          position: { x: 100 + 400 * (i % 3), y: 100 + 500 * Math.floor(i / 3) },
+                          data: {
+                            nodeType: "upload",
+                            status: "done",
+                            label: task.kit!.slot,
+                            outputUrl: task.outputUrl,
+                            outputMediaType: "image",
+                            generationTaskId: task.id,
+                            approved: task.kit!.trial,
+                          },
+                        })),
+                      );
+                      router.push("/canvas/" + project.id + "#works");
+                    }}
+                  >
+                    将已完成的 {plan.saved.length} 张送入新画布
+                  </button>
+                )}
                 <div className="font-medium text-[var(--ink-1)]">
                   输出套图内容（共 {ecommerceSlotLabels.length} 张）
                 </div>
@@ -1543,6 +1753,20 @@ export default function SingleAppWorkbenchPage() {
           </div>
 
           <div className="space-y-2 border-t border-[var(--border)] bg-[var(--rail)] p-4">
+            {kit && plan.remaining.length > 0 && (
+              <p className="text-[11px] text-[var(--ink-2)]">
+                整组制作将逐张提交 {plan.remaining.length} 次，遇错停止。已受理的任务无法撤回。
+              </p>
+            )}
+            {kit && (
+              <button
+                className="studio-secondary w-full justify-center"
+                disabled={running || !plan.trial || !refImage || !!(skuId && !product)}
+                onClick={() => generateKit(true)}
+              >
+                先试 1 张 · {plan.trial || "暂无待制作图位"} · 预估 4
+              </button>
+            )}
             <div className="flex items-center gap-2">
               <button
                 type="button"
@@ -1550,6 +1774,10 @@ export default function SingleAppWorkbenchPage() {
                 onClick={() => {
                   if (genAbortRef.current) {
                     genAbortRef.current.abort();
+                    if (kit) {
+                      setResultNote("已停止排队，正在等当前图位的提交结果。");
+                      return;
+                    }
                     genAbortRef.current = null;
                   }
                   setRunning(false);
@@ -1563,15 +1791,23 @@ export default function SingleAppWorkbenchPage() {
                 }`}
               >
                 <Square className="h-3 w-3 fill-current" />
-                <span>停止</span>
+                <span>{kit?"停后续":"停止"}</span>
               </button>
               <button
-                disabled={running || (needsPortraitConsent && !portraitAuthorized)}
+                disabled={running || (kit&&(!refImage||!plan.remaining.length||!!(skuId&&!product))) || (needsPortraitConsent && !portraitAuthorized)}
                 onClick={handleGenerate}
                 className="lf-btn-primary flex h-10 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-lg text-xs"
               >
                 {running && <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} />}
-                <span>{running ? "提交渲染中" : selectedRecipe ? "打开同款流程" : "立即生成"}</span>
+                <span>
+                  {running
+                    ? "提交渲染中"
+                    : selectedRecipe
+                      ? "打开同款流程"
+                      : kit
+                        ? "制作 " + plan.remaining.length + " 张"
+                        : "立即生成"}
+                </span>
                 {!selectedRecipe && <span className="font-mono text-[11px] opacity-75 tabular-nums">
                   · 预估 {estimatedTotalCredits}
                   {batchEnabled && expandedPreviewCount > 1 ? ` (${expandedPreviewCount} 组)` : ""}
@@ -1588,6 +1824,11 @@ export default function SingleAppWorkbenchPage() {
 
         {/* Center Darkroom Stage */}
         <section className="flex min-w-0 flex-none flex-col items-center bg-[var(--page)] p-4 sm:p-6 lg:flex-1 lg:justify-center-safe lg:overflow-y-auto">
+          {kit && resultNote && !results.length && (
+            <p role="status" className="mb-4 text-sm">
+              {resultNote}
+            </p>
+          )}
           {activePoll && (
             <div className="mb-4 flex w-full max-w-xl items-center justify-between rounded-xl border border-[var(--border-strong)] bg-[var(--panel-2)] px-4 py-3 text-xs">
               <span className="text-[var(--ink-1)]">{resultNote || "云端视频渲染中"}</span>
@@ -1746,6 +1987,28 @@ export default function SingleAppWorkbenchPage() {
               alignment={expandAlignment}
               onChangeAlignment={setExpandAlignment}
             />
+          ) : kit && refImage ? (
+            <div className="w-full max-w-lg space-y-4 text-center">
+              <img
+                src={refImage}
+                alt={product?.name || "本次商品"}
+                className="mx-auto max-h-[42vh] rounded-xl object-contain"
+              />
+              <h2 className="text-lg font-medium">{product?.name || "本次商品"}</h2>
+              <p className="text-xs text-[var(--ink-2)]">
+                {[product?.sku, platform, copyLanguage, aspectRatio].filter(Boolean).join(" · ")}
+              </p>
+              {plan.trial && (
+                <div className="space-y-2 text-sm">
+                  <strong>试拍 · {plan.trial}</strong>
+                  <p className="text-[var(--ink-2)]">{slotDirections[plan.trial]}</p>
+                </div>
+              )}
+              <p className="text-xs text-[var(--ink-2)]">
+                已完成 {plan.saved.length} 张 · 处理中 {plan.pending.length} 张 · 待制作{" "}
+                {plan.remaining.length} 张
+              </p>
+            </div>
           ) : (
             <div className="w-full max-w-lg text-center">
               <figure className="relative mb-5 overflow-hidden rounded-xl border border-[var(--border)]">
@@ -1819,6 +2082,7 @@ export default function SingleAppWorkbenchPage() {
       </div>
 
       <MediaPickerModal
+        imagesOnly={kit}
         key={pickerTarget}
         open={pickerTarget !== null}
         initialTab={
@@ -1832,6 +2096,20 @@ export default function SingleAppWorkbenchPage() {
         onClose={() => setPickerTarget(null)}
         onSelect={(picked) => {
           if (pickerTarget === "primary") {
+            if (kit) {
+              setSkuId(picked.productId ?? null);
+              const route =
+                "/apps/ecommerce-kit" +
+                (picked.productId
+                  ? "?product=" + encodeURIComponent(picked.productId)
+                  : picked.assetId
+                    ? "?asset=" + encodeURIComponent(picked.assetId)
+                    : "");
+              router.replace(route, { scroll: false });
+              if (prompt.trim()) pushToast("已保留手写文案，请核对是否适用新商品", "info");
+              setResults([]);
+              setResultNote(null);
+            }
             setRefImage(picked.url || null);
             const recipe = TEMPLATES.find(t => t.id === picked.templateId) || null;
             setChosenTemplate(recipe);
@@ -1839,7 +2117,7 @@ export default function SingleAppWorkbenchPage() {
           } else {
             setSecondaryImage(picked.url || null);
           }
-          if (picked.description && !prompt.trim()) {
+          if (!kit && picked.description && !prompt.trim()) {
             setPrompt(picked.description);
           }
         }}

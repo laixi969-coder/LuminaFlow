@@ -1,3 +1,4 @@
+import { referenceInstructions, type InputImage } from "./references";
 import { SKILL_CATEGORIES } from "@/data/skills";
 import { formatStyleProfile, readStyleProfile } from "./styleProfile";
 import type {
@@ -86,7 +87,8 @@ export interface WorkflowBrief {
   details: string;
   brand?: BrandKit | null;
   preference?: string;
-  reference?: { name: string; url: string } | null;
+  reference?: InputImage | null;
+  references?: InputImage[];
 }
 
 export interface WorkflowAction {
@@ -108,7 +110,7 @@ export function planSkill(
   const context = [
     brief.subject.trim(),
     brief.details.trim(),
-    brief.reference && "参考素材 · " + brief.reference.name,
+    brief.references?.length ? referenceInstructions(brief.references) : brief.reference && "参考素材 · " + brief.reference.name,
     brand &&
       [
         "品牌 " + brand.name,
@@ -117,6 +119,7 @@ export function planSkill(
         brand.fontFamily,
         brand.toneOfVoice,
         brand.fixedModelName && "固定主体 " + brand.fixedModelName,
+        brand.rules?.map(rule=>rule.text).join("、"),
         brand.forbiddenRules && "禁忌 " + brand.forbiddenRules,
       ]
         .filter(Boolean)
@@ -143,7 +146,7 @@ export function planSkill(
   for (const output of workflow.deliverables) {
     const directions = [
       context,
-      ...(skill.source === "custom" ? [skillInstructions(skill)] : []),
+      ...(skill.source === "custom" || skill.id === "live-graphics" ? [skillInstructions(skill)] : []),
       output.instruction,
       "验收 · " + workflow.checks.join(" / "),
     ].join("\n");
@@ -175,20 +178,22 @@ export function skillGraph(
       target: to,
       animated: true,
     });
-  const referenceId = brief.reference ? crypto.randomUUID() : undefined;
-  if (referenceId && brief.reference)
-    nodes.push({
-      id: referenceId,
-      type: "studioNode",
-      position: { x: originX, y: 100 },
-      data: {
-        nodeType: "upload",
-        label: brief.reference.name,
-        outputUrl: brief.reference.url,
-        outputMediaType: "image",
-        status: "done",
-      },
-    });
+  const images = brief.references?.length ? brief.references : brief.reference ? [brief.reference] : [];
+  if (images.length > 4) throw new Error("最多使用四张参考图");
+  const uploads = images.map((im, i): StudioNode => ({
+    id: crypto.randomUUID(),
+    type: "studioNode",
+    position: { x: originX, y: 100 + i * 460 },
+    data: {
+      nodeType: "upload",
+      label: im.name,
+      referenceRole: im.role,
+      outputUrl: im.url,
+      outputMediaType: "image",
+      status: "done",
+    },
+  }));
+  nodes.push(...uploads);
   const plan = planSkill(skill, brief);
   const ids = plan.map(() => crypto.randomUUID());
   const levels = new Map<number, number>();
@@ -205,7 +210,7 @@ export function skillGraph(
       id: ids[i],
       type: "studioNode",
       position: {
-        x: originX + ((referenceId ? 1 : 0) + level) * 380,
+        x: originX + ((uploads.length ? 1 : 0) + level) * 380,
         y: 100 + row * 460,
       },
       data: {
@@ -223,11 +228,11 @@ export function skillGraph(
     });
     if (entry.fromIndex !== undefined) link(ids[entry.fromIndex], ids[i]);
     if (
-      referenceId &&
+      uploads.length &&
       (i === 0 || skill.responseMode === "visual-text" ||
         ((entry.nodeType === "image" || entry.nodeType === "video") && entry.fromIndex === 0))
     )
-      link(referenceId, ids[i]);
+      for (const upload of uploads) link(upload.id, ids[i]);
   });
   return { nodes, edges };
 }

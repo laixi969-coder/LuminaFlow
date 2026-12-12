@@ -1,5 +1,6 @@
 "use client";
 
+import { BrandMemory } from "@/components/skills/BrandMemory";
 import React, { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -585,7 +586,7 @@ function WorkspaceContent() {
                       </p>
                     </div>
                     <div className="mt-4 flex justify-between border-t border-[var(--border)] pt-3 text-xs">
-                      <Link href="/apps/ecommerce-kit" className="text-[var(--ink-3)] hover:text-[var(--ink-1)]">
+                      <Link href={"/apps/ecommerce-kit?product="+encodeURIComponent(p.id)} className="text-[var(--ink-3)] hover:text-[var(--ink-1)]">
                         生成电商套图
                       </Link>
                       <button
@@ -1005,6 +1006,11 @@ function WorkspaceContent() {
               </button>
             </div>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              {brandKits.length > 0 && (
+                <div className="sm:col-span-2">
+                  <BrandMemory />
+                </div>
+              )}
               {filteredBrandKits.map((bk) => {
                 const isDefault = activeBrandKitId === bk.id;
                 return (
