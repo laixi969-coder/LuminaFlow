@@ -1,5 +1,6 @@
 "use client";
 
+import { affectedPlan, mediaInputStamp, type AffectedStep } from "@/lib/affectedNodes";
 import { operationHeaders } from "@/lib/operations/activity";
 import { refreshTask, submissionNotice } from "@/lib/api/taskProgress";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -163,6 +164,8 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
   const [zoomPercent, setZoomPercent] = useState(100);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [artNodeId,setArtNodeId]=useState<string|null>(null);
+  const [affected, setAffected] = useState<AffectedStep[] | null>(null);
+  const [updating, setUpdating] = useState(false);
   const [showFiles,setShowFiles]=useState(false);
   const [showReview, setShowReview] = useState(false);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
@@ -398,6 +401,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
         if (!res.ok) throw new Error(data.error || "生成失败");
 
         submissionNotice(data, appSlug === "video-generate");
+        const inputStamp = mediaInputStamp(targetNode, upstreamNodes, apiConfig, activeBrandKit?.secondaryColor || "#e5a03b");
         const cost = nt === "video" ? 28 : 11;
         deductCredits(cost, `画布节点：${targetNode.data.label}`);
 
@@ -418,9 +422,11 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
           createdAt: new Date().toISOString(),
         });
 
+        const latest = useStudioStore.getState().projects.find(p => p.id === projectId && !p.deleted);
+        if (latest?.nodes.find(n => n.id === nodeId)?.data.generationTaskId !== taskId) return;
         if (data.status === "running" && data.externalPoll) {
           updateNodeData(projectId, nodeId, {
-            status: "running",
+            status: "running", inputStamp,
             outputNote: data.note,
           });
           if (mountedRef.current) startAsyncPoll(nodeId, taskId);
@@ -428,7 +434,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
         }
 
         updateNodeData(projectId, nodeId, {
-          status: "done",
+          status: "done", inputStamp,
           outputUrl: data.outputUrl,
           outputMediaType: data.outputMediaType,
           outputNote: data.note,
@@ -468,6 +474,33 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
       const status=()=>useStudioStore.getState().projects.find(p=>p.id===projectId && !p.deleted)?.nodes.find(n=>n.id===id)?.data.status;
       while(mountedRef.current && status()==="running")await new Promise(resolve=>setTimeout(resolve,350));
       if(!mountedRef.current || status()!=="done")return;
+    }
+  };
+
+  const reviewAffected = async (confirm: boolean) => {
+    if (!project || updating) return;
+    try {
+      const steps = affectedPlan(project, apiConfig, activeBrandKit?.secondaryColor || "#e5a03b", tasks);
+      if (!steps.length) {
+        setAffected(null);
+        flashNotice("图片和视频均已是最新结果");
+        return;
+      }
+      if (!confirm || JSON.stringify(steps) !== JSON.stringify(affected)) {
+        setAffected(steps);
+        return;
+      }
+      setUpdating(true);
+      await runSequence(steps.map(s => s.id));
+      const latest = useStudioStore.getState().projects.find(p => p.id === projectId);
+      const stopped = steps.find(s => latest?.nodes.find(n => n.id === s.id)?.data.status !== "done");
+      flashNotice(stopped ? `已停在「${stopped.label}」，请检查节点` : "受影响节点已更新");
+      setAffected(null);
+    } catch (err) {
+      setAffected(null);
+      useStudioStore.getState().pushToast(err instanceof Error ? err.message : "无法判断输入", "error");
+    } finally {
+      setUpdating(false);
     }
   };
 
@@ -1519,7 +1552,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
           )}
 
           {/* Bottom Viewport Bar */}
-          <div className="absolute bottom-4 left-1/2 z-20 flex h-10 -translate-x-1/2 items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--bg)]/95 px-2.5 backdrop-blur">
+          <div className="absolute bottom-4 left-1/2 z-20 flex max-w-[96%] h-10 -translate-x-1/2 items-center gap-1 overflow-x-auto whitespace-nowrap rounded-xl border border-[var(--border)] bg-[var(--bg)]/95 px-2.5 backdrop-blur">
             <button
               onClick={() => setShowShortcuts(!showShortcuts)}
               title="查看快捷键"
@@ -1608,7 +1641,37 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
               <Play className="h-3 w-3" strokeWidth={1.75} />
               <span>全流运行</span>
             </button>
+            {!project.nodes.some(n => n.data.remake) && (
+              <button className="studio-secondary shrink-0" title="运行受影响节点" onClick={() => reviewAffected(false)}>
+                运行受影响节点
+              </button>
+            )}
           </div>
+
+          {affected && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+              <section role="dialog" aria-label="运行受影响节点" aria-modal="true" className="max-h-[80vh] w-full max-w-md overflow-auto rounded-xl border border-[var(--border)] bg-[var(--bg)] p-5">
+                <h2 className="font-medium">运行受影响节点</h2>
+                <p className="mt-2 text-xs text-[var(--ink-2)]">
+                  将依次生成 {affected.length} 项，预计 {affected.reduce((sum, s) => sum + s.credits, 0)} 积分。已配置的模型可能产生实际费用。
+                </p>
+                <ol className="my-4 space-y-2 text-sm">
+                  {affected.map((step, i) => (
+                    <li className="flex justify-between gap-3" key={step.id}>
+                      <span className="break-all">{i+1}. {step.label}</span>
+                      <span className="shrink-0 text-xs text-[var(--ink-2)]">{step.reason} · {step.credits} 积分</span>
+                    </li>
+                  ))}
+                </ol>
+                <div className="flex justify-end gap-2">
+                  <button disabled={updating} className="studio-secondary" onClick={() => setAffected(null)}>取消</button>
+                  <button disabled={updating} className="lf-btn-primary rounded-lg px-3 py-2 text-xs" onClick={() => reviewAffected(true)}>
+                    {updating ? "正在按顺序生成…" : "确认运行"}
+                  </button>
+                </div>
+              </section>
+            </div>
+          )}
 
           {/* Shortcuts Popover */}
           {showShortcuts && (

@@ -117,6 +117,7 @@ export interface StudioNodeData extends Record<string, unknown> {
   remakeStyleImage?: string;
   remakeNarration?: boolean;
   generationTaskId?: string;
+  inputStamp?: string;
   remakeTask?: string;
   remakeSignature?: string;
   content?: string;
