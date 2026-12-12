@@ -138,6 +138,7 @@ async function runStep(
         appName: node.data.label,
         prompt,
         status: "queued",
+        remake: true,
         creditsUsed: 0,
         providerMode: "live",
         createdAt: new Date().toISOString(),

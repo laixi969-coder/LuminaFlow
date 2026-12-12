@@ -3,11 +3,12 @@
 import React, { useState } from "react";
 import { CheckCircle2, Clock, RefreshCw, X, XCircle } from "lucide-react";
 import { useStudioStore } from "@/store/useStudioStore";
-import { pollGenerationTask } from "@/lib/api/pollGenerationTask";
+import { refreshTask } from "@/lib/api/taskProgress";
+import { taskRetentionNote } from "@/store/generationTasks";
 import type { GenerationTask } from "@/types/studio";
 
 export function TasksDrawer() {
-  const { tasksDrawerOpen, setTasksDrawerOpen, tasks, updateTask, addAsset, apiConfig } =
+  const { tasksDrawerOpen, setTasksDrawerOpen, tasks } =
     useStudioStore();
   const [pollingId, setPollingId] = useState<string | null>(null);
 
@@ -17,29 +18,7 @@ export function TasksDrawer() {
     if (!task.externalPoll) return;
     setPollingId(task.id);
     try {
-      const data = await pollGenerationTask(task.externalPoll, apiConfig);
-      if (data.status === "failed") {
-        updateTask(task.id, { status: "failed", error: data.error });
-      } else if (data.status === "succeeded") {
-        updateTask(task.id, {
-          status: "succeeded",
-          outputUrl: data.outputUrl,
-          outputMediaType: data.outputMediaType,
-          outputText: data.note,
-        });
-        if (data.outputUrl) {
-          addAsset({
-            name: `${task.appName} · 异步成片`,
-            type: data.outputMediaType === "video" ? "video" : "image",
-            url: data.outputUrl,
-            source: task.providerLabel || "Live API",
-          });
-        }
-      } else {
-        updateTask(task.id, { outputText: data.note });
-      }
-    } catch (error) {
-      updateTask(task.id, { outputText: error instanceof Error ? error.message : "暂时无法查询任务进度" });
+      await refreshTask(task.id);
     } finally {
       setPollingId(null);
     }
@@ -52,7 +31,7 @@ export function TasksDrawer() {
           <div>
             <h2 className="text-sm font-medium text-[var(--ink-1)]">生成任务队列</h2>
             <p className="mt-0.5 text-xs text-[var(--ink-3)]">
-              成功永久保留 · 进行中 24h · 失败 30 天
+              {taskRetentionNote}
             </p>
           </div>
           <button

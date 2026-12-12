@@ -51,6 +51,7 @@ interface StudioNodeCardProps extends NodeProps<StudioNode> {
     onDelete?: () => void;
     onDuplicate?: () => void;
     onRun?: () => void;
+    onQuery?: () => void;
     onArtEdit?: () => void;
     onPreview?: (url: string) => void;
     onPickMedia?: () => void;
@@ -103,9 +104,9 @@ export function StudioNodeCard({ data, selected }: StudioNodeCardProps) {
         <div className="flex items-center gap-1">
           {data.nodeType !== "upload" && !(data.remake && ["script","text"].includes(data.nodeType)) && (
             <button
-              onClick={() => data.onRun?.()}
-              disabled={data.status === "running" && !data.remake}
-              title="运行此节点"
+              onClick={data.onQuery || data.onRun}
+              disabled={data.status === "running" && !data.remake && !data.onQuery}
+              title={data.onQuery ? "查看生成任务" : "运行此节点"}
               className="nodrag flex h-6 items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--panel-3)] px-2 text-[11px] font-medium text-[var(--ink-1)] transition-colors hover:bg-[var(--accent)] hover:text-[var(--on-accent)] disabled:opacity-50"
             >
               {data.status === "running" ? (
@@ -113,7 +114,7 @@ export function StudioNodeCard({ data, selected }: StudioNodeCardProps) {
               ) : (
                 <Play className="h-3 w-3" strokeWidth={1.5} />
               )}
-              <span>运行</span>
+              <span>{data.onQuery ? "查询" : "运行"}</span>
             </button>
           )}
           <button

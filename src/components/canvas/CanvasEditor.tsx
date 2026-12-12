@@ -1,7 +1,7 @@
 "use client";
 
 import { operationHeaders } from "@/lib/operations/activity";
-import { pollGenerationTask } from "@/lib/api/pollGenerationTask";
+import { refreshTask, submissionNotice } from "@/lib/api/taskProgress";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -72,7 +72,6 @@ import { visionThumbnail } from "@/lib/skills/referenceStyle";
 import { searchSkills, skillExample, slashQuery } from "@/lib/skills/workflow";
 import type {
   CanvasNodeType,
-  ExternalPollRef,
   SkillDefinition,
   StudioEdge,
   StudioNode,
@@ -132,6 +131,8 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
     deleteChatSession,
     addAsset,
     addTask,
+    tasks,
+    setTasksDrawerOpen,
     updateTask,
     deductCredits,
     saveProjectAsWorkflow,
@@ -248,84 +249,52 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
     setTimeout(() => setSavedNotice(null), 2200);
   };
 
-  const startAsyncPoll = useCallback(
-    (nodeId: string, taskId: string, externalPoll: ExternalPollRef, label: string) => {
-      let tries = 0;
-      let inFlight = false;
-      const timer = setInterval(async () => {
-        if (!mountedRef.current) {
-          clearInterval(timer);
-          pollTimersRef.current.delete(timer);
-          return;
-        }
-        if (inFlight) return;
-        tries += 1;
-        if (tries > 45) {
-          clearInterval(timer);
-          pollTimersRef.current.delete(timer);
-          const timeoutNote = "自动轮询已超时，请在「生成任务」手动刷新进度";
-          updateNodeData(projectId, nodeId, { status: "error", outputNote: timeoutNote });
-          updateTask(taskId, { outputText: timeoutNote });
-          return;
-        }
-        inFlight = true;
-        try {
-          const data = await pollGenerationTask(externalPoll, useStudioStore.getState().apiConfig);
-          if (!mountedRef.current) return;
-          if (data.status === "failed") {
-            clearInterval(timer);
-            pollTimersRef.current.delete(timer);
-            updateNodeData(projectId, nodeId, { status: "error", outputNote: data.error });
-            updateTask(taskId, { status: "failed", error: data.error });
-            return;
-          }
-          if (data.status === "succeeded") {
-            clearInterval(timer);
-            pollTimersRef.current.delete(timer);
-            updateNodeData(projectId, nodeId, {
-              status: "done",
-              outputUrl: data.outputUrl,
-              outputMediaType: data.outputMediaType,
-              outputNote: data.note,
-            });
-            updateTask(taskId, {
-              status: "succeeded",
-              outputUrl: data.outputUrl,
-              outputMediaType: data.outputMediaType,
-              outputText: data.note,
-            });
-            if (data.outputUrl) {
-              addAsset({
-                name: label,
-                type: data.outputMediaType === "video" ? "video" : "image",
-                url: data.outputUrl,
-                source: data.providerLabel || "Live API",
-              });
-            }
-          } else {
-            updateNodeData(projectId, nodeId, { outputNote: data.note });
-          }
-        } catch {
-          // Keep polling on transient error
-        } finally {
-          inFlight = false;
-        }
-      }, 4000);
-      pollTimersRef.current.add(timer);
-    },
-    [addAsset, projectId, updateNodeData, updateTask]
-  );
+  const startAsyncPoll = useCallback((nodeId: string, taskId: string) => {
+    let tries = 0;
+    let inFlight = false;
+    const stop = () => {
+      clearInterval(timer);
+      pollTimersRef.current.delete(timer);
+    };
+    const timer = setInterval(async () => {
+      if (inFlight) return;
+      const state = useStudioStore.getState();
+      const node = state.projects.find(p => p.id === projectId && !p.deleted)?.nodes.find(n => n.id === nodeId);
+      if (!mountedRef.current || node?.data.generationTaskId !== taskId ||
+          !state.tasks.some(t => t.id === taskId && t.status === "running")) return stop();
+      if (++tries > 45) {
+        stop();
+        const note = "自动查询已暂停，请在「生成任务」继续查询";
+        updateNodeData(projectId, nodeId, { status: "error", outputNote: note });
+        updateTask(taskId, { outputText: note });
+        return;
+      }
+      inFlight = true;
+      try {
+        if ((await refreshTask(taskId))?.status !== "running") stop();
+      } finally {
+        inFlight = false;
+      }
+    }, 4000);
+    pollTimersRef.current.add(timer);
+  }, [projectId, updateNodeData, updateTask]);
 
   const runSingleNode = useCallback(
     async (nodeId: string) => {
       const currentProj = useStudioStore.getState().projects.find((p) => p.id === projectId);
-      if (!currentProj) return;
+      if (!currentProj || currentProj.deleted) return;
       const targetNode = currentProj.nodes.find((n) => n.id === nodeId);
       if (targetNode?.data.remake) {
         if (["image","video","video-compose"].includes(targetNode.data.nodeType)) await runRemake(projectId,nodeId);
         return;
       }
-      if (!targetNode || targetNode.data.status==="running" || !mountedRef.current) return;
+      if (!targetNode || !mountedRef.current) return;
+      const state = useStudioStore.getState();
+      if (state.tasks.some(t => t.id === targetNode.data.generationTaskId && t.status === "running" && t.externalPoll)) {
+        state.setTasksDrawerOpen(true);
+        return;
+      }
+      if (targetNode.data.status === "running") return;
 
       const upstreamIds = currentProj.edges
         .filter((e) => e.target === nodeId)
@@ -344,7 +313,8 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
         (n) => n.data.outputUrl && n.data.outputMediaType !== "video"
       )?.data.outputUrl;
 
-      updateNodeData(projectId, nodeId, { status: "running", outputNote: "提交中" });
+      const taskId = crypto.randomUUID();
+      updateNodeData(projectId, nodeId, { status: "running", outputNote: "提交中", generationTaskId: taskId });
 
       try {
         const nt = targetNode.data.nodeType;
@@ -427,13 +397,13 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "生成失败");
 
-        if(data.status==="succeeded" && !data.outputUrl)throw new Error("生成通道未返回媒体文件");
+        submissionNotice(data, appSlug === "video-generate");
         const cost = nt === "video" ? 28 : 11;
-        const taskId = `task-${Date.now()}`;
         deductCredits(cost, `画布节点：${targetNode.data.label}`);
 
         addTask({
           id: taskId,
+          origin: { projectId, nodeId, teamId: currentProj.teamId ?? activeTeamId },
           appSlug,
           appName: `画布 · ${targetNode.data.label}`,
           prompt: combinedPrompt,
@@ -453,7 +423,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
             status: "running",
             outputNote: data.note,
           });
-          startAsyncPoll(nodeId, taskId, data.externalPoll, targetNode.data.label);
+          if (mountedRef.current) startAsyncPoll(nodeId, taskId);
           return;
         }
 
@@ -480,6 +450,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
     },
     [
       activeBrandKit,
+      activeTeamId,
       addAsset,
       addTask,
       apiConfig,
@@ -502,6 +473,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
 
   const enrichedNodes = useMemo(() => {
     if (!project) return [];
+    const pending = new Set(tasks.filter(t => t.status === "running" && t.externalPoll).map(t => t.id));
     return project.nodes.map((n) => ({
       ...n,
       data: {
@@ -515,6 +487,8 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
           pushUndoState();
           duplicateNodeInProject(projectId, n.id);
         },
+        onQuery: n.data.generationTaskId && pending.has(n.data.generationTaskId)
+          ? () => setTasksDrawerOpen(true) : undefined,
         onRun: () => runSingleNode(n.id),
         onPreview: (url: string) => setLightboxUrl(url),
         onPickMedia: () => setPickingNodeId(n.id),
@@ -523,6 +497,8 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
     }));
   }, [
     duplicateNodeInProject,
+    tasks,
+    setTasksDrawerOpen,
     project,
     projectId,
     pushUndoState,

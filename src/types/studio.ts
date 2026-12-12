@@ -116,6 +116,7 @@ export interface StudioNodeData extends Record<string, unknown> {
   remakeShot?: number;
   remakeStyleImage?: string;
   remakeNarration?: boolean;
+  generationTaskId?: string;
   remakeTask?: string;
   remakeSignature?: string;
   content?: string;
@@ -291,6 +292,9 @@ export interface GenerationTask {
   outputUrl?: string;
   outputMediaType?: "image" | "video";
   outputText?: string;
+  outputs?: string[];
+  origin?: { projectId: string; nodeId: string; teamId?: string };
+  remake?: boolean;
   externalPoll?: ExternalPollRef;
   error?: string;
   createdAt: string;

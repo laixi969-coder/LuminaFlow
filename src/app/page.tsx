@@ -1,5 +1,6 @@
 "use client";
 
+import { submissionNotice } from "@/lib/api/taskProgress";
 import { operationHeaders } from "@/lib/operations/activity";
 import React, { useMemo, useRef, useState } from "react";
 import Link from "next/link";
@@ -65,6 +66,8 @@ export default function HomePage() {
     setProjectGraph,
     appendMessage,
     addTask,
+    tasks,
+    setTasksDrawerOpen,
     deductCredits,
     apiConfig,
     setSkillModalOpen,
@@ -83,13 +86,19 @@ export default function HomePage() {
   const [prompt, setPrompt] = useState("");
   const [chosenRef, setRefImage] = useState<{ name: string; url: string } | null>();
   const [submitting, setSubmitting] = useState(false);
-  const [quickResult, setQuickResult] = useState<{
+  const [quick, setQuickResult] = useState<{
     url?: string;
     mediaType?: "image" | "video";
     note?: string;
     durationMs?: number;
+    taskId?: string;
   } | null>(null);
 
+  const currentTask = quick?.taskId ? tasks.find(t => t.id === quick.taskId) : undefined;
+  const quickResult = currentTask ? {
+    ...quick, url: currentTask.outputUrl, mediaType: currentTask.outputMediaType,
+    note: currentTask.error || currentTask.outputText || quick?.note,
+  } : quick;
   const [tplFilter, setTplFilter] = useState<string>("精选");
   const [tplQuery, setTplQuery] = useState("");
   const [remakeTemplate, setRemakeTemplate] = useState<CatalogTemplate | null>(null);
@@ -313,10 +322,12 @@ export default function HomePage() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "生成失败");
 
+      const notice = submissionNotice(data, isVid);
+      const taskId = crypto.randomUUID();
       const cost = isVid ? 28 : 11;
       deductCredits(cost, isVid ? "主页快速出片" : "主页快速出图");
       addTask({
-        id: `task-${Date.now()}`,
+        id: taskId,
         appSlug: isVid ? "video-generate" : "image-generate",
         appName: isVid ? "AI 生成视频" : "AI 生成图片",
         prompt: generationPrompt,
@@ -326,17 +337,18 @@ export default function HomePage() {
         providerLabel: data.providerLabel,
         outputUrl: data.outputUrl,
         outputMediaType: data.outputMediaType,
-        outputText: data.note,
+        outputText: data.status === "running" ? notice : data.note,
         externalPoll: data.externalPoll,
         createdAt: new Date().toISOString(),
       });
       setQuickResult({
         url: data.outputUrl,
         mediaType: data.outputMediaType,
-        note: data.note,
+        note: notice,
+        taskId: data.status === "running" ? taskId : undefined,
         durationMs: Date.now() - startedAt,
       });
-      pushToast("生成任务已完成", "success");
+      pushToast(notice, data.status === "running" ? "info" : "success");
     } catch (err) {
       if ((err as Error)?.name === "AbortError") return;
       setQuickResult({
@@ -818,7 +830,10 @@ export default function HomePage() {
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--ink-2)]">
                 <span className="flex items-center gap-2">
                   <span className="h-2 w-2 rounded-full bg-[var(--auto)]" />
-                  <span>{quickResult.note}</span>
+                  <span role="status">{quickResult.note}</span>
+                  {quickResult.taskId && (
+                    <button className="studio-secondary" onClick={() => setTasksDrawerOpen(true)}>查看生成任务</button>
+                  )}
                   {quickResult.durationMs && (
                     <span className="font-mono text-[11px] text-[var(--ink-3)] tabular-nums">
                       · {(quickResult.durationMs / 1000).toFixed(2)}s

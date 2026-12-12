@@ -142,3 +142,88 @@ test("canvas and workflow imports validate graph records before updating the wor
   const node = { id: "n1", position: { x: 0, y: 0 }, data: { nodeType: "text", label: "制作说明" } };
   assert.deepEqual(before.importProjectJson({ name: "草稿", nodes: [node] }).nodes, [node]);
 });
+
+function task(id, status) {
+  return {
+    id, status, appSlug: "image-generate", appName: "图片", prompt: "夏日",
+    creditsUsed: 11, providerMode: "live", createdAt: new Date().toISOString(),
+    externalPoll: status === "running" ? { taskId: id, kind: "image", protocol: "fal" } : undefined,
+  };
+}
+
+test("unfinished tasks survive history pressure, reload, and legacy import until they finish", async () => {
+  const { addTask, updateTask } = store.getState();
+  addTask(task("first", "running"));
+  for (let i = 0; i < 100; i++) addTask(task("done" + i, "succeeded"));
+  await store.persist.rehydrate();
+  assert.equal(store.getState().tasks.length, 101);
+  for (let i = 0; i < 101; i++) addTask(task("waiting" + i, i % 2 ? "queued" : "running"));
+  const backup = JSON.parse(exportWorkspaceBackup());
+  await restoreWorkspaceBackup(JSON.stringify({ ...backup, version: 3 }));
+  const list = () => store.getState().tasks;
+  assert.equal(list().length, 202);
+  assert.equal(list().find(t => t.id === "first").externalPoll.taskId, "first");
+  updateTask("first", { status: "succeeded", outputUrl: "/first.png" });
+  updateTask("waiting1", { status: "failed" });
+  await store.persist.rehydrate();
+  assert.equal(list().length, 200);
+  assert.deepEqual(list().slice(0, 2).map(t => t.id), ["waiting1", "first"]);
+  assert.ok(!list().some(t => ["done0", "done1"].includes(t.id)));
+});
+
+const { submissionNotice, refreshTask } = load("@/lib/api/taskProgress");
+
+test("a quick submission needs a real file or matching poll reference and distinguishes demo video", () => {
+  const pending = task("ref", "running");
+  assert.match(submissionNotice(pending, false), /已提交/);
+  assert.throws(() => submissionNotice(pending, true));
+  assert.throws(() => submissionNotice({ status: "running" }, true));
+  assert.throws(() => submissionNotice({ status: "succeeded" }, false));
+  assert.match(submissionNotice({ status: "succeeded", outputUrl: "/out.png" }, false), /完成/);
+  assert.match(submissionNotice({ status: "succeeded", outputUrl: "/demo.png", providerMode: "demo" }, true), /Demo 视频静帧/);
+});
+
+test("concurrent queries resume one canvas run after reload without resubmitting or duplicating assets", async t => {
+  const project = store.getState().projects[0];
+  const node = project.nodes.find(n => n.data.nodeType === "image");
+  const origin = { projectId: project.id, nodeId: node.id, teamId: project.teamId };
+  const start = id => {
+    const s = store.getState();
+    s.updateNodeData(project.id, node.id, { generationTaskId: id, status: "running" });
+    s.addTask({ ...task(id, "running"), origin });
+  };
+  let polls = 0;
+  const credits = store.getState().credits;
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(url, "/api/generate/poll");
+    const ref = JSON.parse(options.body).externalPoll;
+    if (++polls <= 2) return Response.json({ error: "切回原通道" }, { status: 400 });
+    return Response.json({ status: "succeeded", outputUrl: "/" + ref.taskId, outputMediaType: ref.kind });
+  });
+  start("first");
+  store.getState().deductCredits(11);
+  await store.persist.rehydrate();
+  await refreshTask("first");
+  assert.match(store.getState().tasks[0].outputText, /切回/);
+  await refreshTask("first");
+  await Promise.all([refreshTask("first"), refreshTask("first")]);
+  await refreshTask("first");
+  const current = () => store.getState().projects[0].nodes.find(n => n.id === node.id)?.data;
+  assert.equal(polls, 3);
+  assert.equal(current().status, "done");
+  assert.equal(current().outputUrl, "/first");
+  assert.equal(store.getState().assets.length, 1);
+  assert.equal(store.getState().credits, credits - 11);
+  start("late");
+  start("new");
+  await refreshTask("late");
+  assert.equal(current().outputUrl, "/first");
+  assert.equal(current().generationTaskId, "new");
+  store.getState().removeNodeFromProject(project.id, node.id);
+  await refreshTask("new");
+  assert.equal(current(), undefined);
+  assert.equal(store.getState().tasks[0].outputUrl, "/new");
+  store.getState().addTask(task("legacy", "running"));
+  await refreshTask("legacy");
+  assert.equal(store.getState().tasks[0].outputUrl, "/legacy");
+});

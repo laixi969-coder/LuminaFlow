@@ -1,5 +1,6 @@
 "use client";
 
+import { patchTasks, retainTasks } from "./generationTasks";
 import { activity } from "@/lib/operations/activity";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
@@ -56,6 +57,7 @@ function copyGraph(nodes: StudioNode[], edges: StudioEdge[]) {
       id: ids.get(node.id)!,
       data: {
         ...node.data,
+        ...(node.data.generationTaskId && {generationTaskId: undefined, status: node.data.status === "running" ? "idle" as const : node.data.status}),
         ...(node.data.remakeTask && {remakeTask: undefined, status: "idle" as const}),
         ...(node.data.artwork && {
           artwork: { ...node.data.artwork, sourceId: ids.get(node.data.artwork.sourceId) ?? node.data.artwork.sourceId },
@@ -764,7 +766,7 @@ export const useStudioStore = create<StudioState>()(
           ...src,
           id: uid(`node-${src.data.nodeType}`),
           position: { x: src.position.x + 48, y: src.position.y + 48 },
-          data: { ...src.data, label: `${src.data.label} (副本)` },
+          data: { ...src.data, generationTaskId: undefined, status: src.data.status === "running" ? "idle" : src.data.status, label: `${src.data.label} (副本)` },
         };
         set((s) => ({
           projects: s.projects.map((p) =>
@@ -1111,14 +1113,14 @@ export const useStudioStore = create<StudioState>()(
                 }
               : null;
           return {
-            tasks: [task, ...s.tasks].slice(0, 100),
+            tasks: retainTasks([task, ...s.tasks]),
             notifications: notif ? [notif, ...s.notifications].slice(0, 60) : s.notifications,
           };
         }),
 
       updateTask: (id, patch) =>
         set((s) => ({
-          tasks: s.tasks.map((t) => (t.id === id ? { ...t, ...patch } : t)),
+          tasks: patchTasks(s.tasks, id, patch),
         })),
 
       saveProjectAsWorkflow: (projectId, name, description) => {
@@ -1225,6 +1227,7 @@ export const useStudioStore = create<StudioState>()(
         return {
           ...currentState,
           ...persisted,
+          tasks: Array.isArray(persisted.tasks) ? retainTasks(persisted.tasks) : currentState.tasks,
           teams: Array.isArray(persisted.teams) && persisted.teams.length > 0 ? persisted.teams : currentState.teams,
           activeTeamId: persisted.activeTeamId || currentState.activeTeamId,
           notifications: Array.isArray(persisted.notifications) ? persisted.notifications : currentState.notifications,

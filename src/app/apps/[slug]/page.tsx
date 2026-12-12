@@ -1,7 +1,8 @@
 "use client";
 
 import { operationHeaders } from "@/lib/operations/activity";
-import { pollGenerationTask } from "@/lib/api/pollGenerationTask";
+import { refreshTask } from "@/lib/api/taskProgress";
+import { taskRetentionNote } from "@/store/generationTasks";
 import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
@@ -40,7 +41,7 @@ import { VideoExpandStage, type ExpandAlignment } from "@/components/apps/VideoE
 import { getAppBySlug } from "@/data/apps";
 import { LATEST_IMAGE_MODELS, LATEST_VIDEO_MODELS } from "@/data/models";
 import { useStudioStore } from "@/store/useStudioStore";
-import type { ExternalPollRef, LightSourceConfig } from "@/types/studio";
+import type { LightSourceConfig } from "@/types/studio";
 
 const DEFAULT_LIGHTS: LightSourceConfig[] = [
   { id: "key", label: "主光 Key", x: -0.45, y: -0.35, intensity: 85, kelvin: 5200, color: "#ffd9a8" },
@@ -124,7 +125,6 @@ export default function SingleAppWorkbenchPage() {
     activeBrandKitId,
     apiConfig,
     addTask,
-    updateTask,
     addAsset,
     addBrandKit,
     deductCredits,
@@ -235,7 +235,7 @@ export default function SingleAppWorkbenchPage() {
     Array<{ url: string; mediaType: "image" | "video"; label?: string }>
   >([]);
   const [resultNote, setResultNote] = useState<string | null>(null);
-  const [activePoll, setActivePoll] = useState<{ taskId: string; ref: ExternalPollRef } | null>(null);
+  const [activePoll, setActivePoll] = useState<string | null>(null);
 
   if (!app) {
     return (
@@ -372,41 +372,13 @@ export default function SingleAppWorkbenchPage() {
     setActivePoll(null);
   };
 
-  const pollAsyncJob = async (taskId: string, ref: ExternalPollRef) => {
-    try {
-      const data = await pollGenerationTask(ref, apiConfig);
-      if (data.status === "failed") {
-        setResultNote(data.error);
-        updateTask(taskId, { status: "failed", error: data.error });
-        setActivePoll(null);
-        return;
-      }
-      if (data.status === "succeeded") {
-        const mediaType: "image" | "video" = data.outputMediaType || "image";
-        const outs: string[] = data.outputs || (data.outputUrl ? [data.outputUrl] : []);
-        setResults(outs.map((url) => ({ url, mediaType })));
-        setResultNote(data.note);
-        updateTask(taskId, {
-          status: "succeeded",
-          outputUrl: outs[0],
-          outputMediaType: mediaType,
-          outputText: data.note,
-        });
-        if (outs[0]) {
-          addAsset({
-            name: `${app.name} · 成片`,
-            type: mediaType === "video" ? "video" : "image",
-            url: outs[0],
-            source: `应用：${app.name}`,
-          });
-        }
-        setActivePoll(null);
-      } else {
-        setResultNote(data.note || "云端渲染中，请稍后刷新");
-      }
-    } catch (err) {
-      setResultNote(err instanceof Error ? err.message : "查询异常");
-    }
+  const pollAsyncJob = async (taskId: string) => {
+    const task = await refreshTask(taskId);
+    if (!task) return;
+    setResultNote(task.error || task.outputText || "任务状态已更新");
+    if (task.status === "succeeded" && task.outputUrl)
+      setResults((task.outputs?.length ? task.outputs : [task.outputUrl]).map(url => ({ url, mediaType: task.outputMediaType || "image" })));
+    if (task.status !== "running") setActivePoll(null);
   };
 
   const handleGenerate = async () => {
@@ -581,7 +553,7 @@ export default function SingleAppWorkbenchPage() {
         });
 
         if (data.status === "running" && data.externalPoll) {
-          setActivePoll({ taskId, ref: data.externalPoll });
+          setActivePoll(taskId);
         } else {
           outs.forEach((url, idx) =>
             aggregatedOutputs.push({ url, mediaType, label: labels[idx] })
@@ -1620,7 +1592,7 @@ export default function SingleAppWorkbenchPage() {
             <div className="mb-4 flex w-full max-w-xl items-center justify-between rounded-xl border border-[var(--border-strong)] bg-[var(--panel-2)] px-4 py-3 text-xs">
               <span className="text-[var(--ink-1)]">{resultNote || "云端视频渲染中"}</span>
               <button
-                onClick={() => pollAsyncJob(activePoll.taskId, activePoll.ref)}
+                onClick={() => pollAsyncJob(activePoll)}
                 className="flex items-center gap-1.5 rounded-md bg-[var(--panel-3)] px-3 py-1.5 text-xs text-[var(--ink-1)] hover:bg-[var(--accent)] hover:text-[var(--on-accent)]"
               >
                 <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.5} />
@@ -1812,7 +1784,7 @@ export default function SingleAppWorkbenchPage() {
               </button>
             </div>
             <p className="mt-1 flex items-center gap-1 text-[11px] text-[var(--ink-3)]">
-              <Info className="h-3 w-3 shrink-0" /> 成功永久保留 · 进行中 24h
+              <Info className="h-3 w-3 shrink-0" /> {taskRetentionNote}
             </p>
           </div>
           <div className="flex-1 space-y-2.5 p-3.5 lg:overflow-y-auto">

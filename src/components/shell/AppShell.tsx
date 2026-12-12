@@ -500,7 +500,7 @@ export function AppShell({ children, hideSidebar = false, fullBleed = false }: A
           id="main-content"
           className={`min-h-0 flex-1 ${fullBleed ? "overflow-hidden" : "overflow-y-auto"}`}
         >
-          {storageError&&<p role="alert" className="bg-[var(--bg)] p-2 text-sm text-[var(--down)]">{ready?"设备未能保存最新修改，请先导出画布文件。":"读取本地工作区失败，请检查浏览器存储后重新加载。"}</p>}
+          {storageError&&<p role="alert" className="bg-[var(--bg)] p-2 text-sm text-[var(--down)]">{ready?"设备未能保存最新修改，请先导出工作区备份，再清理浏览器存储空间。":"读取本地工作区失败，请检查浏览器存储后重新加载。"}</p>}
           {ready?children:<div className="p-6 text-sm text-[var(--ink-3)]">{storageError?<button className="studio-secondary" onClick={()=>window.location.reload()}>重新加载</button>:"正在读取本地工作区…"}</div>}
         </main>
       </div>
