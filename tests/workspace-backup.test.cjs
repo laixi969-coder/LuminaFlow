@@ -242,3 +242,31 @@ test("backup preview validates the legacy format without publishing on preview o
   await store.persist.rehydrate();
   assert.equal(store.getState().projects.length, 0);
 });
+
+test("resumed video remains queryable on missing output and reaches a terminal state only once", async t => {
+  const project = store.getState().projects[0];
+  const node = store.getState().addNodeToProject(project.id, "video", { x: 1, y: 1 });
+  const start = id => {
+    const s = store.getState();
+    s.updateNodeData(project.id, node.id, { status: "running", generationTaskId: id });
+    s.addTask({ ...task(id, "running"), origin: { projectId: project.id, nodeId: node.id },
+      externalPoll: { kind: "video", protocol: "kling", taskId: id } });
+  };
+  const responses = [
+    { status: "succeeded", outputMediaType: "video" },
+    { status: "succeeded", outputMediaType: "video", outputUrl: "/result.mp4" },
+    { status: "failed", error: "供应商明确失败" },
+  ];
+  t.mock.method(globalThis, "fetch", async () => Response.json(responses.shift()));
+  start("video-1");
+  const data = () => store.getState().projects[0].nodes.find(n => n.id === node.id).data;
+  assert.equal((await refreshTask("video-1")).status, "running");
+  assert.equal((await refreshTask("video-1")).status, "succeeded");
+  assert.equal(data().outputUrl, "/result.mp4");
+  assert.equal(data().outputMediaType, "video");
+  start("video-2");
+  assert.equal((await refreshTask("video-2")).status, "failed");
+  assert.equal(data().status, "error");
+  assert.equal(data().outputNote, "供应商明确失败");
+  assert.equal(store.getState().assets.length, 1);
+});

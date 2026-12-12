@@ -317,7 +317,10 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
       )?.data.outputUrl;
 
       const taskId = crypto.randomUUID();
-      updateNodeData(projectId, nodeId, { status: "running", outputNote: "提交中", generationTaskId: taskId });
+      const generatesMedia = !["text", "script", "audio"].includes(targetNode.data.nodeType);
+      updateNodeData(projectId, nodeId, {
+        status: "running", outputNote: "提交中", generationTaskId: generatesMedia ? taskId : undefined,
+      });
 
       try {
         const nt = targetNode.data.nodeType;
@@ -331,7 +334,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
           const referenceImage = textSkill && upstreamImage ? await visionThumbnail({ url: upstreamImage }) : undefined;
           const res = await fetch("/api/agent", {
             method: "POST",
-            headers: operationHeaders(project?.teamId || activeTeamId, projectId),
+            headers: operationHeaders(currentProj.teamId || activeTeamId, projectId),
             body: JSON.stringify({
               skill: textSkill,
               referenceImage,
@@ -382,7 +385,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
         }
         const res = await fetch("/api/generate", {
           method: "POST",
-          headers: operationHeaders(project?.teamId || activeTeamId, projectId),
+          headers: operationHeaders(currentProj.teamId || activeTeamId, projectId),
           body: JSON.stringify({
             appSlug,
             appName,
@@ -448,6 +451,8 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
           });
         }
       } catch (err) {
+        const node = useStudioStore.getState().projects.find(p => p.id === projectId && !p.deleted)?.nodes.find(n => n.id === nodeId);
+        if (!node || (generatesMedia && node.data.generationTaskId !== taskId)) return;
         updateNodeData(projectId, nodeId, {
           status: "error",
           outputNote: err instanceof Error ? err.message : "运行失败",
@@ -542,32 +547,36 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
 
   const nodeTypes = useMemo(() => ({ studioNode: StudioNodeCard }), []);
 
+  // React Flow can deliver a selection or size change after an async receipt.
+  // Apply those deltas to the latest graph, never to the previous rendered data.
+  const currentGraph = useCallback(() =>
+    useStudioStore.getState().projects.find(p => p.id === projectId && !p.deleted), [projectId]);
+
   const onNodesChange = useCallback(
     (changes: NodeChange<StudioNode>[]) => {
-      if (!project) return;
-      const next = applyNodeChanges(changes, project.nodes);
-      setProjectGraph(projectId, next, project.edges);
+      const graph = currentGraph();
+      if (graph) setProjectGraph(projectId, applyNodeChanges(changes, graph.nodes), graph.edges);
     },
-    [project, projectId, setProjectGraph]
+    [currentGraph, projectId, setProjectGraph]
   );
 
   const onEdgesChange = useCallback(
     (changes: EdgeChange<StudioEdge>[]) => {
-      if (!project) return;
-      const next = applyEdgeChanges(changes, project.edges);
-      setProjectGraph(projectId, project.nodes, next);
+      const graph = currentGraph();
+      if (graph) setProjectGraph(projectId, graph.nodes, applyEdgeChanges(changes, graph.edges));
     },
-    [project, projectId, setProjectGraph]
+    [currentGraph, projectId, setProjectGraph]
   );
 
   const onConnect = useCallback(
     (connection: Connection) => {
-      if (!project) return;
+      const graph = currentGraph();
+      if (!graph) return;
       pushUndoState();
-      const nextEdges = addEdge({ ...connection, animated: true }, project.edges);
-      setProjectGraph(projectId, project.nodes, nextEdges);
+      const edges = addEdge({ ...connection, animated: true }, graph.edges);
+      setProjectGraph(projectId, graph.nodes, edges);
     },
-    [project, projectId, pushUndoState, setProjectGraph]
+    [currentGraph, projectId, pushUndoState, setProjectGraph]
   );
 
   const handleAutoLayout = useCallback(() => {

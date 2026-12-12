@@ -48,7 +48,7 @@ export function affectedPlan(project: CanvasProject, api: ApiProviderConfig, acc
       if (d.status === "running" || (d.generationTaskId && pending.has(d.generationTaskId)))
         throw new Error(`${d.label} 仍在执行，请先查询任务`);
       if (!media(node)) {
-        if (downstream && !d.artwork) throw new Error(`${d.label} 无法自动更新，请单独运行此分支`);
+        if (downstream && !d.artwork && !d.reviewState) throw new Error(`${d.label} 无法自动更新，请单独运行此分支`);
         continue;
       }
       if (d.remake) throw new Error(`${d.label} 属于同款流程，请使用同款运行`);

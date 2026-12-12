@@ -3,7 +3,7 @@ import { useStudioStore } from "@/store/useStudioStore";
 import type { GenerationTask } from "@/types/studio";
 import { pollGenerationTask } from "./pollGenerationTask";
 
-type Submission = Partial<GenerationTask> & { note?: string };
+type Submission = Partial<GenerationTask>;
 export function submissionNotice(result: Submission, video: boolean) {
   if (result.status === "running" && result.externalPoll?.taskId && result.externalPoll.protocol &&
       result.externalPoll.kind === (video ? "video" : "image")) {
@@ -29,7 +29,7 @@ async function query(task: GenerationTask) {
     } else if (data.status === "succeeded") {
       const url = data.outputUrl || data.outputs?.[0];
       if (!url || data.outputMediaType !== task.externalPoll.kind) throw new Error("未取得所需媒体文件，请继续查询");
-      patch = { status: "succeeded", outputUrl: url, outputMediaType: data.outputMediaType, outputText: data.note || "生成任务已完成", outputs: data.outputs };
+      patch = { status: "succeeded", outputUrl: url, outputMediaType: data.outputMediaType, outputText: data.note || "生成任务已完成", outputs: data.outputs && data.outputs.length > 1 ? data.outputs : undefined };
     } else {
       patch = { outputText: data.note || "生成中，请稍后查询" };
     }
