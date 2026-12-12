@@ -26,6 +26,7 @@ import {
   type ArtLayer,
   type Point,
 } from "@/lib/artwork/layout";
+import { ProductVersions } from "./ProductVersions";
 import { exportArtwork } from "@/lib/artwork/export";
 
 export function artSource(project: CanvasProject, node: StudioNode) {
@@ -54,10 +55,12 @@ export function ArtworkEditor({
   project,
   node,
   onClose,
+  showVersions,
 }: {
   project: CanvasProject;
   node: StudioNode;
   onClose: () => void;
+  showVersions: (ids: string[]) => void;
 }) {
   const activeTeamId = useStudioStore((s) => s.activeTeamId);
   const resolved = useMemo(() => artSource(project, node), [project, node]);
@@ -67,6 +70,7 @@ export function ArtworkEditor({
   const [marks, setMarks] = useState<Mark[]>([]);
   const [im, setIm] = useState<HTMLImageElement | null>(null);
   const [err, setErr] = useState("");
+  const [versions, setVersions] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [format, setFormat] = useState("png");
   const [undo, setUndo] = useState<Artwork[]>([]),
@@ -664,6 +668,9 @@ export function ArtworkEditor({
           </p>
         )}
         <footer className="flex flex-wrap justify-end gap-2 border-t border-[var(--border)] p-3">
+          <button className="studio-secondary" disabled={!base || exporting} onClick={() => setVersions(true)}>
+            同版换品
+          </button>
           <select
             aria-label="导出格式"
             className="studio-field !w-auto"
@@ -708,6 +715,10 @@ export function ArtworkEditor({
           </button>
         </footer>
       </section>
+      {versions && base && (
+        <ProductVersions projectId={project.id} template={layout} ratio={base.width + ":" + base.height}
+          showVersions={showVersions} close={() => setVersions(false)} />
+      )}
     </div>
   );
 }

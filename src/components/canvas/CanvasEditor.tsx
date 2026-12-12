@@ -939,6 +939,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
               }
             }}
             fitView
+            fitViewOptions={{ padding: 0.45 }}
           >
             <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="#26262a" />
             {showMinimap && <MiniMap nodeColor="#e5a03b" maskColor="rgba(0,0,0,0.65)" />}
@@ -2176,7 +2177,14 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
         }}
       />}
       {showFiles && <ProjectFiles project={project} onClose={()=>setShowFiles(false)}/>}
-      {artNodeId && project.nodes.filter(n=>n.id===artNodeId && n.data.outputUrl).map(n=><ArtworkEditor key={n.id} project={project} node={n} onClose={()=>setArtNodeId(null)}/>)}
+      {artNodeId && project.nodes.filter(n => n.id === artNodeId && n.data.outputUrl).map(n => (
+        <ArtworkEditor key={n.id} project={project} node={n} onClose={() => setArtNodeId(null)}
+          showVersions={ids => {
+            setArtNodeId(null);
+            void fitView({ nodes: ids.map(id => ({ id })), padding: 0.5, maxZoom: 1, duration: 250 });
+          }}
+        />
+      ))}
       {/* Lightbox */}
       {lightboxUrl && (
         <div
