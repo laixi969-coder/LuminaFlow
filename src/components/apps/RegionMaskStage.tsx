@@ -260,7 +260,7 @@ export function RegionMaskStage({
         />
       </div>
 
-      <div className="flex w-full items-center justify-between font-mono text-[11px] text-[var(--ink-3)] tabular-nums">
+      <div className="flex w-full items-center justify-between font-mono text-meta text-[var(--ink-3)] tabular-nums">
         <span>模式：{regionMode} · 工具：{tool === "brush" ? `画笔 ${brushSize}px` : tool === "rect" ? "矩形框选" : "橡皮擦"}</span>
         <span>已标记选区笔触：{strokeCount}</span>
       </div>

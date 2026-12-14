@@ -68,7 +68,7 @@ export function NotificationsPopover() {
                     {!n.read && <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />}
                     {n.title}
                   </span>
-                  <span className="font-mono text-[10px] text-[var(--ink-3)] tabular-nums">
+                  <span className="font-mono text-meta text-[var(--ink-3)] tabular-nums">
                     {new Date(n.createdAt).toLocaleTimeString()}
                   </span>
                 </div>
@@ -77,7 +77,7 @@ export function NotificationsPopover() {
                   <Link
                     href={n.linkHref}
                     onClick={() => setNotificationsOpen(false)}
-                    className="mt-2 inline-block text-[11px] text-[var(--accent)] hover:underline"
+                    className="mt-2 inline-block text-xs text-[var(--accent)] hover:underline"
                   >
                     查看详情 →
                   </Link>

@@ -77,7 +77,7 @@ export function VideoTimelineStage({
             <span>多轨时间轴剪辑</span>
           </button>
         </div>
-        <span className="pr-2 font-mono text-[11px] text-[var(--ink-3)] tabular-nums">
+        <span className="pr-2 font-mono text-meta text-[var(--ink-3)] tabular-nums">
           总时长 {totalDuration.toFixed(1)}s
         </span>
       </div>
@@ -168,7 +168,7 @@ export function VideoTimelineStage({
 
           {/* Video Track */}
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-[11px] text-[var(--ink-3)]">
+            <div className="flex items-center justify-between text-meta text-[var(--ink-3)]">
               <span className="flex items-center gap-1">
                 <Film className="h-3.5 w-3.5" /> 视频轨 (V1)
               </span>
@@ -194,11 +194,11 @@ export function VideoTimelineStage({
                 <div
                   key={c.id}
                   style={{ flexGrow: c.duration, borderColor: c.color }}
-                  className="flex min-w-[110px] items-center justify-between rounded-md border bg-[var(--panel-2)] px-2.5 py-2 text-[11px]"
+                  className="flex min-w-[110px] items-center justify-between rounded-md border bg-[var(--panel-2)] px-2.5 py-2 text-meta"
                 >
                   <div className="min-w-0">
                     <div className="truncate font-medium text-[var(--ink-1)]">{c.label}</div>
-                    <div className="font-mono text-[10px] text-[var(--ink-3)]">{c.duration}s</div>
+                    <div className="font-mono text-meta text-[var(--ink-3)]">{c.duration}s</div>
                   </div>
                   {clips.length > 1 && (
                     <button
@@ -215,14 +215,14 @@ export function VideoTimelineStage({
 
           {/* Audio Track */}
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-[11px] text-[var(--ink-3)]">
+            <div className="flex items-center justify-between text-meta text-[var(--ink-3)]">
               <span className="flex items-center gap-1">
                 <Music className="h-3.5 w-3.5" /> 配乐轨 (A1)
               </span>
               <select
                 value={bgmPreset}
                 onChange={(e) => onChangeBgmPreset(e.target.value)}
-                className="h-6 rounded border border-[var(--border)] bg-[var(--panel-2)] px-2 text-[11px] text-[var(--ink-1)] outline-none"
+                className="h-6 rounded border border-[var(--border)] bg-[var(--panel-2)] px-2 text-xs text-[var(--ink-1)] outline-none"
               >
                 {BGM_OPTIONS.map((b) => (
                   <option key={b} value={b}>
@@ -231,14 +231,14 @@ export function VideoTimelineStage({
                 ))}
               </select>
             </div>
-            <div className="rounded-lg border border-[var(--up)]/25 bg-[var(--up)]/10 px-3 py-2 text-[11px] text-[var(--up)]">
+            <div className="rounded-lg border border-[var(--up)]/25 bg-[var(--up)]/10 px-3 py-2 text-meta text-[var(--up)]">
               {bgmPreset} · 自动音量闪避 (-18dB)
             </div>
           </div>
 
           {/* Subtitle Track */}
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-[11px] text-[var(--ink-3)]">
+            <div className="flex items-center justify-between text-meta text-[var(--ink-3)]">
               <span className="flex items-center gap-1">
                 <Type className="h-3.5 w-3.5" /> 字幕轨 (T1)
               </span>
@@ -249,7 +249,7 @@ export function VideoTimelineStage({
                   key={cue.id}
                   className="flex items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-2.5 py-1.5 text-xs"
                 >
-                  <span className="font-mono text-[10px] text-[var(--ink-3)] tabular-nums">
+                  <span className="font-mono text-meta text-[var(--ink-3)] tabular-nums">
                     {cue.start}s–{cue.end}s
                   </span>
                   <input
@@ -266,7 +266,7 @@ export function VideoTimelineStage({
                 </div>
               ))}
               {subtitleText && (
-                <div className="text-[11px] text-[var(--ink-3)]">当前字幕已同步至导出指令</div>
+                <div className="text-meta text-[var(--ink-3)]">当前字幕已同步至导出指令</div>
               )}
             </div>
           </div>

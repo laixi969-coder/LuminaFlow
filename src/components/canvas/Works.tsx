@@ -61,15 +61,15 @@ export function Works({
           <ArrowLeft size={15} />
           工作流
         </button>
-        <h2 className="max-w-64 truncate">{project.name}</h2>
+        <h2 className="min-w-0 max-w-64 truncate text-base font-semibold" title={project.name}>{project.name}</h2>
         <span className="text-xs text-[var(--ink-3)]">
           {all.length} 件作品 · {openNotes.length} 条待处理
         </span>
-        <div className="ml-auto flex flex-wrap items-center gap-3">
+        <div className="ml-auto flex flex-wrap items-center gap-2 sm:gap-3">
           {!other && (
             <input
               type="range"
-              className="w-24 accent-[var(--accent)]"
+              className="w-16 sm:w-24 accent-[var(--accent)]"
               aria-label="作品大小"
               min="210"
               max="640"

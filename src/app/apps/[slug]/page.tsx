@@ -806,8 +806,8 @@ function Workbench() {
     <AppShell hideSidebar>
       <div className="flex min-h-full flex-col lg:h-full lg:flex-row">
         {/* Left Inspector */}
-        <aside className="flex w-full shrink-0 flex-col border-b border-[var(--border)] bg-[var(--bg)] lg:w-[356px] lg:border-b-0 lg:border-r">
-          <div inert={kit&&running} className="flex-1 space-y-5 p-5 lg:overflow-y-auto">
+        <aside className="flex w-full shrink-0 flex-col border-b border-[var(--border)] bg-[var(--bg)] lg:w-[23rem] xl:w-[24rem] lg:border-b-0 lg:border-r">
+          <div inert={kit&&running} className="min-h-0 flex-1 space-y-5 p-4 sm:p-5 lg:overflow-y-auto">
             <div>
               <Link
                 href="/apps"
@@ -816,23 +816,23 @@ function Workbench() {
                 <ArrowLeft className="h-4 w-4" strokeWidth={1.5} />
                 <span>返回应用市场</span>
               </Link>
-              <div className="mt-2.5 flex items-center justify-between">
+              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <h1 className="text-lg font-medium text-[var(--ink-1)]">{app.name}</h1>
+                  <h1 className="text-xl font-semibold text-[var(--ink-1)]">{app.name}</h1>
                   {app.badge && (
-                    <span className="rounded bg-[var(--accent)]/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-[var(--accent)]">
+                    <span className="rounded bg-[var(--accent)]/15 px-1.5 py-0.5 font-mono text-meta font-medium text-[var(--accent)]">
                       {app.badge}
                     </span>
                   )}
                 </div>
                 <button
                   onClick={() => setApiModalOpen(true)}
-                  className="rounded border border-[var(--border)] bg-[var(--panel-2)] px-2 py-0.5 font-mono text-[11px] text-[var(--ink-2)] hover:text-[var(--ink-1)]"
+                  className="rounded border border-[var(--border)] bg-[var(--panel-2)] px-2 py-0.5 font-mono text-xs text-[var(--ink-2)] hover:text-[var(--ink-1)]"
                 >
                   {activeProtocol}
                 </button>
               </div>
-              <p className="mt-1 text-xs leading-relaxed text-[var(--ink-3)]">{app.tagline}</p>
+              <p className="mt-2 text-sm leading-relaxed text-[var(--ink-2)]">{app.tagline}</p>
             </div>
 
             {/* Video Generate Mode Tabs */}
@@ -928,7 +928,7 @@ function Workbench() {
                     <span className="font-medium text-[var(--ink-2)]">{primaryUploadLabel}</span>
                     <button
                       onClick={() => setPickerTarget("primary")}
-                      className="flex items-center gap-1 text-[11px] text-[var(--accent)] hover:underline"
+                      className="flex items-center gap-1 text-xs text-[var(--accent)] hover:underline"
                     >
                       <FolderOpen className="h-3.5 w-3.5" />
                       <span>
@@ -950,7 +950,7 @@ function Workbench() {
                       <img src={refImage} alt="ref" className="h-32 w-full object-cover" />
                       <button
                         onClick={() => setRefImage(null)}
-                        className="absolute right-2 top-2 rounded bg-black/75 px-2 py-1 text-[11px] text-[var(--ink-1)]"
+                        className="absolute right-2 top-2 rounded bg-black/75 px-2 py-1 text-meta text-[var(--ink-1)]"
                       >
                         移除
                       </button>
@@ -974,7 +974,7 @@ function Workbench() {
                   <span className="font-medium text-[var(--ink-2)]">{secondaryUploadLabel}</span>
                   <button
                     onClick={() => setPickerTarget("secondary")}
-                    className="flex items-center gap-1 text-[11px] text-[var(--accent)] hover:underline"
+                    className="flex items-center gap-1 text-xs text-[var(--accent)] hover:underline"
                   >
                     <FolderOpen className="h-3.5 w-3.5" />
                     <span>从商品 / 素材选择</span>
@@ -992,7 +992,7 @@ function Workbench() {
                     <img src={secondaryImage} alt="ref2" className="h-28 w-full object-cover" />
                     <button
                       onClick={() => setSecondaryImage(null)}
-                      className="absolute right-2 top-2 rounded bg-black/75 px-2 py-1 text-[11px] text-[var(--ink-1)]"
+                      className="absolute right-2 top-2 rounded bg-black/75 px-2 py-1 text-meta text-[var(--ink-1)]"
                     >
                       移除
                     </button>
@@ -1019,7 +1019,7 @@ function Workbench() {
                   </span>
                   <button
                     onClick={() => setShowAllCameras(!showAllCameras)}
-                    className="text-[11px] text-[var(--accent)] hover:underline"
+                    className="text-xs text-[var(--accent)] hover:underline"
                   >
                     {showAllCameras ? "收起" : `全部 ${CINEMA_CAMERAS.length} 款`}
                   </button>
@@ -1029,7 +1029,7 @@ function Workbench() {
                     <button
                       key={cam}
                       onClick={() => setCameraBody(cam)}
-                      className={`h-8 rounded-lg border px-2 text-[11px] font-medium transition-colors ${
+                      className={`h-8 rounded-lg border px-2 text-xs font-medium transition-colors ${
                         cameraBody === cam
                           ? "border-[var(--accent)] bg-[var(--panel-3)] text-[var(--ink-1)]"
                           : "border-[var(--border)] bg-[var(--bg)] text-[var(--ink-2)] hover:text-[var(--ink-1)]"
@@ -1045,7 +1045,7 @@ function Workbench() {
                     <select
                       value={cinemaLens}
                       onChange={(e) => setCinemaLens(e.target.value)}
-                      className="h-8 w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 text-[11px] text-[var(--ink-1)] outline-none"
+                      className="h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 text-xs text-[var(--ink-1)] outline-none"
                     >
                       {CINEMA_LENSES.map((l) => (
                         <option key={l} value={l}>
@@ -1059,7 +1059,7 @@ function Workbench() {
                     <select
                       value={aperture}
                       onChange={(e) => setAperture(e.target.value)}
-                      className="h-8 w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-[11px] text-[var(--ink-1)] outline-none"
+                      className="h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-xs text-[var(--ink-1)] outline-none"
                     >
                       {APERTURE_LIST.map((ap) => (
                         <option key={ap} value={ap}>
@@ -1115,7 +1115,7 @@ function Workbench() {
                   />
                   <div>
                     <div className="font-medium text-[var(--ink-1)]">白底主图 · 1 张</div>
-                    <div className="text-[11px] text-[var(--ink-3)]">去背并重新打光，符合平台主图规范</div>
+                    <div className="text-meta text-[var(--ink-3)]">去背并重新打光，符合平台主图规范</div>
                   </div>
                 </label>
                 <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5">
@@ -1127,7 +1127,7 @@ function Workbench() {
                   />
                   <div>
                     <div className="font-medium text-[var(--ink-1)]">场景图 · 4 张</div>
-                    <div className="text-[11px] text-[var(--ink-3)]">按商品类目自动匹配高转化使用场景</div>
+                    <div className="text-meta text-[var(--ink-3)]">按商品类目自动匹配高转化使用场景</div>
                   </div>
                 </label>
                 <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5">
@@ -1139,7 +1139,7 @@ function Workbench() {
                   />
                   <div>
                     <div className="font-medium text-[var(--ink-1)]">卖点图 · 4 张</div>
-                    <div className="text-[11px] text-[var(--ink-3)]">自动提取核心卖点生成详情图文卡</div>
+                    <div className="text-meta text-[var(--ink-3)]">自动提取核心卖点生成详情图文卡</div>
                   </div>
                 </label>
                 <div className="grid grid-cols-2 gap-2 pt-1">
@@ -1148,7 +1148,7 @@ function Workbench() {
                     <select
                       value={platform}
                       onChange={(e) => setPlatform(e.target.value)}
-                      className="h-8 w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 text-[11px] text-[var(--ink-1)] outline-none"
+                      className="h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 text-xs text-[var(--ink-1)] outline-none"
                     >
                       {ECOMMERCE_PLATFORMS.map((p) => (
                         <option key={p} value={p}>
@@ -1162,7 +1162,7 @@ function Workbench() {
                     <select
                       value={copyLanguage}
                       onChange={(e) => setCopyLanguage(e.target.value)}
-                      className="h-8 w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 text-[11px] text-[var(--ink-1)] outline-none"
+                      className="h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 text-xs text-[var(--ink-1)] outline-none"
                     >
                       {COPY_LANGUAGES.map((l) => (
                         <option key={l} value={l}>
@@ -1187,7 +1187,7 @@ function Workbench() {
                     <button
                       key={l.id}
                       onClick={() => setSelectedLightId(l.id)}
-                      className={`h-7 flex-1 rounded-md text-[11px] font-medium transition-colors ${
+                      className={`h-7 flex-1 rounded-md text-xs font-medium transition-colors ${
                         selectedLightId === l.id
                           ? "bg-[var(--accent)] text-[var(--on-accent)]"
                           : "bg-[var(--panel-3)] text-[var(--ink-2)]"
@@ -1310,7 +1310,7 @@ function Workbench() {
                     <button
                       key={fl}
                       onClick={() => setFocalLength(fl)}
-                      className={`h-7 rounded-md font-mono text-[10px] ${
+                      className={`h-7 rounded-md font-mono text-xs ${
                         focalLength === fl
                           ? "bg-[var(--accent)] text-[var(--on-accent)]"
                           : "bg-[var(--panel-3)] text-[var(--ink-2)]"
@@ -1367,7 +1367,7 @@ function Workbench() {
                   <select
                     value={voicePersona}
                     onChange={(e) => setVoicePersona(e.target.value)}
-                    className="h-8 w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 text-xs text-[var(--ink-1)] outline-none"
+                    className="h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 text-xs text-[var(--ink-1)] outline-none"
                   >
                     {VOICE_PERSONAS.map((v) => (
                       <option key={v} value={v}>
@@ -1383,7 +1383,7 @@ function Workbench() {
                       <button
                         key={sp}
                         onClick={() => setVoiceSpeed(sp)}
-                        className={`h-7 rounded px-2 font-mono text-[11px] ${
+                        className={`h-7 rounded px-2 font-mono text-xs ${
                           voiceSpeed === sp
                             ? "bg-[var(--accent)] text-[var(--on-accent)]"
                             : "bg-[var(--panel-3)] text-[var(--ink-2)]"
@@ -1415,7 +1415,7 @@ function Workbench() {
                     <button
                       key={opt.v}
                       onClick={() => setFidelityLevel(opt.v)}
-                      className={`h-7 rounded-md text-[11px] font-medium ${
+                      className={`h-7 rounded-md text-xs font-medium ${
                         fidelityLevel === opt.v
                           ? "bg-[var(--accent)] text-[var(--on-accent)]"
                           : "bg-[var(--panel-3)] text-[var(--ink-2)]"
@@ -1454,7 +1454,7 @@ function Workbench() {
                   <button
                     onClick={handleAiRewrite}
                     disabled={rewriting}
-                    className="flex items-center gap-1 text-[11px] text-[var(--accent)] hover:underline"
+                    className="flex items-center gap-1 text-xs text-[var(--accent)] hover:underline"
                   >
                     <Wand2 className="h-3 w-3" />
                     <span>{rewriting ? "生成中..." : "AI 帮写"}</span>
@@ -1464,13 +1464,13 @@ function Workbench() {
                   value={posterTitle}
                   onChange={(e) => setPosterTitle(e.target.value)}
                   placeholder="主标题（例如：焕新 618 旗舰直降）"
-                  className="h-8 w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs text-[var(--ink-1)] outline-none focus:border-[var(--accent)]"
+                  className="h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs text-[var(--ink-1)] outline-none focus:border-[var(--accent)]"
                 />
                 <input
                   value={posterSelling}
                   onChange={(e) => setPosterSelling(e.target.value)}
                   placeholder="核心卖点副标题"
-                  className="h-8 w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs text-[var(--ink-1)] outline-none focus:border-[var(--accent)]"
+                  className="h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs text-[var(--ink-1)] outline-none focus:border-[var(--accent)]"
                 />
               </div>
             )}
@@ -1595,7 +1595,7 @@ function Workbench() {
                         ? "支持变量语法：耳机在 {灰岩台面|深胡桃木桌} 上"
                         : "描述画面主体、光影、材质或修改要求"
                   }
-                  className="w-full resize-none rounded-lg border border-[var(--border)] bg-[var(--panel-2)] p-3 text-xs text-[var(--ink-1)] placeholder-[var(--ink-3)] outline-none focus:border-[var(--accent)]"
+                  className="w-full resize-y rounded-lg border border-[var(--border)] bg-[var(--panel-2)] p-3 text-base text-[var(--ink-1)] placeholder-[var(--ink-3)] outline-none focus:border-[var(--accent)]"
                 />
               </div>
             )}
@@ -1618,7 +1618,7 @@ function Workbench() {
                       <button
                         key={m}
                         onClick={() => setVideoMotion(m)}
-                        className={`h-7 rounded-md px-2.5 text-[11px] ${
+                        className={`h-7 rounded-md px-2.5 text-xs ${
                           videoMotion === m
                             ? "bg-[var(--accent)] font-medium text-[var(--on-accent)]"
                             : "bg-[var(--panel-2)] text-[var(--ink-2)] hover:text-[var(--ink-1)]"
@@ -1722,7 +1722,7 @@ function Workbench() {
                 <label className="flex cursor-pointer items-center justify-between rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-3 py-2.5">
                   <div>
                     <div className="text-xs font-medium text-[var(--ink-1)]">批量模式</div>
-                    <div className="text-[11px] text-[var(--ink-3)]">
+                    <div className="text-meta text-[var(--ink-3)]">
                       支持 {"{变体A|变体B}"} 提示词变量并发出图
                     </div>
                   </div>
@@ -1739,7 +1739,7 @@ function Workbench() {
                 <button
                   type="button"
                   onClick={() => setPortraitAuthorized(!portraitAuthorized)}
-                  className={`flex w-full items-start gap-2 rounded-lg border p-2.5 text-left text-[11px] transition-colors ${
+                  className={`flex w-full items-start gap-2 rounded-lg border p-2.5 text-left text-meta transition-colors ${
                     portraitAuthorized
                       ? "border-[var(--up)]/30 bg-[var(--up)]/10 text-[var(--up)]"
                       : "border-[var(--border)] bg-[var(--panel-2)] text-[var(--ink-3)]"
@@ -1752,9 +1752,9 @@ function Workbench() {
             </div>
           </div>
 
-          <div className="space-y-2 border-t border-[var(--border)] bg-[var(--rail)] p-4">
+          <div className="space-y-2 border-t border-[var(--border)] bg-[var(--rail)] p-3 sm:p-4">
             {kit && plan.remaining.length > 0 && (
-              <p className="text-[11px] text-[var(--ink-2)]">
+              <p className="text-meta text-[var(--ink-2)]">
                 整组制作将逐张提交 {plan.remaining.length} 次，遇错停止。已受理的任务无法撤回。
               </p>
             )}
@@ -1784,7 +1784,7 @@ function Workbench() {
                   setResultNote("已手动停止本次渲染提交");
                 }}
                 title="停止本次生成"
-                className={`flex h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-xs font-medium transition-colors ${
+                className={`flex min-h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border px-2 text-xs font-medium transition-colors ${
                   running
                     ? "border-[var(--down)]/45 bg-[var(--down-soft)] text-[var(--down)] hover:bg-[var(--down)]/20"
                     : "border-[var(--border)] bg-[var(--panel-2)] text-[var(--ink-3)] opacity-40 cursor-not-allowed"
@@ -1796,7 +1796,7 @@ function Workbench() {
               <button
                 disabled={running || (kit&&(!refImage||!plan.remaining.length||!!(skuId&&!product))) || (needsPortraitConsent && !portraitAuthorized)}
                 onClick={handleGenerate}
-                className="lf-btn-primary flex h-10 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-lg text-xs"
+                className="lf-btn-primary flex min-h-10 flex-1 flex-wrap items-center justify-center gap-x-2 rounded-lg px-2 py-1 text-sm"
               >
                 {running && <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} />}
                 <span>
@@ -1808,14 +1808,14 @@ function Workbench() {
                         ? "制作 " + plan.remaining.length + " 张"
                         : "立即生成"}
                 </span>
-                {!selectedRecipe && <span className="font-mono text-[11px] opacity-75 tabular-nums">
+                {!selectedRecipe && <span className="text-xs tabular-nums">
                   · 预估 {estimatedTotalCredits}
                   {batchEnabled && expandedPreviewCount > 1 ? ` (${expandedPreviewCount} 组)` : ""}
                 </span>}
               </button>
             </div>
             {needsPortraitConsent && !portraitAuthorized && (
-              <div className="text-center text-[11px] text-[var(--warn)]">
+              <div className="text-center text-meta text-[var(--warn)]">
                 请先勾选上方「肖像与声音使用授权」后再发起生成
               </div>
             )}
@@ -2013,7 +2013,7 @@ function Workbench() {
             <div className="w-full max-w-lg text-center">
               <figure className="relative mb-5 overflow-hidden rounded-xl border border-[var(--border)]">
                 <StudioImage image={app.cover} sizes="(min-width: 768px) 510px, 92vw" eager className="aspect-[2/1] w-full object-cover" />
-                <figcaption className="absolute bottom-2 left-2 rounded bg-black/65 px-2 py-0.5 text-[11px] text-white">应用示例</figcaption>
+                <figcaption className="absolute bottom-2 left-2 rounded bg-black/65 px-2 py-0.5 text-meta text-white">应用示例</figcaption>
                 {exampleRecipe && <button className="absolute bottom-2 right-2 rounded-md bg-black/75 px-3 py-1.5 text-xs text-white" onClick={() => { setRefImage(studioImageUrl(exampleRecipe.cover)); setChosenTemplate(exampleRecipe); setRemakeOpen(true); }}>用此示例做同款</button>}
               </figure>
               <h2 className="text-lg font-medium text-[var(--ink-1)]">{app.name}</h2>
@@ -2034,19 +2034,19 @@ function Workbench() {
         </section>
 
         {/* Right History Rail */}
-        <aside className="flex w-full shrink-0 flex-col border-t border-[var(--border)] bg-[var(--bg)] lg:w-[264px] lg:border-l lg:border-t-0">
+        <aside className="flex w-full shrink-0 flex-col border-t border-[var(--border)] bg-[var(--bg)] lg:w-[15rem] xl:w-[17rem] lg:border-l lg:border-t-0">
           <div className="border-b border-[var(--border)] px-4 py-3.5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-[var(--ink-1)]">任务记录</span>
               <button
                 onClick={handleResetTask}
-                className="flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--panel-2)] px-2 py-1 text-[11px] text-[var(--ink-1)] hover:bg-[var(--panel-3)]"
+                className="flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--panel-2)] px-2 py-1 text-xs text-[var(--ink-1)] hover:bg-[var(--panel-3)]"
               >
                 <Plus className="h-3 w-3" />
                 <span>新建任务</span>
               </button>
             </div>
-            <p className="mt-1 flex items-center gap-1 text-[11px] text-[var(--ink-3)]">
+            <p className="mt-1 flex items-center gap-1 text-meta text-[var(--ink-3)]">
               <Info className="h-3 w-3 shrink-0" /> {taskRetentionNote}
             </p>
           </div>
@@ -2070,7 +2070,7 @@ function Workbench() {
                   )}
                   <div className="p-2.5">
                     <div className="line-clamp-1 text-xs text-[var(--ink-1)]">{t.prompt}</div>
-                    <div className="mt-1 font-mono text-[11px] text-[var(--ink-3)] tabular-nums">
+                    <div className="mt-1 font-mono text-meta text-[var(--ink-3)] tabular-nums">
                       {new Date(t.createdAt).toLocaleTimeString()} · {t.providerLabel || t.providerMode}
                     </div>
                   </div>

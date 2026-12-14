@@ -19,7 +19,7 @@ export default function AppsMarketPage() {
   const imageApps = AI_APPS.filter((a) => a.category === "影像处理");
 
   const renderGrid = (items: typeof AI_APPS) => (
-    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+    <div className="lf-catalog">
       {items.map((app) => (
         <Link
           key={app.slug}
@@ -31,15 +31,15 @@ export default function AppsMarketPage() {
           </div>
           <div className="flex-1">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <h3 className="text-sm font-medium text-[var(--ink-1)]">{app.name}</h3>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-base font-semibold text-[var(--ink-1)]">{app.name}</h3>
                 {app.badge && (
-                  <span className="rounded bg-[var(--accent)]/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-[var(--accent)]">
+                  <span className="rounded bg-[var(--accent)]/15 px-1.5 py-0.5 font-mono text-meta font-medium text-[var(--accent)]">
                     {app.badge}
                   </span>
                 )}
               </div>
-              <span className="font-mono text-[11px] text-[var(--ink-3)] tabular-nums">
+              <span className="shrink-0 text-meta tabular-nums text-[var(--ink-3)]">
                 {app.estimatedCredits} 额度
               </span>
             </div>
@@ -60,12 +60,12 @@ export default function AppsMarketPage() {
 
   return (
     <AppShell>
-      <div className="mx-auto max-w-[1360px] space-y-8 px-6 py-8 lg:px-8">
+      <div className="mx-auto max-w-[1360px] space-y-8 px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
         <div>
-          <h1 className="text-[28px] font-medium leading-[1.2] tracking-[-0.015em] text-[var(--ink-1)]">
+          <h1 className="text-2xl font-semibold sm:text-page text-[var(--ink-1)]">
             让视觉创意变得更简单
           </h1>
-          <p className="mt-1.5 text-sm text-[var(--ink-2)]">
+          <p className="mt-2 text-base text-[var(--ink-2)]">
             汇集商品、视频、穿戴与影像处理类 {AI_APPS.length} 个垂直 AI 应用，统一接入你的可灵、即梦、Fal.ai 或 ComfyUI 通道
           </p>
           <div className="mt-5 flex flex-wrap gap-1.5">
@@ -73,7 +73,7 @@ export default function AppsMarketPage() {
               <button
                 key={t}
                 onClick={() => setActiveTab(t)}
-                className={`h-8 rounded-lg px-3.5 text-xs transition-colors duration-150 ${
+                className={`min-h-10 rounded-lg px-3.5 text-xs transition-colors duration-150 ${
                   activeTab === t
                     ? "bg-[var(--panel-3)] font-medium text-[var(--ink-1)]"
                     : "text-[var(--ink-3)] hover:bg-[var(--panel-2)] hover:text-[var(--ink-1)]"
@@ -87,7 +87,7 @@ export default function AppsMarketPage() {
 
         {activeTab === "热门推荐" && (
           <section className="space-y-4">
-            <h2 className="text-sm font-medium text-[var(--ink-2)]">热门推荐</h2>
+            <h2 className="text-xl font-semibold">热门推荐</h2>
             {renderGrid(featuredApps)}
           </section>
         )}

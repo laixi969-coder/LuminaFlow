@@ -29,6 +29,7 @@ import {
   ChevronDown,
   Copy,
   Download,
+  Edit3,
   Flame,
   FolderOpen,
   Grid,
@@ -230,7 +231,9 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
   }, [projectId, setProjectGraph]);
 
   // AI Assistant State
-  const [aiOpen, setAiOpen] = useState(true);
+  const [aiOpen, setAiOpen] = useState(
+    () => typeof window !== "undefined" && window.matchMedia("(min-width: 64rem)").matches,
+  );
   const [aiTab, setAiTab] = useState<"chat" | "sessions" | "skills">("chat");
   const [drawerWidth, setDrawerWidth] = useState(372);
   const [chatInput, setChatInput] = useState("");
@@ -938,7 +941,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
     draggingRef.current = true;
     const onMove = (ev: MouseEvent) => {
       if (!draggingRef.current) return;
-      const nextW = Math.min(Math.max(window.innerWidth - ev.clientX, 320), 600);
+      const nextW = Math.min(Math.max(window.innerWidth - ev.clientX, 352), 600, window.innerWidth - 640);
       setDrawerWidth(nextW);
     };
     const onUp = () => {
@@ -969,9 +972,9 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
   const snapshots = project.historySnapshots || [];
 
   return (
-    <div className="relative flex h-screen w-screen overflow-hidden bg-[var(--page)] text-[var(--ink-1)]">
+    <div className="relative flex h-dvh w-full overflow-hidden bg-[var(--page)] text-[var(--ink-1)]">
       {/* Canvas Viewport */}
-      <div className="relative flex flex-1 flex-col overflow-hidden">
+      <div className="lf-canvas relative flex min-w-0 flex-1 flex-col overflow-hidden">
         <div className="relative flex-1">
           <ReactFlow
             deleteKeyCode={works||showFiles||showReview||artNodeId?null:"Backspace"}
@@ -992,19 +995,20 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
               }
             }}
             fitView
-            fitViewOptions={{ padding: 0.45 }}
+            fitViewOptions={{ padding: 0.2, maxZoom: 1 }}
           >
             <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="#26262a" />
             {showMinimap && <MiniMap nodeColor="#e5a03b" maskColor="rgba(0,0,0,0.65)" />}
           </ReactFlow>
 
           {/* Top Floating Bar */}
-          <div className="pointer-events-none absolute left-4 right-4 top-4 z-20 flex items-center justify-between gap-3">
+          <div className="lf-canvas-top pointer-events-none absolute inset-x-3 top-3 z-30 flex items-center justify-between gap-2">
             {/* Top Left: Project Switcher Menu + Editable Title */}
-            <div className="pointer-events-auto relative flex h-10 items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--bg)]/95 px-2.5 backdrop-blur">
+            <div className="lf-project-bar pointer-events-auto relative flex min-h-12 min-w-0 items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-2">
               <button
                 onClick={() => setProjectMenuOpen(!projectMenuOpen)}
                 title="打开项目菜单"
+                aria-expanded={projectMenuOpen}
                 className="flex h-7 items-center gap-1 rounded-lg px-1.5 text-[var(--ink-3)] transition-colors hover:bg-[var(--panel-3)] hover:text-[var(--ink-1)]"
               >
                 <Menu className="h-4 w-4" strokeWidth={1.5} />
@@ -1026,7 +1030,8 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                       setEditingTitle(false);
                     }
                   }}
-                  className="h-7 w-44 rounded border border-[var(--accent)] bg-[var(--panel-2)] px-2 text-xs text-[var(--ink-1)] outline-none"
+                  aria-label="项目名称"
+                  className="h-8 w-44 min-w-0 rounded border border-[var(--accent)] bg-[var(--panel-2)] px-2 text-xs text-[var(--ink-1)] outline-none"
                 />
               ) : (
                 <button
@@ -1034,25 +1039,31 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                     setTitleDraft(project.name);
                     setEditingTitle(true);
                   }}
-                  title="双击可编辑项目名称"
-                  className="max-w-[180px] truncate text-xs font-medium text-[var(--ink-1)] hover:text-white"
+                  title={project.name + " · 双击可编辑项目名称"}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === "F2") {
+                      setTitleDraft(project.name);
+                      setEditingTitle(true);
+                    }
+                  }}
+                  className="min-w-0 max-w-48 flex-1 truncate text-left text-sm font-medium text-[var(--ink-1)] hover:text-white"
                 >
                   {project.name}
                 </button>
               )}
-              <button className="studio-secondary shrink-0" onClick={() => setWorks(true)}>
+              <button className="studio-secondary shrink-0 whitespace-nowrap" onClick={() => setWorks(true)}>
                 <LayoutGrid size={14} />
                 作品 · {canvasGeneratedAssets.length}
               </button>
               <span
                 suppressHydrationWarning
-                className="hidden font-mono text-[11px] text-[var(--ink-3)] tabular-nums md:inline"
+                className="lf-save-time whitespace-nowrap text-meta text-[var(--ink-3)] tabular-nums"
               >
                 {project.updatedAt.slice(11, 16)} 已本地保存
               </span>
 
               {projectMenuOpen && (
-                <div className="absolute left-0 top-12 z-40 w-64 rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] p-1.5 shadow-2xl">
+                <div className="absolute left-0 top-full z-40 mt-1 max-h-[75dvh] w-64 overflow-y-auto rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] p-1.5 shadow-2xl">
                   <Link
                     href="/"
                     className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs text-[var(--ink-1)] hover:bg-[var(--panel-3)]"
@@ -1060,6 +1071,17 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                     <ArrowLeft className="h-3.5 w-3.5 text-[var(--ink-3)]" />
                     <span>返回主页</span>
                   </Link>
+                  <button
+                    onClick={() => {
+                      setProjectMenuOpen(false);
+                      setTitleDraft(project.name);
+                      setEditingTitle(true);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-[var(--panel-3)]"
+                  >
+                    <Edit3 size={15} />
+                    重命名画布
+                  </button>
                   <button
                     onClick={() => {
                       const p = createProject();
@@ -1107,7 +1129,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                     <span>导入画布 JSON</span>
                   </button>
                   <div className="my-1.5 border-t border-[var(--border)]" />
-                  <div className="px-2.5 py-1 text-[10px] text-[var(--ink-3)]">切换最近画布</div>
+                  <div className="px-2.5 py-1 text-meta text-[var(--ink-3)]">切换最近画布</div>
                   <div className="max-h-40 space-y-0.5 overflow-y-auto">
                     {activeProjects.slice(0, 6).map((p) => (
                       <Link
@@ -1130,9 +1152,9 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
             </div>
 
             {/* Top Right: Collaborators + Share + Save Workflow + Notif + Credits + AI */}
-            <div className="pointer-events-auto relative flex h-10 items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--bg)]/95 px-2 backdrop-blur">
+            <div className="lf-canvas-actions pointer-events-auto relative flex min-h-12 shrink-0 items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-1.5">
               {savedNotice && (
-                <span className="flex items-center gap-1 px-2 text-xs text-[var(--up)]">
+                <span role="status" className="absolute right-0 top-full mt-2 flex w-max max-w-full items-center gap-1 rounded-lg bg-[var(--bg)] px-3 py-2 text-xs text-[var(--up)]">
                   <Check className="h-3.5 w-3.5" strokeWidth={1.5} /> {savedNotice}
                 </span>
               )}
@@ -1160,6 +1182,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
               <button className="studio-secondary" title="画布检查与修改意见" onClick={() => setShowReview(true)}><ClipboardCheck size={14}/><span className="hidden xl:inline">画布检查</span></button>
               <button className="studio-secondary" title="项目交付文件" onClick={()=>setShowFiles(true)}><Download size={14}/><span className="hidden md:inline">交付文件</span></button>
               <button
+                title="存为工作流"
                 onClick={handleSaveAsWorkflow}
                 className="flex h-7 items-center gap-1.5 rounded-lg px-2 text-xs text-[var(--ink-2)] hover:bg-[var(--panel-3)] hover:text-[var(--ink-1)]"
               >
@@ -1177,33 +1200,36 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                 )}
               </button>
               <button
+                title="API 配置"
                 onClick={() => setApiModalOpen(true)}
                 className="flex h-7 items-center gap-1 rounded-lg px-2 text-xs text-[var(--ink-2)] hover:bg-[var(--panel-3)] hover:text-[var(--ink-1)]"
               >
                 <Settings2 className="h-3.5 w-3.5 text-[var(--ink-3)]" strokeWidth={1.5} />
-                <span>API</span>
+                <span className="lf-api-name">API</span>
               </button>
               <button
                 onClick={() => setDashboardModalOpen(true)}
+                aria-label={`算力明细，余额 ${credits}`}
                 title="算力明细"
                 className="flex h-7 items-center gap-1 rounded-lg px-2 font-mono text-xs text-[var(--ink-2)] tabular-nums hover:bg-[var(--panel-3)] hover:text-[var(--ink-1)]"
               >
                 <Flame className="h-3.5 w-3.5 text-[var(--accent)]" />
-                <span>{credits}</span>
+                <span className="lf-canvas-credits max-w-14 truncate">{credits}</span>
               </button>
               {!aiOpen && (
                 <button
+                  title="打开 AI 助手"
                   onClick={() => setAiOpen(true)}
                   className="flex h-7 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-2.5 text-xs font-medium text-[var(--on-accent)] hover:bg-white"
                 >
                   <Bot className="h-3.5 w-3.5" strokeWidth={1.5} />
-                  <span>AI 助手</span>
+                  <span className="lf-chat-name">AI 助手</span>
                 </button>
               )}
 
               {/* Collaborators Popover */}
               {collabOpen && activeTeam && (
-                <div className="absolute right-20 top-12 z-40 w-60 rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] p-3 shadow-2xl">
+                <div className="absolute right-0 top-12 z-40 w-60 rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] p-3 shadow-2xl">
                   <div className="mb-2 text-xs font-medium text-[var(--ink-1)]">
                     团队画布协作成员 ({activeTeam.members.length})
                   </div>
@@ -1217,7 +1243,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                           <span className="h-1.5 w-1.5 rounded-full bg-[var(--up)]" />
                           {m.name}
                         </span>
-                        <span className="text-[10px] text-[var(--ink-3)]">{m.role}</span>
+                        <span className="text-meta text-[var(--ink-3)]">{m.role}</span>
                       </div>
                     ))}
                   </div>
@@ -1253,7 +1279,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
           </div>
 
           {/* Left Tool Rail */}
-          <div className="absolute left-4 top-1/2 z-20 flex -translate-y-1/2 flex-col gap-1 rounded-xl border border-[var(--border)] bg-[var(--bg)]/95 p-1.5 backdrop-blur">
+          <div className="lf-canvas-rail absolute left-3 top-1/2 z-20 flex -translate-y-1/2 flex-col gap-1 overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--bg)]/95 p-1.5 backdrop-blur">
             <button
               onClick={() => {
                 setLeftRailCollapsed(!leftRailCollapsed);
@@ -1316,7 +1342,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
 
           {/* Left Popover */}
           {leftPopover && (
-            <div className="absolute left-16 top-1/2 z-30 max-h-[72vh] w-72 -translate-y-1/2 overflow-y-auto rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] p-3 shadow-2xl">
+            <div className="absolute left-16 top-1/2 z-30 max-h-[65%] w-72 max-w-[calc(100%-4.5rem)] -translate-y-1/2 overflow-y-auto rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] p-3 shadow-2xl">
               <div className="mb-2 flex items-center justify-between px-1">
                 <span className="text-xs font-medium text-[var(--ink-1)]">
                   {leftPopover === "add"
@@ -1357,7 +1383,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                         <Icon className="h-4 w-4 shrink-0 text-[var(--ink-3)]" strokeWidth={1.5} />
                         <div>
                           <div className="text-xs font-medium text-[var(--ink-1)]">{meta.label}</div>
-                          <div className="text-[11px] text-[var(--ink-3)]">{meta.desc}</div>
+                          <div className="text-meta text-[var(--ink-3)]">{meta.desc}</div>
                         </div>
                       </button>
                     );
@@ -1394,7 +1420,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                           />
                           <div className="min-w-0 flex-1">
                             <div className="truncate text-xs text-[var(--ink-1)]">{asset.name}</div>
-                            <div className="text-[11px] text-[var(--ink-3)]">点击插入节点</div>
+                            <div className="text-meta text-[var(--ink-3)]">点击插入节点</div>
                           </div>
                         </button>
                       ))
@@ -1434,7 +1460,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                       className="w-full rounded-lg border border-[var(--border)] bg-[var(--panel-2)] p-3 text-left transition-colors hover:border-[var(--border-strong)]"
                     >
                       <div className="text-xs font-medium text-[var(--ink-1)]">{wf.name}</div>
-                      <div className="mt-1 line-clamp-2 text-[11px] text-[var(--ink-3)]">
+                      <div className="mt-1 line-clamp-2 text-meta text-[var(--ink-3)]">
                         {wf.description}
                       </div>
                     </button>
@@ -1452,11 +1478,11 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                       <div className="font-medium text-[var(--ink-1)]">
                         {bk.fixedModelName || "未绑定专属模特"}
                       </div>
-                      <div className="mt-1 text-[11px] text-[var(--ink-3)]">{bk.name}</div>
+                      <div className="mt-1 text-meta text-[var(--ink-3)]">{bk.name}</div>
                       <div className="mt-2 flex items-center justify-between">
                         <Link
                           href="/apps/character"
-                          className="text-[11px] text-[var(--accent)] hover:underline"
+                          className="text-xs text-[var(--accent)] hover:underline"
                         >
                           前往专属模特工具
                         </Link>
@@ -1472,7 +1498,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                               });
                               setLeftPopover(null);
                             }}
-                            className="text-[11px] text-[var(--ink-1)] hover:underline"
+                            className="text-xs text-[var(--ink-1)] hover:underline"
                           >
                             插入画布
                           </button>
@@ -1515,7 +1541,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                   </button>
                   <div className="space-y-1.5">
                     {snapshots.length === 0 ? (
-                      <div className="py-4 text-center text-[11px] text-[var(--ink-3)]">
+                      <div className="py-4 text-center text-meta text-[var(--ink-3)]">
                         暂无已保存版本快照
                       </div>
                     ) : (
@@ -1526,7 +1552,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                         >
                           <div>
                             <div className="text-[var(--ink-1)]">{snap.label}</div>
-                            <div className="font-mono text-[10px] text-[var(--ink-3)] tabular-nums">
+                            <div className="font-mono text-meta text-[var(--ink-3)] tabular-nums">
                               {new Date(snap.createdAt).toLocaleTimeString()}
                             </div>
                           </div>
@@ -1536,7 +1562,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                               restoreCanvasSnapshot(projectId, snap.id);
                               flashNotice("已回滚至所选快照");
                             }}
-                            className="text-[11px] text-[var(--accent)] hover:underline"
+                            className="text-xs text-[var(--accent)] hover:underline"
                           >
                             恢复
                           </button>
@@ -1607,7 +1633,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
           )}
 
           {/* Bottom Viewport Bar */}
-          <div className="absolute bottom-4 left-1/2 z-20 flex max-w-[96%] h-10 -translate-x-1/2 items-center gap-1 overflow-x-auto whitespace-nowrap rounded-xl border border-[var(--border)] bg-[var(--bg)]/95 px-2.5 backdrop-blur">
+          <div className="lf-canvas-tools absolute bottom-3 left-1/2 z-20 flex min-h-12 w-max max-w-[96%] -translate-x-1/2 items-center gap-1 overflow-x-auto whitespace-nowrap rounded-xl border border-[var(--border)] bg-[var(--bg)] px-2">
             <button
               onClick={() => setShowShortcuts(!showShortcuts)}
               title="查看快捷键"
@@ -1642,6 +1668,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
               <MapIcon className="h-4 w-4" strokeWidth={1.5} />
             </button>
             <button
+              title="整理版面"
               onClick={handleAutoLayout}
               className="flex h-7 items-center gap-1.5 rounded-lg px-2 text-xs text-[var(--ink-2)] hover:bg-[var(--panel-3)] hover:text-[var(--ink-1)]"
             >
@@ -1658,9 +1685,10 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
               <Grid className="h-4 w-4" strokeWidth={1.5} />
             </button>
             <div className="h-4 w-px bg-white/[0.08]" />
-            <div className="flex items-center gap-1.5 px-1">
+            <div className="lf-zoom flex items-center gap-1.5 px-1">
               <input
                 type="range"
+                aria-label="画布缩放"
                 min={20}
                 max={180}
                 value={zoomPercent}
@@ -1671,9 +1699,13 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                 }}
                 className="w-20 accent-[var(--accent)]"
               />
-              <span className="w-9 text-right font-mono text-[11px] text-[var(--ink-3)] tabular-nums">
+              <button
+                className="min-h-9 w-12 rounded-md text-center text-xs tabular-nums text-[var(--ink-2)] hover:bg-[var(--panel-3)]"
+                title="恢复到 100% 查看原始字号"
+                onClick={() => zoomTo(1, { duration: 150 })}
+              >
                 {zoomPercent}%
-              </span>
+              </button>
             </div>
             <div className="h-4 w-px bg-white/[0.08]" />
             <button
@@ -1700,14 +1732,15 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                 }
                 await runSequence(order);
               }}
-              className="flex h-7 items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 text-xs font-medium text-[var(--on-accent)] hover:bg-white"
+              className="lf-run flex h-7 items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 text-xs font-medium text-[var(--on-accent)] hover:bg-white"
             >
               <Play className="h-3 w-3" strokeWidth={1.75} />
               <span>全流运行</span>
             </button>
             {!project.nodes.some(n => n.data.remake) && (
-              <button className="studio-secondary shrink-0" title="运行受影响节点" onClick={() => reviewAffected(false)}>
-                运行受影响节点
+              <button className="lf-run studio-secondary shrink-0" aria-label="运行受影响节点" title="运行受影响节点" onClick={() => reviewAffected(false)}>
+                <span className="lf-run-long">运行受影响节点</span>
+                <span className="lf-run-short">运行变更</span>
               </button>
             )}
           </div>
@@ -1739,7 +1772,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
 
           {/* Shortcuts Popover */}
           {showShortcuts && (
-            <div className="absolute bottom-16 left-1/2 z-30 w-72 -translate-x-1/2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] p-4 text-xs shadow-2xl">
+            <div className="lf-shortcuts absolute bottom-16 left-1/2 z-30 w-72 -translate-x-1/2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] p-4 text-xs shadow-2xl">
               <div className="mb-2.5 flex items-center justify-between font-medium text-[var(--ink-1)]">
                 <span>画布快捷键</span>
                 <button onClick={() => setShowShortcuts(false)}>
@@ -1804,7 +1837,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                         className="h-full w-full object-cover"
                       />
                     )}
-                    <div className="absolute inset-x-0 bottom-0 truncate bg-black/70 px-1.5 py-0.5 text-[10px] text-white">
+                    <div className="absolute inset-x-0 bottom-0 truncate bg-black/70 px-1.5 py-0.5 text-meta text-white">
                       {node.data.label}
                     </div>
                   </button>
@@ -1821,10 +1854,19 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
           <div
             onMouseDown={startResize}
             title="拖拽调整面板宽度"
-            className="w-1 shrink-0 cursor-col-resize bg-white/[0.06] transition-colors hover:bg-[var(--accent)]"
+            className="hidden w-1 shrink-0 cursor-col-resize lg:block bg-white/[0.06] transition-colors hover:bg-[var(--accent)]"
           />
-          <aside style={{ width: drawerWidth }} className="flex shrink-0 flex-col bg-[var(--bg)]">
-            <div className="flex h-12 items-center justify-between border-b border-[var(--border)] px-3">
+          <button
+            aria-label="关闭画布助手遮罩"
+            className="absolute inset-0 z-30 bg-black/60 lg:hidden"
+            onClick={() => setAiOpen(false)}
+          />
+          <aside
+            aria-label="画布助手"
+            style={{ width: drawerWidth }}
+            className="lf-agent-panel absolute inset-y-0 right-0 z-30 flex max-w-full shrink-0 flex-col bg-[var(--bg)] lg:static lg:z-auto"
+          >
+            <div className="flex min-h-14 shrink-0 items-center justify-between border-b border-[var(--border)] px-2">
               <div className="flex items-center gap-1">
                 <button
                   onClick={() => setAiTab("chat")}
@@ -1911,7 +1953,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                         className="min-w-0 flex-1 text-left"
                       >
                         <div className="truncate font-medium text-[var(--ink-1)]">{cs.title}</div>
-                        <div className="mt-0.5 font-mono text-[10px] text-[var(--ink-3)] tabular-nums">
+                        <div className="mt-0.5 font-mono text-meta text-[var(--ink-3)] tabular-nums">
                           {cs.messages.length} 条消息 ·{" "}
                           {new Date(cs.updatedAt).toLocaleTimeString()}
                         </div>
@@ -1956,7 +1998,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                     >
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-medium text-[var(--ink-1)]">{sk.name}</span>
-                        <span className="font-mono text-[11px] text-[var(--ink-3)] tabular-nums">
+                        <span className="font-mono text-meta text-[var(--ink-3)] tabular-nums">
                           {sk.usageCount} 次
                         </span>
                       </div>
@@ -1971,8 +2013,8 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                   {project.messages.length === 0 ? (
                     <div className="space-y-4 py-4">
                       <div>
-                        <h3 className="text-sm font-medium text-[var(--ink-1)]">今天一起创作点什么？</h3>
-                        <p className="mt-1 text-xs leading-relaxed text-[var(--ink-3)]">
+                        <h3 className="text-lg font-semibold text-[var(--ink-1)]">今天一起创作点什么？</h3>
+                        <p className="mt-2 text-base text-[var(--ink-2)]">
                           我可以在这块画布上建节点、写文案、连线并发起生成。输入{" "}
                           <span className="lf-kbd">@</span> 引用画布上的节点，输入{" "}
                           <span className="lf-kbd">/</span> 调用技能。
@@ -1998,14 +2040,14 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                     project.messages.map((msg) => (
                       <div
                         key={msg.id}
-                        className={`rounded-xl p-3 text-xs leading-relaxed ${
+                        className={`rounded-xl p-3 text-base leading-relaxed ${
                           msg.role === "user"
                             ? "ml-6 border border-[var(--border)] bg-[var(--panel-2)] text-[var(--ink-1)]"
                             : "mr-2 border border-[var(--border)] bg-[var(--bg)] text-[var(--ink-2)]"
                         }`}
                       >
                         {msg.role === "assistant" && (
-                          <div className="mb-1.5 flex items-center justify-between text-[10px] text-[var(--ink-3)]">
+                          <div className="mb-1.5 flex items-center justify-between text-meta text-[var(--ink-3)]">
                             <span className="flex items-center gap-1.5">
                               <span
                                 className={`h-1.5 w-1.5 rounded-full ${
@@ -2031,7 +2073,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                             {msg.appliedActions.map((act, i) => (
                               <div
                                 key={i}
-                                className="flex items-center gap-1.5 font-mono text-[11px] text-[var(--ink-1)]"
+                                className="flex items-center gap-1.5 font-mono text-meta text-[var(--ink-1)]"
                               >
                                 <span className="h-1.5 w-1.5 rounded-full bg-[var(--auto)]" />
                                 <span>已创建节点 · {act}</span>
@@ -2041,7 +2083,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                         )}
                         {msg.pendingConfirmation && (
                           <div className="mt-3 space-y-2 rounded-xl border border-[var(--needs)]/40 bg-[var(--needs-soft)] p-3">
-                            <div className="flex items-center justify-between text-[11px]">
+                            <div className="flex items-center justify-between text-meta">
                               <span className="font-semibold text-[var(--needs)]">
                                 待批准 · 消耗算力操作
                               </span>
@@ -2049,7 +2091,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                                 预估 {msg.pendingConfirmation.estimatedCredits} 额度
                               </span>
                             </div>
-                            <div className="space-y-1 text-[11px] text-[var(--ink-2)]">
+                            <div className="space-y-1 text-meta text-[var(--ink-2)]">
                               <div>
                                 <span className="text-[var(--ink-3)]">要做什么：</span>
                                 触发 {msg.pendingConfirmation.targetNodeIds.length} 个媒体生成节点
@@ -2091,7 +2133,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                           </div>
                         )}
                         {msg.role === "assistant" && (
-                          <div className="mt-2 border-t border-[var(--border)] pt-1.5 font-mono text-[10px] text-[var(--ink-3)] tabular-nums">
+                          <div className="mt-2 border-t border-[var(--border)] pt-1.5 font-mono text-meta text-[var(--ink-3)] tabular-nums">
                             {msg.appliedActions?.length || 0} 步编排 ·{" "}
                             {apiConfig.llmApiKey ? apiConfig.llmModel : "Local Demo"}
                           </div>
@@ -2105,7 +2147,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                         <span className="lf-live-dot h-2 w-2 rounded-full bg-[var(--accent)]" />
                         <span>Agent 正在规划节点与连线...</span>
                       </span>
-                      <span className="font-mono text-[11px] text-[var(--accent)] tabular-nums">
+                      <span className="font-mono text-meta text-[var(--accent)] tabular-nums">
                         {aiRunElapsed.toFixed(1)}s
                       </span>
                     </div>
@@ -2115,7 +2157,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                 <div className="relative border-t border-[var(--border)] bg-[var(--rail)] p-3">
                   {mentionOpen && project.nodes.length > 0 && (
                     <div className="absolute bottom-28 left-3 right-3 z-30 max-h-40 overflow-y-auto rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] p-1.5 shadow-[var(--shadow-lg)]">
-                      <div className="px-2 py-1 text-[11px] text-[var(--ink-3)]">引用画布节点</div>
+                      <div className="px-2 py-1 text-meta text-[var(--ink-3)]">引用画布节点</div>
                       {project.nodes.map((n) => (
                         <button
                           key={n.id}
@@ -2126,7 +2168,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                           className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs text-[var(--ink-1)] hover:bg-[var(--panel-2)]"
                         >
                           <span>{n.data.label}</span>
-                          <span className="text-[11px] text-[var(--ink-3)]">
+                          <span className="text-meta text-[var(--ink-3)]">
                             {NODE_META[n.data.nodeType]?.label}
                           </span>
                         </button>
@@ -2136,7 +2178,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
 
                   {slashChatOpen && (
                     <div className="absolute bottom-28 left-3 right-3 z-30 max-h-44 overflow-y-auto rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] p-1.5 shadow-[var(--shadow-lg)]">
-                      <div className="px-2 py-1 text-[11px] text-[var(--ink-3)]">调用专业技能</div>
+                      <div className="px-2 py-1 text-meta text-[var(--ink-3)]">调用专业技能</div>
                       {searchSkills(allSkills, slashQuery(chatInput) || "").slice(0, 18).map((sk) => (
                         <button
                           key={sk.id}
@@ -2150,7 +2192,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                           <span className="font-medium text-[var(--ink-1)]">
                             <span className="text-[var(--accent)]">/</span> {sk.name}
                           </span>
-                          <span className="line-clamp-1 text-[11px] text-[var(--ink-3)]">
+                          <span className="line-clamp-1 text-meta text-[var(--ink-3)]">
                             {sk.description}
                           </span>
                         </button>
@@ -2181,12 +2223,14 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                         handleSendAgent();
                       }
                     }}
+                    aria-label="画布助手指令"
                     placeholder="告诉我您想在画布上做什么…（输入 @ 引用节点，/ 调用技能）"
-                    className="w-full resize-none rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5 text-xs text-[var(--ink-1)] placeholder-[var(--ink-3)] outline-none focus:border-[var(--accent)]"
+                    className="w-full resize-none rounded-lg border border-[var(--border)] bg-[var(--page)] p-3 text-base text-[var(--ink-1)] placeholder-[var(--ink-3)] outline-none focus:border-[var(--accent)]"
                   />
 
-                  <div className="mt-2 flex items-center justify-between gap-2">
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
                     <button
+                      aria-pressed={manualConfirm}
                       onClick={() => setManualConfirm(!manualConfirm)}
                       className={`flex items-center gap-1.5 whitespace-nowrap text-xs ${
                         manualConfirm ? "text-[var(--auto)]" : "text-[var(--ink-3)]"

@@ -14,7 +14,6 @@ import {
   LayoutGrid,
   List,
   Package,
-  Palette,
   Plus,
   Puzzle,
   RotateCcw,
@@ -164,6 +163,15 @@ function WorkspaceContent() {
   const deletedAssets = assets.filter((a) => a.deleted);
   const totalDeleted = deletedProjects.length + deletedProducts.length + deletedAssets.length;
 
+  const summaries: Partial<Record<WorkspaceTab, { count: number; detail: string }>> = {
+    products: { count: products.length - deletedProducts.length, detail: "SPU / SKU 卖点库" },
+    projects: {
+      count: activeProjects.length,
+      detail: activeProjects.reduce((sum, p) => sum + p.nodes.length, 0) + " 个工作流节点",
+    },
+    assets: { count: assets.length - deletedAssets.length, detail: "成图 / 视频 / 专属模特" },
+    "brand-kits": { count: brandKits.length, detail: activeBrandKitId ? "当前已启用规范" : "未锁定默认规范" },
+  };
   const openCreateProduct = () => {
     setEditingProdId(null);
     setProdName("");
@@ -314,23 +322,23 @@ function WorkspaceContent() {
 
   return (
     <AppShell>
-      <div className="mx-auto max-w-[1360px] space-y-6 px-6 py-8 lg:px-8">
+      <div className="mx-auto max-w-[1360px] space-y-5 px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
         {/* Team Header Bar */}
-        <div className="lf-surface flex flex-wrap items-center justify-between gap-4 rounded-2xl p-5">
-          <div className="flex items-center gap-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex min-w-0 items-center gap-3.5">
             <div
-              className="flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--accent)]/30 bg-[var(--accent-soft)] text-sm font-semibold text-[var(--accent)]"
+              className="hidden size-12 shrink-0 items-center sm:flex justify-center rounded-xl border border-[var(--accent)]/30 bg-[var(--accent-soft)] text-sm font-semibold text-[var(--accent)]"
             >
               {activeTeam?.name.slice(0, 1) || "L"}
             </div>
             <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-lg font-medium text-[var(--ink-1)]">{activeTeam?.name}</h1>
-                <span className="rounded-md border border-[var(--border)] bg-[var(--panel-2)] px-2 py-0.5 text-[11px] text-[var(--ink-2)]">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-2xl font-semibold sm:text-page">{activeTeam?.name}</h1>
+                <span className="rounded-md border border-[var(--border)] bg-[var(--panel-2)] px-2 py-0.5 text-meta text-[var(--ink-2)]">
                   {activeTeam?.plan}
                 </span>
               </div>
-              <div className="mt-0.5 flex items-center gap-2 text-xs text-[var(--ink-3)]">
+              <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[var(--ink-2)]">
                 <span>负责人：{activeTeam?.ownerName}</span>
                 <span>·</span>
                 <span className="font-mono tabular-nums">
@@ -343,20 +351,20 @@ function WorkspaceContent() {
           <div className="relative flex items-center gap-2">
             <button
               onClick={() => setTeamSwitcherOpen(!teamSwitcherOpen)}
-              className="h-8 rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-3 text-xs text-[var(--ink-1)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--panel-3)]"
+              className="h-10 rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-3 text-xs text-[var(--ink-1)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--panel-3)]"
             >
               切换团队
             </button>
             <button
               onClick={() => setTeamManageOpen(true)}
-              className="flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-3 text-xs text-[var(--ink-1)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--panel-3)]"
+              className="flex h-10 items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-3 text-xs text-[var(--ink-1)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--panel-3)]"
             >
               <Users className="h-3.5 w-3.5 text-[var(--ink-3)]" />
               <span>团队管理</span>
             </button>
 
             {teamSwitcherOpen && (
-              <div className="absolute right-0 top-10 z-30 w-60 rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] p-1.5 shadow-[var(--shadow-lg)]">
+              <div className="absolute left-0 top-12 z-30 w-60 lg:left-auto lg:right-0 rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] p-1.5 shadow-[var(--shadow-lg)]">
                 {teams.map((t) => (
                   <button
                     key={t.id}
@@ -375,104 +383,33 @@ function WorkspaceContent() {
           </div>
         </div>
 
-        {/* 4-Tile KPI Stat Row */}
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          {[
-            {
-              id: "products" as const,
-              label: "商品档案",
-              value: products.filter((p) => !p.deleted).length,
-              sub: "SPU / SKU 卖点库",
-              icon: Package,
-              tone: "accent" as const,
-            },
-            {
-              id: "projects" as const,
-              label: "画布项目",
-              value: activeProjects.length,
-              sub: `${activeProjects.reduce((acc, p) => acc + p.nodes.length, 0)} 个工作流节点`,
-              icon: Workflow,
-              tone: "auto" as const,
-            },
-            {
-              id: "assets" as const,
-              label: "入库素材",
-              value: assets.filter((a) => !a.deleted).length,
-              sub: "成图 / 视频 / 专属模特",
-              icon: ImageIcon,
-              tone: "up" as const,
-            },
-            {
-              id: "brand-kits" as const,
-              label: "品牌套件",
-              value: brandKits.length,
-              sub: activeBrandKitId ? "当前已启用规范" : "未锁定默认规范",
-              icon: Palette,
-              tone: "accent" as const,
-            },
-          ].map((stat) => {
-            const Icon = stat.icon;
-            const isSelected = tab === stat.id;
-            const chipClass =
-              stat.tone === "auto"
-                ? "bg-[var(--auto-soft)] text-[var(--auto)]"
-                : stat.tone === "up"
-                  ? "bg-[var(--up-soft)] text-[var(--up)]"
-                  : "bg-[var(--accent-soft)] text-[var(--accent)]";
+        <nav aria-label="工作台分区" className="flex flex-wrap gap-x-1 border-b border-[var(--border)] sm:gap-x-3">
+          {TABS.map((item) => {
+            const summary = summaries[item.id];
+            const count = item.id === "recycle" ? totalDeleted || undefined : summary?.count;
             return (
               <button
-                key={stat.id}
+                key={item.id}
+                aria-pressed={tab === item.id}
+                title={summary?.detail}
                 onClick={() => {
-                  setTab(stat.id);
-                  router.replace(`/workspace?tab=${stat.id}`, { scroll: false });
+                  setTab(item.id);
+                  router.replace("/workspace?tab=" + item.id, { scroll: false });
                 }}
-                className={`lf-surface-interactive flex flex-col justify-between rounded-xl p-4 text-left ${
-                  isSelected ? "border-[var(--accent)]/45 bg-[var(--panel-2)]" : ""
-                }`}
+                className="flex min-h-11 items-center gap-1.5 border-b-2 border-transparent px-2 text-sm font-medium text-[var(--ink-3)] hover:text-[var(--ink-1)] aria-pressed:border-[var(--accent)] aria-pressed:text-[var(--ink-1)]"
               >
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-[var(--ink-2)]">{stat.label}</span>
-                  <span className={`flex h-7 w-7 items-center justify-center rounded-lg ${chipClass}`}>
-                    <Icon className="h-3.5 w-3.5" strokeWidth={1.6} />
-                  </span>
-                </div>
-                <div className="mt-3 flex items-baseline justify-between gap-2">
-                  <span className="font-mono text-2xl font-semibold tracking-tight text-[var(--ink-1)] tabular-nums">
-                    {stat.value}
-                  </span>
-                  <span className="truncate text-[11px] text-[var(--ink-3)]">{stat.sub}</span>
-                </div>
+                {item.label}
+                {count !== undefined && <span className="text-meta tabular-nums">{count}</span>}
               </button>
             );
           })}
-        </div>
-
-        {/* 7-Tab Navigation */}
-        <div className="flex items-center gap-1 overflow-x-auto border-b border-[var(--border)]">
-          {TABS.map((t) => (
-            <button
-              key={t.id}
-              onClick={() => {
-                setTab(t.id);
-                router.replace(`/workspace?tab=${t.id}`, { scroll: false });
-              }}
-              className={`shrink-0 border-b-2 px-4 py-2.5 text-xs font-medium transition-colors ${
-                tab === t.id
-                  ? "border-[var(--accent)] text-[var(--ink-1)]"
-                  : "border-transparent text-[var(--ink-3)] hover:text-[var(--ink-1)]"
-              }`}
-            >
-              {t.label}
-              {t.id === "recycle" && totalDeleted > 0 ? ` (${totalDeleted})` : ""}
-            </button>
-          ))}
-        </div>
+        </nav>
 
         {/* TAB 1: 商品 */}
         {tab === "products" && (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="relative">
+              <div className="relative max-sm:w-full">
                 <Search
                   className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-3)]"
                   strokeWidth={1.5}
@@ -480,23 +417,28 @@ function WorkspaceContent() {
                 <input
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
+                  aria-label="搜索商品名称、SPU 或 SKU"
                   placeholder="搜索名称 / SPU / SKU"
-                  className="h-9 w-64 rounded-lg border border-[var(--border)] bg-[var(--panel-2)] pl-9 pr-3 text-xs text-[var(--ink-1)] placeholder-[var(--ink-3)] outline-none focus:border-[var(--accent)]"
+                  className="h-10 w-full rounded-lg sm:w-72 border border-[var(--border)] bg-[var(--panel-2)] pl-9 pr-3 text-sm text-[var(--ink-1)] placeholder-[var(--ink-3)] outline-none focus:border-[var(--accent)]"
                 />
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center justify-between gap-2 max-sm:w-full">
                 <div className="inline-flex rounded-lg border border-[var(--border)] bg-[var(--page)] p-0.5">
                   <button
+                    aria-label="卡片视图"
+                    aria-pressed={viewMode === "card"}
                     onClick={() => setViewMode("card")}
-                    className={`rounded-md p-1.5 ${
+                    className={`rounded-md p-2.5 ${
                       viewMode === "card" ? "bg-[var(--panel-3)] text-[var(--ink-1)]" : "text-[var(--ink-3)]"
                     }`}
                   >
                     <LayoutGrid className="h-4 w-4" strokeWidth={1.5} />
                   </button>
                   <button
+                    aria-label="列表视图"
+                    aria-pressed={viewMode === "list"}
                     onClick={() => setViewMode("list")}
-                    className={`rounded-md p-1.5 ${
+                    className={`rounded-md p-2.5 ${
                       viewMode === "list" ? "bg-[var(--panel-3)] text-[var(--ink-1)]" : "text-[var(--ink-3)]"
                     }`}
                   >
@@ -538,55 +480,55 @@ function WorkspaceContent() {
               <div
                 className={
                   viewMode === "card"
-                    ? "grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3"
+                    ? "grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] gap-5"
                     : "space-y-2.5"
                 }
               >
                 {activeProducts.map((p) => (
                   <div
                     key={p.id}
-                    className="flex flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--panel-2)] p-5"
+                    className="flex min-w-0 flex-col justify-between overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--bg)] p-4"
                   >
                     <div>
                       {p.imageUrl && viewMode === "card" && (
                         <img
                           src={p.imageUrl}
                           alt={p.name}
-                          className="mb-3 h-36 w-full rounded-lg border border-[var(--border)] object-cover"
+                          className="mb-4 aspect-[1.8] w-full rounded-lg object-cover"
                         />
                       )}
                       <div className="flex items-start justify-between gap-2">
-                        <h3 className="text-sm font-medium text-[var(--ink-1)]">{p.name}</h3>
+                        <h3 className="text-lg font-semibold text-[var(--ink-1)]">{p.name}</h3>
                         <div className="flex items-center gap-1.5">
                           <button
                             onClick={() => openEditProduct(p)}
                             title="编辑商品"
-                            className="text-[var(--ink-3)] hover:text-[var(--ink-1)]"
+                            className="grid size-8 place-items-center rounded-lg hover:bg-[var(--panel-2)] text-[var(--ink-3)] hover:text-[var(--ink-1)]"
                           >
                             <Edit3 className="h-3.5 w-3.5" strokeWidth={1.5} />
                           </button>
                           <button
                             onClick={() => deleteProduct(p.id)}
                             title="移入回收站"
-                            className="text-[var(--ink-3)] hover:text-[var(--down)]"
+                            className="grid size-8 place-items-center rounded-lg hover:bg-[var(--panel-2)] text-[var(--ink-3)] hover:text-[var(--down)]"
                           >
                             <Trash2 className="h-4 w-4" strokeWidth={1.5} />
                           </button>
                         </div>
                       </div>
-                      <div className="mt-1.5 flex flex-wrap gap-2 font-mono text-[11px] text-[var(--ink-3)]">
+                      <div className="mt-1.5 flex flex-wrap gap-x-2 gap-y-0.5 break-all text-meta tabular-nums text-[var(--ink-3)]">
                         <span>{p.category}</span>
                         <span>·</span>
                         <span>{p.spu}</span>
                         <span>·</span>
                         <span>{p.sku}</span>
                       </div>
-                      <p className="mt-2.5 text-xs leading-relaxed text-[var(--ink-2)]">
+                      <p className="mt-3 text-base text-[var(--ink-2)]">
                         {p.sellingPoints || "未填写核心卖点"}
                       </p>
                     </div>
-                    <div className="mt-4 flex justify-between border-t border-[var(--border)] pt-3 text-xs">
-                      <Link href={"/apps/ecommerce-kit?product="+encodeURIComponent(p.id)} className="text-[var(--ink-3)] hover:text-[var(--ink-1)]">
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-x-2 border-t border-[var(--border)] pt-2 text-xs">
+                      <Link href={"/apps/ecommerce-kit?product="+encodeURIComponent(p.id)} className="inline-flex min-h-10 items-center font-medium text-[var(--accent)] hover:underline">
                         生成电商套图
                       </Link>
                       <button
@@ -619,7 +561,7 @@ function WorkspaceContent() {
                           ]);
                           router.push(`/canvas/${proj.id}`);
                         }}
-                        className="text-[var(--ink-1)] hover:text-[var(--accent)]"
+                        className="min-h-10 text-[var(--ink-2)] hover:text-[var(--ink-1)]"
                       >
                         用此商品新建画布
                       </button>
@@ -645,7 +587,7 @@ function WorkspaceContent() {
                 <Plus className="h-4 w-4" /> 新建画布
               </button>
             </div>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] gap-5">
               {activeProjects.map((proj) => (
                 <div
                   key={proj.id}
@@ -815,7 +757,7 @@ function WorkspaceContent() {
                 <span>导入工作流 JSON</span>
               </button>
             </div>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] gap-5">
               {savedWorkflows.map((wf) => (
                 <div
                   key={wf.id}
@@ -950,7 +892,7 @@ function WorkspaceContent() {
                     <div className="flex items-center justify-between gap-2 p-3">
                       <div className="min-w-0">
                         <div className="truncate text-xs font-medium text-[var(--ink-1)]">{a.name}</div>
-                        <div className="truncate text-[11px] text-[var(--ink-3)]">{a.source}</div>
+                        <div className="truncate text-meta text-[var(--ink-3)]">{a.source}</div>
                       </div>
                       <button
                         onClick={() => deleteAsset(a.id)}
@@ -1026,7 +968,7 @@ function WorkspaceContent() {
                       <div>
                         <div className="flex items-center gap-2">
                           <h3 className="text-sm font-medium text-[var(--ink-1)]">{bk.name}</h3>
-                          <span className="rounded bg-[var(--panel-3)] px-1.5 py-0.5 text-[10px] text-[var(--ink-3)]">
+                          <span className="rounded bg-[var(--panel-3)] px-1.5 py-0.5 text-meta text-[var(--ink-3)]">
                             {bk.scope === "team" ? "团队共享" : "个人"}
                           </span>
                         </div>
@@ -1062,7 +1004,7 @@ function WorkspaceContent() {
                       {[bk.primaryColor, bk.secondaryColor, bk.accentColor].map((c, i) => (
                         <span
                           key={i}
-                          className="flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 py-1 font-mono text-[11px] text-[var(--ink-2)]"
+                          className="flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 py-1 font-mono text-meta text-[var(--ink-2)]"
                         >
                           <span className="h-2.5 w-2.5 rounded-full" style={{ background: c }} />
                           {c}
@@ -1206,7 +1148,7 @@ function WorkspaceContent() {
                   className="flex items-center justify-between rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-3 py-2 text-xs"
                 >
                   <span className="text-[var(--ink-1)]">{m.name}</span>
-                  <span className="text-[11px] text-[var(--ink-3)]">{m.role}</span>
+                  <span className="text-meta text-[var(--ink-3)]">{m.role}</span>
                 </div>
               ))}
             </div>

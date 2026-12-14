@@ -148,10 +148,10 @@ export function MediaPickerModal({
                     )}
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-xs font-medium text-[var(--ink-1)]">{p.name}</div>
-                      <div className="mt-0.5 font-mono text-[11px] text-[var(--ink-3)]">
+                      <div className="mt-0.5 font-mono text-meta text-[var(--ink-3)]">
                         {p.category} · {p.spu}
                       </div>
-                      <div className="mt-1 line-clamp-1 text-[11px] text-[var(--ink-2)]">
+                      <div className="mt-1 line-clamp-1 text-meta text-[var(--ink-2)]">
                         {p.sellingPoints}
                       </div>
                     </div>
@@ -190,7 +190,7 @@ export function MediaPickerModal({
                     )}
                     <div className="p-2.5">
                       <div className="truncate text-xs font-medium text-[var(--ink-1)]">{a.name}</div>
-                      <div className="truncate text-[11px] text-[var(--ink-3)]">{a.source}</div>
+                      <div className="truncate text-meta text-[var(--ink-3)]">{a.source}</div>
                     </div>
                   </button>
                 ))
@@ -220,13 +220,13 @@ export function MediaPickerModal({
                     style={{ background: t.accentGradient }}
                   >
                     <StudioImage image={t.cover} sizes="(min-width: 640px) 230px, 45vw" className="lf-cover-photo" />
-                    <span className="rounded bg-black/55 px-1.5 py-0.5 text-[10px] text-white">
+                    <span className="rounded bg-black/55 px-1.5 py-0.5 text-meta text-white">
                       {t.format}
                     </span>
                   </div>
                   <div className="p-2.5">
                     <div className="truncate text-xs font-medium text-[var(--ink-1)]">{t.name}</div>
-                    <div className="mt-0.5 flex items-center gap-1 text-[11px] text-[var(--ink-3)]">
+                    <div className="mt-0.5 flex items-center gap-1 text-meta text-[var(--ink-3)]">
                       <ImageIcon className="h-3 w-3" />
                       <span>{t.industry}</span>
                     </div>

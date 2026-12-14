@@ -145,12 +145,12 @@ export function DirectorViewportStage({
               draggable={false}
               className="pointer-events-none h-full w-full object-cover"
             />
-            {!refImage && <span className="absolute bottom-2 left-2 rounded bg-black/65 px-1.5 py-0.5 text-[10px] text-white">示例 · {subjectType}</span>}
+            {!refImage && <span className="absolute bottom-2 left-2 rounded bg-black/65 px-1.5 py-0.5 text-meta text-white">示例 · {subjectType}</span>}
           </div>
         </div>
 
         {/* HUD Readout */}
-        <div className="pointer-events-none absolute bottom-3 left-4 flex items-center gap-3 font-mono text-[11px] text-[var(--ink-3)] tabular-nums">
+        <div className="pointer-events-none absolute bottom-3 left-4 flex items-center gap-3 font-mono text-meta text-[var(--ink-3)] tabular-nums">
           <span>AZ {azimuth}°</span>
           <span>EL {elevation}°</span>
           <span>LENS {focalLength}</span>
@@ -175,7 +175,7 @@ export function DirectorViewportStage({
       <div className="space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] text-[var(--ink-3)]">常规机位</span>
+            <span className="text-meta text-[var(--ink-3)]">常规机位</span>
             {ANGLE_PRESETS.map((p) => (
               <button
                 key={p.label}
@@ -221,7 +221,7 @@ export function DirectorViewportStage({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[11px] text-[var(--ink-3)]">情绪处方</span>
+          <span className="text-meta text-[var(--ink-3)]">情绪处方</span>
           {EMOTION_PRESETS.map((p) => (
             <button
               key={p.label}
@@ -234,7 +234,7 @@ export function DirectorViewportStage({
                 onChangeCameraMove(p.move);
                 setActivePresetNote(`${p.label}：${p.note}`);
               }}
-              className="rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-2.5 py-1 text-[11px] text-[var(--ink-2)] hover:border-[var(--accent)] hover:text-[var(--ink-1)]"
+              className="rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-2.5 py-1 text-xs text-[var(--ink-2)] hover:border-[var(--accent)] hover:text-[var(--ink-1)]"
             >
               {p.label}
             </button>
@@ -242,7 +242,7 @@ export function DirectorViewportStage({
         </div>
 
         {activePresetNote && (
-          <p className="text-[11px] text-[var(--ink-3)]">{activePresetNote}</p>
+          <p className="text-meta text-[var(--ink-3)]">{activePresetNote}</p>
         )}
       </div>
     </div>

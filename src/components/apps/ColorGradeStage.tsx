@@ -81,10 +81,10 @@ export function ColorGradeStage({ refImage, config, onChange }: ColorGradeStageP
           className="pointer-events-none absolute inset-y-0 w-0.5 bg-white/80"
           style={{ left: `${splitPercent}%` }}
         />
-        <span className="absolute left-3 top-3 rounded bg-black/60 px-2 py-0.5 text-[11px] text-white">
+        <span className="absolute left-3 top-3 rounded bg-black/60 px-2 py-0.5 text-meta text-white">
           调色后 ({config.lut})
         </span>
-        <span className="absolute right-3 top-3 rounded bg-black/60 px-2 py-0.5 text-[11px] text-white/80">
+        <span className="absolute right-3 top-3 rounded bg-black/60 px-2 py-0.5 text-meta text-white/80">
           {refImage ? "原片" : "示例原片"}
         </span>
 

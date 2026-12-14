@@ -55,12 +55,12 @@ export function VideoExpandStage({
       <div
         className={`relative flex overflow-hidden rounded-xl border border-dashed border-[var(--accent)]/60 bg-[var(--bg)] p-3 ${frameClass} ${alignClass}`}
       >
-        <div className="pointer-events-none absolute left-2.5 top-2 text-[10px] font-mono text-[var(--accent)]">
+        <div className="pointer-events-none absolute left-2.5 top-2 text-meta font-mono text-[var(--accent)]">
           AI OUTPAINT ZONE
         </div>
         <div className="relative flex h-3/5 w-3/5 items-center justify-center overflow-hidden rounded-lg border border-white/[0.2] bg-[var(--panel-2)]">
           <img src={refImage || studioImageUrl("outdoor-camping")} alt={refImage ? "原片画面" : "松林营地示例原片"} className="h-full w-full object-cover" />
-          {!refImage && <span className="absolute bottom-1 left-1 rounded bg-black/65 px-1.5 py-0.5 text-[10px] text-white">示例原片</span>}
+          {!refImage && <span className="absolute bottom-1 left-1 rounded bg-black/65 px-1.5 py-0.5 text-meta text-white">示例原片</span>}
         </div>
       </div>
 

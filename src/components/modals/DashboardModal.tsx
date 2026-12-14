@@ -122,25 +122,25 @@ export function DashboardModal() {
         {/* Summary Strip */}
         <div className="grid grid-cols-2 gap-3 border-b border-[var(--border)] bg-[var(--page)] px-6 py-4 sm:grid-cols-4">
           <div className="rounded-xl border border-[var(--border)] bg-[var(--panel-2)] p-3">
-            <div className="text-[11px] text-[var(--ink-3)]">剩余算力额度</div>
+            <div className="text-meta text-[var(--ink-3)]">剩余算力额度</div>
             <div className="mt-1 font-mono text-lg font-medium text-[var(--ink-1)] tabular-nums">
               {credits}
             </div>
           </div>
           <div className="rounded-xl border border-[var(--border)] bg-[var(--panel-2)] p-3">
-            <div className="text-[11px] text-[var(--ink-3)]">本地任务记录</div>
+            <div className="text-meta text-[var(--ink-3)]">本地任务记录</div>
             <div className="mt-1 font-mono text-lg font-medium text-[var(--ink-1)] tabular-nums">
               {tasks.length}
             </div>
           </div>
           <div className="rounded-xl border border-[var(--border)] bg-[var(--panel-2)] p-3">
-            <div className="text-[11px] text-[var(--ink-3)]">画布 / 套件</div>
+            <div className="text-meta text-[var(--ink-3)]">画布 / 套件</div>
             <div className="mt-1 font-mono text-lg font-medium text-[var(--ink-1)] tabular-nums">
               {projects.filter((p) => !p.deleted).length} / {brandKits.length}
             </div>
           </div>
           <div className="rounded-xl border border-[var(--border)] bg-[var(--panel-2)] p-3">
-            <div className="text-[11px] text-[var(--ink-3)]">本地存储占用</div>
+            <div className="text-meta text-[var(--ink-3)]">本地存储占用</div>
             <div className="mt-1 font-mono text-lg font-medium text-[var(--ink-1)] tabular-nums">
               {storageSize}
             </div>
@@ -181,7 +181,7 @@ export function DashboardModal() {
               <div className="flex items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--panel-2)] p-4">
                 <div>
                   <div className="text-xs font-medium text-[var(--ink-1)]">本地模拟算力配额</div>
-                  <div className="mt-0.5 text-[11px] text-[var(--ink-3)]">
+                  <div className="mt-0.5 text-meta text-[var(--ink-3)]">
                     LuminaFlow 为本地优先架构，接入自有 API Key 后无平台抽佣；模拟额度仅用于流程演练
                   </div>
                 </div>
@@ -209,7 +209,7 @@ export function DashboardModal() {
                     >
                       <div>
                         <div className="text-[var(--ink-1)]">{tx.title}</div>
-                        <div className="mt-0.5 font-mono text-[11px] text-[var(--ink-3)] tabular-nums">
+                        <div className="mt-0.5 font-mono text-meta text-[var(--ink-3)] tabular-nums">
                           {new Date(tx.createdAt).toLocaleString()}
                         </div>
                       </div>
@@ -217,7 +217,7 @@ export function DashboardModal() {
                         <div className={tx.delta >= 0 ? "text-[var(--up)]" : "text-[var(--ink-1)]"}>
                           {tx.delta >= 0 ? `+${tx.delta}` : tx.delta}
                         </div>
-                        <div className="text-[11px] text-[var(--ink-3)]">余额 {tx.balanceAfter}</div>
+                        <div className="text-meta text-[var(--ink-3)]">余额 {tx.balanceAfter}</div>
                       </div>
                     </div>
                   ))
@@ -236,7 +236,7 @@ export function DashboardModal() {
                     {storageSize}
                   </span>
                 </div>
-                <div className="mt-3 grid grid-cols-3 gap-2 font-mono text-[11px] text-[var(--ink-3)] tabular-nums">
+                <div className="mt-3 grid grid-cols-3 gap-2 font-mono text-meta text-[var(--ink-3)] tabular-nums">
                   <div>商品档案：{products.filter((p) => !p.deleted).length}</div>
                   <div>素材入库：{assets.filter((a) => !a.deleted).length}</div>
                   <div>回收站项：{trashCount}</div>

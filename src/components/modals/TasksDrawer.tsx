@@ -63,7 +63,7 @@ export function TasksDrawer() {
                       <Clock className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.5} />
                     )}
                     <span className="text-xs font-medium text-[var(--ink-1)]">{task.appName}</span>
-                    <span className="font-mono text-[11px] text-[var(--ink-3)]">
+                    <span className="font-mono text-meta text-[var(--ink-3)]">
                       {task.providerLabel || (task.providerMode === "live" ? "Live" : "Demo")}
                     </span>
                   </div>

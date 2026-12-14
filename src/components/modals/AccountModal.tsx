@@ -53,7 +53,7 @@ export function AccountModal() {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-[2px]">
-      <div className="w-full max-w-md overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--bg)]">
+      <div className="max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-2xl border border-[var(--border-strong)] bg-[var(--bg)]">
         <div className="flex items-center justify-between border-b border-[var(--border)] px-5 py-4">
           <div className="flex items-center gap-3">
             <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--panel-3)] text-sm font-medium text-[var(--ink-1)]">
@@ -61,7 +61,7 @@ export function AccountModal() {
             </div>
             <div>
               <div className="text-sm font-medium text-[var(--ink-1)]">本地创作者</div>
-              <div className="text-[11px] text-[var(--ink-3)]">
+              <div className="text-meta text-[var(--ink-3)]">
                 {activeTeam?.name} · {activeTeam?.plan}
               </div>
             </div>
@@ -95,7 +95,7 @@ export function AccountModal() {
               </span>
               <button
                 onClick={() => setCreatingTeam(!creatingTeam)}
-                className="flex items-center gap-1 text-[11px] text-[var(--accent)] hover:underline"
+                className="flex items-center gap-1 text-xs text-[var(--accent)] hover:underline"
               >
                 <Plus className="h-3 w-3" /> 新建团队
               </button>
@@ -131,7 +131,7 @@ export function AccountModal() {
                 >
                   <div>
                     <div className="font-medium">{team.name}</div>
-                    <div className="text-[11px] text-[var(--ink-3)]">
+                    <div className="text-meta text-[var(--ink-3)]">
                       {team.plan} · {team.members.length} 位成员
                     </div>
                   </div>

@@ -115,13 +115,13 @@ export default function CommissionPage() {
     <AppShell>
       <div className="mx-auto max-w-6xl space-y-6 p-4 md:p-8">
         <header>
-          <h1 className="text-2xl font-semibold">设计委托</h1>
-          <p className="mt-2 text-sm text-[var(--ink-2)]">
+          <h1 className="text-2xl font-semibold sm:text-page">设计委托</h1>
+          <p className="mt-2 text-base text-[var(--ink-2)]">
             本机打开 LuminaFlow
             时，到期委托会生成工作流画布。离开期间错过的期次在下次打开时合并为一期。媒体生成由你在画布发起。
           </p>
         </header>
-        <div className="grid items-start gap-5 lg:grid-cols-2">
+        <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-2">
           <section id="commission-form" className="lf-surface rounded-xl p-5">
             <h2 className="mb-3 text-lg font-medium">
               {editing ? "编辑委托" : "创建委托"}
@@ -342,7 +342,7 @@ export default function CommissionPage() {
                   placeholder="留空不限，超过上限暂停创建画布"
                 />
               </label>
-              <div className="grid grid-cols-[.7fr_1.3fr] gap-2">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-[.7fr_1.3fr]">
                 <label>
                   频率
                   <select
@@ -369,7 +369,7 @@ export default function CommissionPage() {
                   />
                 </label>
               </div>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <button type="button" className="studio-secondary" onClick={() => setPreview(!preview)}>
                   试运行预览
                 </button>

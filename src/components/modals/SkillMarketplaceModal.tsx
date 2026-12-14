@@ -76,17 +76,17 @@ export function SkillMarketplaceModal({ onSelectSkill }: SkillMarketplaceModalPr
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-[2px]">
-      <div className="flex h-[84vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--bg)]">
+      <div className="flex h-[88dvh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--bg)]">
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] px-6 py-4">
-          <div className="flex items-baseline gap-3">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] p-3 sm:p-5">
+          <div className="flex flex-wrap items-baseline gap-2">
             <h2 className="text-base font-medium text-[var(--ink-1)]">技能目录</h2>
             <span className="font-mono text-xs text-[var(--ink-3)] tabular-nums">
               {allSkills.length} 项 · 官方与自定义
             </span>
           </div>
-          <div className="flex items-center gap-2">
-            <div className="relative">
+          <div className="flex min-w-0 items-center gap-2 max-sm:w-full">
+            <div className="relative min-w-0 flex-1">
               <Search
                 className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-3)]"
                 strokeWidth={1.5}
@@ -95,19 +95,21 @@ export function SkillMarketplaceModal({ onSelectSkill }: SkillMarketplaceModalPr
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="搜索技能"
-                className="h-9 w-52 rounded-lg border border-[var(--border)] bg-[var(--panel-2)] pl-9 pr-3 text-xs text-[var(--ink-1)] placeholder-[var(--ink-3)] outline-none focus:border-[var(--accent)]"
+                aria-label="搜索技能"
+                className="h-10 w-full rounded-lg sm:w-52 border border-[var(--border)] bg-[var(--panel-2)] pl-9 pr-3 text-xs text-[var(--ink-1)] placeholder-[var(--ink-3)] outline-none focus:border-[var(--accent)]"
               />
             </div>
             <button
               onClick={() => setCreating(!creating)}
-              className="flex h-9 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 text-xs font-medium text-[var(--on-accent)] transition-colors duration-150 hover:bg-white"
+              className="flex h-10 shrink-0 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-2 text-xs font-medium text-[var(--on-accent)] transition-colors duration-150 hover:bg-white"
             >
               <Plus className="h-4 w-4" strokeWidth={1.75} />
               <span>{creating ? "返回目录" : "新建技能"}</span>
             </button>
             <button
               onClick={() => setSkillModalOpen(false)}
-              className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--ink-3)] transition-colors duration-150 hover:bg-[var(--panel-3)] hover:text-[var(--ink-1)]"
+              aria-label="关闭技能目录"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[var(--ink-3)] transition-colors duration-150 hover:bg-[var(--panel-3)] hover:text-[var(--ink-1)]"
             >
               <X className="h-4 w-4" strokeWidth={1.5} />
             </button>
@@ -210,7 +212,7 @@ export function SkillMarketplaceModal({ onSelectSkill }: SkillMarketplaceModalPr
           </form>
         ) : (
           <>
-            <div className="flex items-center gap-1 overflow-x-auto border-b border-[var(--border)] bg-[var(--page)] px-6 py-2">
+            <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-[var(--border)] bg-[var(--page)] px-6 py-2">
               {SKILL_CATEGORIES.map((cat) => (
                 <button
                   key={cat}
@@ -226,7 +228,7 @@ export function SkillMarketplaceModal({ onSelectSkill }: SkillMarketplaceModalPr
               ))}
             </div>
 
-            <div className="grid flex-1 grid-cols-1 gap-4 overflow-y-auto p-6 md:grid-cols-2 lg:grid-cols-3">
+            <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-y-auto p-3 sm:p-6 md:grid-cols-2 lg:grid-cols-3">
               {filtered.map((sk) => (
                 <div
                   key={sk.id}
@@ -259,7 +261,7 @@ export function SkillMarketplaceModal({ onSelectSkill }: SkillMarketplaceModalPr
                       </div>
                     </div>
 
-                    <div className="mt-1.5 flex items-center gap-2 font-mono text-[11px] text-[var(--ink-3)] tabular-nums">
+                    <div className="mt-1.5 flex items-center gap-2 font-mono text-meta text-[var(--ink-3)] tabular-nums">
                       <span>{sk.source === "custom" ? "自定义" : "内置"}</span>
                       <span>·</span>
                       <span>{sk.category}</span>
@@ -273,7 +275,7 @@ export function SkillMarketplaceModal({ onSelectSkill }: SkillMarketplaceModalPr
                   </div>
 
                   {(sk.negativeTrigger || sk.costGuardrail) && (
-                    <div className="mt-3 space-y-1 border-t border-[var(--border)] pt-2.5 text-[11px] text-[var(--ink-3)]">
+                    <div className="mt-3 space-y-1 border-t border-[var(--border)] pt-2.5 text-meta text-[var(--ink-3)]">
                       {sk.negativeTrigger && <div>边界：{sk.negativeTrigger}</div>}
                       {sk.costGuardrail && (
                         <div className="flex items-start gap-1.5 text-[var(--up)]">

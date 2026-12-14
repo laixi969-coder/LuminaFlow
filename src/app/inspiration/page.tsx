@@ -197,10 +197,10 @@ function InspirationStudio() {
     <div className="mx-auto max-w-[1240px] space-y-5 px-4 py-6 sm:px-7">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">
+          <h1 className="text-2xl font-semibold sm:text-page">
             灵感采集与风格 Skill
           </h1>
-          <p className="mt-1 text-sm text-[var(--ink-2)]">
+          <p className="mt-2 text-base text-[var(--ink-2)]">
             从参考图里提取视觉规则，下次换个主题也能沿用。
           </p>
         </div>
@@ -213,7 +213,7 @@ function InspirationStudio() {
         className="lf-surface rounded-xl px-4 py-4 sm:px-5"
         aria-label="网页采集插件"
       >
-        <h2 className="mb-3 text-sm font-semibold">网页采集插件</h2>
+        <h2 className="mb-3 text-lg font-semibold">网页采集插件</h2>
         <div className="grid gap-3 sm:grid-cols-2">
           {collectors.map((tool) => (
             <a
@@ -303,7 +303,7 @@ function InspirationStudio() {
                       className="aspect-[4/3] w-full bg-[var(--page)] object-cover"
                     />
                     {index >= 0 && (
-                      <span className="absolute right-1 top-1 flex items-center rounded bg-[var(--accent)] px-1 text-[10px] font-semibold text-black">
+                      <span className="absolute right-1 top-1 flex items-center rounded bg-[var(--accent)] px-1 text-meta font-semibold text-black">
                         <Check size={10} />
                         {index + 1}
                       </span>

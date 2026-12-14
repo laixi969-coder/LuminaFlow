@@ -65,7 +65,7 @@ export default function TutorialDetailPage() {
               </span>
             </div>
             <h1 className="mt-4 text-2xl font-medium leading-snug text-white">{tutorial.title}</h1>
-            <p className="mt-2.5 text-sm leading-relaxed text-white/80">{tutorial.summary}</p>
+            <p className="lf-reading mt-2.5 text-white/90">{tutorial.summary}</p>
             <div className="mt-5 flex flex-wrap gap-2.5">
               {linkedTemplate && (
                 <button
@@ -94,7 +94,7 @@ export default function TutorialDetailPage() {
 
         {/* Steps */}
         <div className="space-y-4">
-          <h2 className="text-base font-medium text-[var(--ink-1)]">分步实操 SOP</h2>
+          <h2 className="text-xl font-semibold text-[var(--ink-1)]">分步实操 SOP</h2>
           {tutorial.steps.map((step, idx) => (
             <div
               key={idx}
@@ -105,11 +105,11 @@ export default function TutorialDetailPage() {
                   0{idx + 1}
                 </span>
                 <div className="min-w-0 flex-1 space-y-2.5">
-                  <h3 className="text-sm font-medium text-[var(--ink-1)]">{step.title}</h3>
-                  <p className="text-xs leading-relaxed text-[var(--ink-2)]">{step.detail}</p>
+                  <h3 className="text-lg font-semibold text-[var(--ink-1)]">{step.title}</h3>
+                  <p className="lf-reading text-[var(--ink-2)]">{step.detail}</p>
                   {step.promptExample && (
                     <div className="rounded-lg border border-[var(--border)] bg-[var(--bg)] p-3">
-                      <div className="mb-1.5 flex items-center justify-between text-[11px] text-[var(--ink-3)]">
+                      <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--ink-3)]">
                         <span>可直接复用的提示词示例</span>
                         <button
                           onClick={() => handleCopyPrompt(step.promptExample!, idx)}
@@ -126,7 +126,7 @@ export default function TutorialDetailPage() {
                           )}
                         </button>
                       </div>
-                      <p className="font-mono text-xs leading-relaxed text-[var(--ink-1)]">
+                      <p className="lf-reading whitespace-pre-wrap text-[var(--ink-1)]">
                         {step.promptExample}
                       </p>
                     </div>

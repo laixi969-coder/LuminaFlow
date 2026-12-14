@@ -148,7 +148,7 @@ export default function EnterprisePage() {
               {TRAINING_TRACKS.map((t) => (
                 <span
                   key={t}
-                  className="rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-[11px] text-[var(--ink-2)]"
+                  className="rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-meta text-[var(--ink-2)]"
                 >
                   {t}
                 </span>

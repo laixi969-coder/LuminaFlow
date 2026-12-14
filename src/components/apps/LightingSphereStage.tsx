@@ -161,7 +161,7 @@ export function LightingSphereStage({
               top: `${((l.y + 1) / 2) * 100}%`,
               backgroundColor: l.color,
             }}
-            className={`absolute -ml-3.5 -mt-3.5 flex h-7 w-7 items-center justify-center rounded-full border font-mono text-[10px] font-semibold text-[var(--on-accent)] shadow-lg transition-transform ${
+            className={`absolute -ml-3.5 -mt-3.5 flex h-7 w-7 items-center justify-center rounded-full border font-mono text-xs font-semibold text-[var(--on-accent)] shadow-lg transition-transform ${
               selectedLightId === l.id
                 ? "scale-110 border-white ring-2 ring-white/50"
                 : "border-black/40 opacity-85"

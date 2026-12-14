@@ -258,10 +258,10 @@ export function CommandPalette() {
                       <div className="truncate text-xs font-medium text-[var(--ink-1)]">
                         {item.label}
                       </div>
-                      <div className="truncate text-[11px] text-[var(--ink-3)]">{item.hint}</div>
+                      <div className="truncate text-meta text-[var(--ink-3)]">{item.hint}</div>
                     </div>
                   </div>
-                  <span className="shrink-0 rounded-md border border-[var(--border)] bg-[var(--page)] px-2 py-0.5 text-[10px] text-[var(--ink-3)]">
+                  <span className="shrink-0 rounded-md border border-[var(--border)] bg-[var(--page)] px-2 py-0.5 text-meta text-[var(--ink-3)]">
                     {item.group}
                   </span>
                 </button>
@@ -270,7 +270,7 @@ export function CommandPalette() {
           )}
         </div>
 
-        <div className="flex items-center justify-between border-t border-[var(--border)] bg-[var(--rail)] px-4 py-2 text-[11px] text-[var(--ink-3)]">
+        <div className="flex items-center justify-between border-t border-[var(--border)] bg-[var(--rail)] px-4 py-2 text-meta text-[var(--ink-3)]">
           <div className="flex items-center gap-3">
             <span className="flex items-center gap-1">
               <span className="lf-kbd">↑</span>

@@ -93,6 +93,32 @@ export default function HomePage() {
   const [mediaPickerTab, setMediaPickerTab] = useState<null | "products" | "assets">(null);
 
   const [prompt, setPrompt] = useState("");
+  const composerPanel = useRef<HTMLDivElement>(null);
+  const closeMenus = React.useCallback(() => {
+    setRefMenuOpen(false);
+    setBrandMenuOpen(false);
+    setModeMenuOpen(false);
+    setSlashMenuOpen(false);
+    setMentionMenuOpen(false);
+  }, []);
+  const menusOpen = refMenuOpen || modeMenuOpen || brandMenuOpen || slashMenuOpen || mentionMenuOpen;
+  React.useEffect(() => {
+    if (!menusOpen) return;
+    const outside = (event: Event) => {
+      if (event.target instanceof Node && !composerPanel.current?.contains(event.target)) closeMenus();
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") closeMenus();
+    };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("focusin", outside);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("focusin", outside);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [menusOpen, closeMenus]);
   const [chosenRef, setRefImage] = useState<InputImage | null>();
   const [submitting, setSubmitting] = useState(false);
   const [quick, setQuickResult] = useState<{
@@ -474,36 +500,37 @@ export default function HomePage() {
 
   return (
     <AppShell>
-      <div className="mx-auto max-w-[1380px] space-y-12 px-5 py-8 sm:px-6 lg:px-8">
+      <div className="mx-auto max-w-[1380px] space-y-10 px-4 py-5 sm:px-6 sm:py-8 lg:px-8 xl:space-y-12 xl:px-10">
         {/* Studio Command Center */}
         <section className="lf-enter space-y-4">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div className="min-w-0">
-              <h1 className="text-[26px] font-semibold leading-[1.18] tracking-[-0.02em] text-[var(--ink-1)] sm:text-[30px]">
+              <h1 className="text-2xl font-semibold leading-tight tracking-tight sm:text-[2rem]">
                 今天想做什么设计？
               </h1>
-              <p className="mt-1.5 text-[13.5px] text-[var(--ink-2)]">
-                输入 <span className="lf-kbd">/</span> 调用专业技能，输入{" "}
-                <span className="lf-kbd">@</span> 引用商品或素材，也可以从下方的任务开始。
+              <p className="mt-2 text-sm text-[var(--ink-2)] sm:text-base">
+                输入 <span className="lf-kbd">/</span> 调用技能，<span className="lf-kbd">@</span> 引用商品或素材
               </p>
             </div>
 
-            <div className="inline-flex rounded-xl border border-[var(--border)] bg-[var(--rail)] p-1">
+            <div role="group" aria-label="创作方式" className="grid grid-cols-2 rounded-xl bg-[var(--bg)] p-1 max-sm:w-full">
               <button
+                aria-pressed={heroTab === "generate"}
                 onClick={() => setHeroTab("generate")}
-                className={`h-8 whitespace-nowrap rounded-lg px-4 text-xs font-medium transition-colors ${
+                className={`min-h-10 whitespace-nowrap rounded-lg px-4 text-sm font-medium transition-colors ${
                   heroTab === "generate"
-                    ? "bg-[var(--panel-2)] text-[var(--ink-1)] shadow-[inset_0_1px_0_rgba(238,240,246,0.08)]"
+                    ? "bg-[var(--panel-3)] text-[var(--ink-1)]"
                     : "text-[var(--ink-3)] hover:text-[var(--ink-1)]"
                 }`}
               >
                 快速创作
               </button>
               <button
-                onClick={() => setHeroTab("canvas")}
-                className={`h-8 whitespace-nowrap rounded-lg px-4 text-xs font-medium transition-colors ${
+                aria-pressed={heroTab === "canvas"}
+                onClick={() => { setCreationMode("agent"); setHeroTab("canvas"); }}
+                className={`min-h-10 whitespace-nowrap rounded-lg px-4 text-sm font-medium transition-colors ${
                   heroTab === "canvas"
-                    ? "bg-[var(--panel-2)] text-[var(--ink-1)] shadow-[inset_0_1px_0_rgba(238,240,246,0.08)]"
+                    ? "bg-[var(--panel-3)] text-[var(--ink-1)]"
                     : "text-[var(--ink-3)] hover:text-[var(--ink-1)]"
                 }`}
               >
@@ -519,10 +546,10 @@ export default function HomePage() {
                 <Link
                   key={p.id}
                   href={`/canvas/${p.id}`}
-                  className="flex h-7 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs text-[var(--ink-1)] transition-colors hover:border-[var(--accent)]/50"
+                  className="flex min-h-9 max-w-full items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs text-[var(--ink-1)] transition-colors hover:border-[var(--accent)]/50"
                 >
                   <Workflow className="h-3.5 w-3.5 text-[var(--accent)]" />
-                  <span>{p.name}</span>
+                  <span className="truncate" title={p.name}>{p.name}</span>
                 </Link>
               ))}
               <button
@@ -530,7 +557,7 @@ export default function HomePage() {
                   const p = createProject();
                   router.push(`/canvas/${p.id}`);
                 }}
-                className="lf-btn-primary ml-auto h-7 whitespace-nowrap rounded-lg px-3 text-xs"
+                className="lf-btn-primary ml-auto h-9 whitespace-nowrap rounded-lg px-3 text-xs"
               >
                 + 新建空白画布
               </button>
@@ -538,29 +565,28 @@ export default function HomePage() {
           )}
 
           {/* Composer Centerpiece */}
-          <div className="lf-composer-shell relative rounded-2xl p-4 sm:p-5">
-            {(selectedSkill || refImage) && (
+          <div
+            ref={composerPanel}
+            className="lf-composer-shell relative rounded-2xl px-3 pb-3 pt-4 sm:px-5 sm:pb-4 sm:pt-5"
+          >
+            {selectedSkill && (
               <div className="mb-3 flex flex-wrap items-center gap-2">
-                {selectedSkill && (
-                  <span className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-[var(--accent)]/35 bg-[var(--accent-soft)] px-2.5 text-xs text-[var(--ink-1)]">
-                    <span className="font-mono font-semibold text-[var(--accent)]">/</span>
-                    <span>{selectedSkill.name}</span>
-                    <button
-                      onClick={() => setSelectedSkill(null)}
-                      aria-label="移除技能"
-                      className="ml-1 text-[var(--ink-3)] hover:text-[var(--ink-1)]"
-                    >
-                      <X className="h-3.5 w-3.5" strokeWidth={1.5} />
-                    </button>
-                  </span>
-                )}
-                {selectedSkill && (
-                  <span className="text-xs text-[var(--ink-2)]">
-                    {getWorkflow(selectedSkill)
-                      .deliverables.map((d) => d.name)
-                      .join(" · ")}
-                  </span>
-                )}
+                <span className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[var(--accent)]/35 bg-[var(--accent-soft)] px-2.5 text-xs text-[var(--ink-1)]">
+                  <span className="font-mono font-semibold text-[var(--accent)]">/</span>
+                  <span>{selectedSkill.name}</span>
+                  <button
+                    onClick={() => setSelectedSkill(null)}
+                    aria-label="移除技能"
+                    className="ml-1 text-[var(--ink-3)] hover:text-[var(--ink-1)]"
+                  >
+                    <X className="h-3.5 w-3.5" strokeWidth={1.5} />
+                  </button>
+                </span>
+                <span className="text-xs text-[var(--ink-2)]">
+                  {getWorkflow(selectedSkill)
+                    .deliverables.map((d) => d.name)
+                    .join(" · ")}
+                </span>
               </div>
             )}
             {(refImage || selectedSkill?.id === "reference-director") && (
@@ -585,91 +611,96 @@ export default function HomePage() {
                 用 {productInfo.name} 先试拍 1 张 →
               </Link>
             )}
-            <textarea ref={composer}
-              rows={3}
-              value={prompt}
-              onChange={(e) => handlePromptChange(e.target.value)}
-              onKeyDown={(e) => {
-                if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-                  handleSubmit();
-                }
-              }}
-              placeholder="输入想法或上传商品参考图，支持 / 使用技能，@ 添加参考主体，和 Agent 一起创作"
-              className="w-full resize-none bg-transparent text-[14.5px] leading-relaxed text-[var(--ink-1)] placeholder-[var(--ink-3)] outline-none"
-            />
+            <div className="relative">
+              <textarea
+                ref={composer}
+                aria-label="创作需求"
+                onFocus={() => { setRefMenuOpen(false); setModeMenuOpen(false); setBrandMenuOpen(false); }}
+                rows={3}
+                value={prompt}
+                onChange={(e) => handlePromptChange(e.target.value)}
+                onKeyDown={(e) => {
+                  if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                    handleSubmit();
+                  }
+                }}
+                placeholder="描述你的想法，或添加一张商品图开始创作…"
+                className="block min-h-24 w-full resize-y bg-transparent px-1 text-base leading-relaxed sm:text-lg text-[var(--ink-1)] placeholder-[var(--ink-3)] outline-none"
+              />
 
-            {/* Slash Autocomplete */}
-            {slashMenuOpen && (
-              <div className="lf-enter absolute left-4 top-28 z-30 w-80 rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] p-1.5 shadow-[var(--shadow-lg)]">
-                <div className="px-2.5 py-1.5 text-[11px] font-medium text-[var(--ink-3)]">
-                  选择技能 (/ 快捷唤起)
+              {/* Slash Autocomplete */}
+              {slashMenuOpen && (
+                <div className="lf-enter absolute left-0 top-full z-30 w-80 max-w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] p-1.5 shadow-[var(--shadow-lg)]">
+                  <div className="px-2.5 py-1.5 text-meta font-medium text-[var(--ink-3)]">
+                    选择技能 (/ 快捷唤起)
+                  </div>
+                  <div className="max-h-56 space-y-0.5 overflow-y-auto">
+                    {searchSkills(allSkills, slashQuery(prompt) || "").slice(0, 18).map((sk) => (
+                      <button
+                        key={sk.id}
+                        onClick={() => handlePickSkill(sk)}
+                        className="flex w-full flex-col rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-[var(--panel-2)]"
+                      >
+                        <span className="text-xs font-medium text-[var(--ink-1)]">
+                          <span className="text-[var(--accent)]">/</span> {sk.name}
+                        </span>
+                        <span className="line-clamp-1 text-meta text-[var(--ink-3)]">
+                          {sk.description}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
-                <div className="max-h-56 space-y-0.5 overflow-y-auto">
-                  {searchSkills(allSkills, slashQuery(prompt) || "").slice(0, 18).map((sk) => (
-                    <button
-                      key={sk.id}
-                      onClick={() => handlePickSkill(sk)}
-                      className="flex w-full flex-col rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-[var(--panel-2)]"
-                    >
-                      <span className="text-xs font-medium text-[var(--ink-1)]">
-                        <span className="text-[var(--accent)]">/</span> {sk.name}
-                      </span>
-                      <span className="line-clamp-1 text-[11px] text-[var(--ink-3)]">
-                        {sk.description}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
+              )}
 
-            {/* @ Mention Autocomplete */}
-            {mentionMenuOpen && (
-              <div className="lf-enter absolute left-4 top-28 z-30 w-80 rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] p-1.5 shadow-[var(--shadow-lg)]">
-                <div className="px-2.5 py-1.5 text-[11px] font-medium text-[var(--ink-3)]">
-                  添加参考主体 (@ 商品 / 素材 / 模特)
+              {/* @ Mention Autocomplete */}
+              {mentionMenuOpen && (
+                <div className="lf-enter absolute left-0 top-full z-30 w-80 max-w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] p-1.5 shadow-[var(--shadow-lg)]">
+                  <div className="px-2.5 py-1.5 text-meta font-medium text-[var(--ink-3)]">
+                    添加参考主体 (@ 商品 / 素材 / 模特)
+                  </div>
+                  <div className="max-h-56 space-y-0.5 overflow-y-auto">
+                    {activeProducts.map((p) => (
+                      <button
+                        key={p.id}
+                        onClick={() => handleMentionPick(p.name, p.imageUrl,p.id)}
+                        className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs text-[var(--ink-1)] hover:bg-[var(--panel-2)]"
+                      >
+                        <span className="truncate">@{p.name}</span>
+                        <span className="text-meta text-[var(--ink-3)]">商品</span>
+                      </button>
+                    ))}
+                    {activeAssets.slice(0, 6).map((a) => (
+                      <button
+                        key={a.id}
+                        onClick={() => handleMentionPick(a.name, a.url)}
+                        className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs text-[var(--ink-1)] hover:bg-[var(--panel-2)]"
+                      >
+                        <span className="truncate">@{a.name}</span>
+                        <span className="text-meta text-[var(--ink-3)]">素材</span>
+                      </button>
+                    ))}
+                    {brandKits.map((bk) => (
+                      <button
+                        key={bk.id}
+                        onClick={() => {
+                          setActiveBrandKitId(bk.id);
+                          handleMentionPick(bk.fixedModelName || bk.name, bk.fixedModelImage);
+                        }}
+                        className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs text-[var(--ink-1)] hover:bg-[var(--panel-2)]"
+                      >
+                        <span className="truncate">@{bk.fixedModelName || bk.name}</span>
+                        <span className="text-meta text-[var(--ink-3)]">品牌/模特</span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
-                <div className="max-h-56 space-y-0.5 overflow-y-auto">
-                  {activeProducts.map((p) => (
-                    <button
-                      key={p.id}
-                      onClick={() => handleMentionPick(p.name, p.imageUrl,p.id)}
-                      className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs text-[var(--ink-1)] hover:bg-[var(--panel-2)]"
-                    >
-                      <span className="truncate">@{p.name}</span>
-                      <span className="text-[11px] text-[var(--ink-3)]">商品</span>
-                    </button>
-                  ))}
-                  {activeAssets.slice(0, 6).map((a) => (
-                    <button
-                      key={a.id}
-                      onClick={() => handleMentionPick(a.name, a.url)}
-                      className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs text-[var(--ink-1)] hover:bg-[var(--panel-2)]"
-                    >
-                      <span className="truncate">@{a.name}</span>
-                      <span className="text-[11px] text-[var(--ink-3)]">素材</span>
-                    </button>
-                  ))}
-                  {brandKits.map((bk) => (
-                    <button
-                      key={bk.id}
-                      onClick={() => {
-                        setActiveBrandKitId(bk.id);
-                        handleMentionPick(bk.fixedModelName || bk.name, bk.fixedModelImage);
-                      }}
-                      className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs text-[var(--ink-1)] hover:bg-[var(--panel-2)]"
-                    >
-                      <span className="truncate">@{bk.fixedModelName || bk.name}</span>
-                      <span className="text-[11px] text-[var(--ink-3)]">品牌/模特</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
+              )}
 
+            </div>
             {/* Action Toolbar */}
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] pt-3">
-              <div className="flex flex-wrap items-center gap-2">
+            <div className="lf-composer-tools mt-3 flex flex-wrap items-end gap-3 border-t border-[var(--border)] pt-3">
+              <div className="grid w-full grid-cols-2 items-center gap-2 sm:flex sm:w-auto sm:flex-wrap">
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -679,21 +710,22 @@ export default function HomePage() {
                 />
 
                 {/* 3-Source Add Reference Menu */}
-                <div className="relative">
+                <div className="sm:relative">
                   <button
+                    aria-expanded={refMenuOpen}
                     onClick={() => {
                       setRefMenuOpen(!refMenuOpen);
                       setModeMenuOpen(false);
                       setBrandMenuOpen(false);
                     }}
-                    className="flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-2.5 text-xs text-[var(--ink-2)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink-1)]"
+                    className="flex min-h-10 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-2.5 text-xs text-[var(--ink-2)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink-1)]"
                   >
-                    <Paperclip className="h-3.5 w-3.5 text-[var(--ink-3)]" strokeWidth={1.6} />
+                    <Paperclip className="size-4 text-[var(--ink-3)]" strokeWidth={1.6} />
                     <span>新增参考</span>
-                    <ChevronDown className="h-3.5 w-3.5 text-[var(--ink-3)]" strokeWidth={1.5} />
+                    <ChevronDown className="size-4 text-[var(--ink-3)]" strokeWidth={1.5} />
                   </button>
                   {refMenuOpen && (
-                    <div className="lf-enter absolute left-0 top-10 z-30 w-44 rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] p-1.5 shadow-[var(--shadow-lg)]">
+                    <div className="lf-enter absolute left-3 top-full z-30 mt-1 w-48 sm:left-0 rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] p-1.5 shadow-[var(--shadow-lg)]">
                       <button
                         onClick={() => {
                           setRefMenuOpen(false);
@@ -701,7 +733,7 @@ export default function HomePage() {
                         }}
                         className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-[var(--ink-1)] hover:bg-[var(--panel-2)]"
                       >
-                        <Upload className="h-3.5 w-3.5 text-[var(--ink-3)]" />
+                        <Upload className="size-4 text-[var(--ink-3)]" />
                         <span>上传图片</span>
                       </button>
                       <button
@@ -711,7 +743,7 @@ export default function HomePage() {
                         }}
                         className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-[var(--ink-1)] hover:bg-[var(--panel-2)]"
                       >
-                        <Package className="h-3.5 w-3.5 text-[var(--ink-3)]" />
+                        <Package className="size-4 text-[var(--ink-3)]" />
                         <span>从商品选择</span>
                       </button>
                       <button
@@ -721,7 +753,7 @@ export default function HomePage() {
                         }}
                         className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-[var(--ink-1)] hover:bg-[var(--panel-2)]"
                       >
-                        <FolderOpen className="h-3.5 w-3.5 text-[var(--ink-3)]" />
+                        <FolderOpen className="size-4 text-[var(--ink-3)]" />
                         <span>从素材选择</span>
                       </button>
                     </div>
@@ -730,33 +762,34 @@ export default function HomePage() {
 
                 <button
                   onClick={handleUseDemoProduct}
-                  className="h-8 whitespace-nowrap rounded-lg border border-[var(--border)] px-2.5 text-xs text-[var(--ink-3)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--panel-2)] hover:text-[var(--ink-1)]"
+                  className="min-h-10 whitespace-nowrap rounded-lg px-2.5 text-xs text-[var(--ink-2)] transition-colors hover:bg-[var(--panel-2)] hover:text-[var(--ink-1)]"
                 >
                   使用示例商品
                 </button>
 
                 {/* Creation Mode */}
-                <div className="relative">
+                <div className="sm:relative">
                   <button
+                    aria-expanded={modeMenuOpen}
                     onClick={() => {
                       setModeMenuOpen(!modeMenuOpen);
                       setBrandMenuOpen(false);
                       setRefMenuOpen(false);
                     }}
-                    className="flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-2.5 text-xs font-medium text-[var(--ink-1)] transition-colors hover:border-[var(--border-strong)]"
+                    className="flex min-h-10 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-2.5 text-xs font-medium text-[var(--ink-1)] transition-colors hover:border-[var(--border-strong)]"
                   >
                     {creationMode === "agent" ? (
-                      <Workflow className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.6} />
+                      <Workflow className="size-4 text-[var(--accent)]" strokeWidth={1.6} />
                     ) : creationMode === "image" ? (
-                      <ImageIcon className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.6} />
+                      <ImageIcon className="size-4 text-[var(--accent)]" strokeWidth={1.6} />
                     ) : (
-                      <Video className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.6} />
+                      <Video className="size-4 text-[var(--accent)]" strokeWidth={1.6} />
                     )}
                     <span>{modeLabels[creationMode].label}</span>
-                    <ChevronDown className="h-3.5 w-3.5 text-[var(--ink-3)]" strokeWidth={1.5} />
+                    <ChevronDown className="size-4 text-[var(--ink-3)]" strokeWidth={1.5} />
                   </button>
                   {modeMenuOpen && (
-                    <div className="lf-enter absolute left-0 top-10 z-30 w-64 rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] p-1.5 shadow-[var(--shadow-lg)]">
+                    <div className="lf-enter absolute left-3 top-full z-30 mt-1 w-64 sm:left-0 rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] p-1.5 shadow-[var(--shadow-lg)]">
                       {(["agent", "image", "video"] as CreationMode[]).map((m) => (
                         <button
                           key={m}
@@ -770,6 +803,7 @@ export default function HomePage() {
                               if (prompt.trim() === lastSuggestion.current) setPrompt("");
                             }
                             setCreationMode(m);
+                            if (m !== "agent") setHeroTab("generate");
                             setModeMenuOpen(false);
                           }}
                           className="flex w-full items-start justify-between rounded-lg px-3 py-2 text-left transition-colors hover:bg-[var(--panel-2)]"
@@ -778,7 +812,7 @@ export default function HomePage() {
                             <div className="text-xs font-medium text-[var(--ink-1)]">
                               {modeLabels[m].label}
                             </div>
-                            <div className="mt-0.5 text-[11px] text-[var(--ink-3)]">
+                            <div className="mt-0.5 text-meta text-[var(--ink-3)]">
                               {modeLabels[m].desc}
                             </div>
                           </div>
@@ -793,44 +827,46 @@ export default function HomePage() {
 
                 <button
                   onClick={() => setSkillModalOpen(true)}
-                  className="flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-2.5 text-xs text-[var(--ink-2)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink-1)]"
+                  className="flex min-h-10 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-2.5 text-xs text-[var(--ink-2)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink-1)]"
                 >
-                  <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--ink-3)]" strokeWidth={1.5} />
+                  <SlidersHorizontal className="size-4 text-[var(--ink-3)]" strokeWidth={1.5} />
                   <span>技能</span>
                 </button>
 
                 {/* Manual Confirm */}
                 <button
+                  aria-pressed={manualConfirm}
                   onClick={() => setManualConfirm(!manualConfirm)}
                   title="结构操作直接执行，消耗算力的生成先询问确认"
-                  className={`flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-xs transition-colors ${
+                  className={`flex min-h-10 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-xs transition-colors ${
                     manualConfirm
                       ? "border-[var(--auto)]/35 bg-[var(--auto-soft)] text-[var(--auto)]"
                       : "border-[var(--border)] bg-[var(--panel-2)] text-[var(--ink-3)]"
                   }`}
                 >
-                  <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.6} />
+                  <ShieldCheck className="size-4" strokeWidth={1.6} />
                   <span>手动确认</span>
                 </button>
 
                 {/* Brand Kit */}
-                <div className="relative">
+                <div className="sm:relative">
                   <button
+                    aria-expanded={brandMenuOpen}
                     onClick={() => {
                       setBrandMenuOpen(!brandMenuOpen);
                       setModeMenuOpen(false);
                       setRefMenuOpen(false);
                     }}
-                    className="flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-2.5 text-xs text-[var(--ink-2)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink-1)]"
+                    className="flex min-h-10 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-2.5 text-xs text-[var(--ink-2)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink-1)]"
                   >
-                    <Layers className="h-3.5 w-3.5 text-[var(--ink-3)]" strokeWidth={1.5} />
-                    <span className="max-w-[140px] truncate">
-                      {activeBrandKit ? `品牌：${activeBrandKit.name}` : "品牌套件：未设定"}
+                    <Layers className="size-4 text-[var(--ink-3)]" strokeWidth={1.5} />
+                    <span className="max-w-28 truncate">
+                      {activeBrandKit ? `品牌：${activeBrandKit.name}` : "品牌套件"}
                     </span>
-                    <ChevronDown className="h-3.5 w-3.5 text-[var(--ink-3)]" strokeWidth={1.5} />
+                    <ChevronDown className="size-4 text-[var(--ink-3)]" strokeWidth={1.5} />
                   </button>
                   {brandMenuOpen && (
-                    <div className="lf-enter absolute left-0 top-10 z-30 w-64 rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] p-1.5 shadow-[var(--shadow-lg)]">
+                    <div className="lf-enter absolute right-3 top-full z-30 mt-1 w-64 sm:right-0 rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] p-1.5 shadow-[var(--shadow-lg)]">
                       <button
                         onClick={() => {
                           setActiveBrandKitId(null);
@@ -869,52 +905,38 @@ export default function HomePage() {
                 </div>
               </div>
 
-              <div className="flex items-center gap-2">
-                {/* Resident Stop Control (ai-console.md §4) */}
-                <button
-                  type="button"
-                  disabled={!submitting}
-                  onClick={handleStop}
-                  title="停止当前执行"
-                  className={`flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-xs font-medium transition-colors ${
-                    submitting
-                      ? "border-[var(--down)]/45 bg-[var(--down-soft)] text-[var(--down)] hover:bg-[var(--down)]/20"
-                      : "border-[var(--border)] bg-[var(--panel-2)] text-[var(--ink-3)] opacity-45 cursor-not-allowed"
-                  }`}
-                >
-                  <Square className="h-3 w-3 fill-current" />
-                  <span>停止</span>
-                </button>
-
-                <button
-                  disabled={!prompt.trim() || submitting || images.length>limit}
-                  onClick={handleSubmit}
-                  className="lf-btn-primary flex h-9 items-center gap-2 whitespace-nowrap rounded-lg px-4 text-xs"
-                >
-                  {submitting && (
-                    <span className="lf-live-dot h-2 w-2 rounded-full bg-[var(--on-accent)]" />
-                  )}
-                  <span>
-                    {submitting
-                      ? "编排中"
-                      : heroTab === "canvas" || creationMode === "agent"
-                        ? "进入画布编排"
-                        : "立即生成"}
-                  </span>
-                  <ArrowRight className="h-3.5 w-3.5" strokeWidth={2} />
-                </button>
+              <div className="ml-auto flex items-center justify-end gap-3 max-sm:w-full">
+                {submitting ? (
+                  <button
+                    type="button"
+                    onClick={handleStop}
+                    className="flex min-h-10 items-center justify-center gap-2 rounded-lg border border-[var(--down)]/45 bg-[var(--down-soft)] px-4 text-sm font-medium text-[var(--down)] max-sm:w-full"
+                  >
+                    <Square className="size-3 fill-current" />
+                    停止当前执行
+                  </button>
+                ) : (
+                  <button
+                    disabled={!prompt.trim() || images.length > limit}
+                    onClick={handleSubmit}
+                    className="lf-btn-primary flex min-h-10 items-center justify-center gap-2 whitespace-nowrap rounded-lg px-5 text-sm max-sm:w-full"
+                  >
+                    {planning ? "进入画布编排" : "立即生成"}
+                    <ArrowRight size={17} />
+                  </button>
+                )}
               </div>
             </div>
           </div>
 
-          <div className="flex items-center justify-between gap-3 text-xs text-[var(--ink-2)]">
-            <strong className="text-sm text-[var(--ink-1)]">从任务开始</strong>
-            <Link className="ml-auto flex gap-1 hover:text-[var(--accent)]" href="/inspiration">
-              <Puzzle size={14} />
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-3 text-xs text-[var(--ink-2)] sm:gap-x-5 sm:pt-5">
+            <h2 className="mr-auto text-lg font-semibold text-[var(--ink-1)] sm:text-xl">从任务开始</h2>
+            <Link className="flex min-h-9 items-center gap-1.5 hover:text-[var(--accent)]" href="/inspiration">
+              <Puzzle size={16} />
               灵感采集
             </Link>
-            <Link className="flex gap-1 hover:text-[var(--accent)]" href="/skills">
-              全部技能 ({allSkills.length}) <ArrowRight size={14} />
+            <Link className="flex min-h-9 items-center gap-1 hover:text-[var(--accent)]" href="/skills">
+              全部技能 <span className="tabular-nums">({allSkills.length})</span><ArrowRight size={16} />
             </Link>
           </div>
           <TaskStarts active={selectedSkill?.id} skills={allSkills} onSelect={handlePickSkill} />
@@ -929,7 +951,7 @@ export default function HomePage() {
                     <button className="studio-secondary" onClick={() => setTasksDrawerOpen(true)}>查看生成任务</button>
                   )}
                   {quickResult.durationMs && (
-                    <span className="font-mono text-[11px] text-[var(--ink-3)] tabular-nums">
+                    <span className="font-mono text-meta text-[var(--ink-3)] tabular-nums">
                       · {(quickResult.durationMs / 1000).toFixed(2)}s
                     </span>
                   )}
@@ -962,7 +984,7 @@ export default function HomePage() {
         {/* Core Vertical Studio Apps — Asymmetric Bento Layout (product-ui.md §1) */}
         <section className="space-y-4">
           <div className="flex items-center justify-between">
-            <h2 className="text-base font-semibold tracking-tight text-[var(--ink-1)]">
+            <h2 className="text-xl font-semibold">
               热门 AI 应用
             </h2>
             <Link
@@ -994,7 +1016,7 @@ export default function HomePage() {
                     />
                   </div>
                   <div>
-                    <div className="flex items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="flex items-center gap-3">
                         <span
                           className={`flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border-strong)] bg-[var(--panel-2)] ${
@@ -1004,29 +1026,29 @@ export default function HomePage() {
                           <Icon className="h-4 w-4" strokeWidth={1.7} />
                         </span>
                         <div>
-                          <div className="flex items-center gap-2">
-                            <span className="text-[15px] font-semibold text-[var(--ink-1)]">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-lg font-semibold text-[var(--ink-1)]">
                               {app.name}
                             </span>
                             {app.badge && (
-                              <span className="rounded-md bg-[var(--accent-soft)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--accent)]">
+                              <span className="rounded-md bg-[var(--accent-soft)] px-1.5 py-0.5 font-mono text-meta font-semibold text-[var(--accent)]">
                                 {app.badge}
                               </span>
                             )}
                           </div>
-                          <div className="text-[11px] text-[var(--ink-3)]">{app.category}</div>
+                          <div className="text-meta text-[var(--ink-3)]">{app.category}</div>
                         </div>
                       </div>
-                      <span className="rounded-md border border-[var(--border)] bg-[var(--panel-2)] px-2 py-1 font-mono text-[11px] text-[var(--ink-2)] tabular-nums">
+                      <span className="rounded-md border border-[var(--border)] bg-[var(--panel-2)] px-2 py-1 font-mono text-meta text-[var(--ink-2)] tabular-nums">
                         {app.estimatedCredits} 额度
                       </span>
                     </div>
-                    <p className="mt-3 text-xs leading-relaxed text-[var(--ink-2)]">{app.tagline}</p>
-                    <div className="mt-4 flex flex-wrap gap-1.5">
+                    <p className="mt-3 text-base leading-relaxed text-[var(--ink-2)]">{app.tagline}</p>
+                    <div className="mt-4 space-y-1.5">
                       {app.guideSteps.map((st, sIdx) => (
                         <span
                           key={sIdx}
-                          className="rounded-md border border-[var(--border)] bg-[var(--page)]/70 px-2.5 py-1 text-[11px] text-[var(--ink-2)]"
+                          className="flex items-baseline gap-2 text-xs text-[var(--ink-2)]"
                         >
                           <span className="mr-1 font-mono text-[var(--ink-3)]">0{sIdx + 1}</span>
                           {st}
@@ -1034,7 +1056,7 @@ export default function HomePage() {
                       ))}
                     </div>
                   </div>
-                  <div className="mt-5 flex items-center justify-between border-t border-[var(--border)] pt-3.5 text-xs">
+                  <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] pt-3.5 text-xs">
                     <span className="text-[var(--ink-3)]">支持商品 / 素材直选与画布联动</span>
                     <span className="flex items-center gap-1 font-medium text-[var(--accent)] transition-transform group-hover:translate-x-0.5">
                       进入工作台 <ArrowRight className="h-3.5 w-3.5" />
@@ -1046,7 +1068,7 @@ export default function HomePage() {
           </div>
 
           {/* Row 2: 6 Precision Utility Tiles */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {gridApps.map((app) => (
               <Link
                 key={app.slug}
@@ -1058,16 +1080,16 @@ export default function HomePage() {
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-sm font-medium text-[var(--ink-1)]">{app.name}</span>
-                      <span className="shrink-0 font-mono text-[11px] text-[var(--ink-3)] tabular-nums">
+                      <span className="shrink-0 font-mono text-meta text-[var(--ink-3)] tabular-nums">
                         {app.estimatedCredits} 额度
                       </span>
                     </div>
-                    <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-[var(--ink-2)]">
+                    <p className="mt-2 text-sm leading-relaxed text-[var(--ink-2)]">
                       {app.tagline}
                     </p>
                   </div>
                 </div>
-                <div className="mt-auto flex items-center justify-between border-t border-[var(--border)] pt-3.5 text-xs text-[var(--ink-3)]">
+                <div className="mt-auto flex items-center justify-between pt-2 text-xs text-[var(--ink-3)]">
                   <span className="mt-3">{app.category}</span>
                   <span className="mt-3 flex items-center gap-1 transition-colors group-hover:text-[var(--accent)]">
                     打开工作台 <ArrowRight className="h-3 w-3" />
@@ -1081,7 +1103,7 @@ export default function HomePage() {
         {/* Hot Workflow Templates */}
         <section className="space-y-4">
           <div className="flex items-center justify-between">
-            <h2 className="text-base font-semibold tracking-tight text-[var(--ink-1)]">爆款模板</h2>
+            <h2 className="text-xl font-semibold">爆款模板</h2>
             <Link
               href="/templates"
               className="flex items-center gap-1 whitespace-nowrap text-xs text-[var(--ink-3)] transition-colors hover:text-[var(--ink-1)]"
@@ -1097,7 +1119,7 @@ export default function HomePage() {
                 <button
                   key={tab}
                   onClick={() => setTplFilter(tab)}
-                  className={`h-8 whitespace-nowrap rounded-lg px-3 text-xs transition-colors ${
+                  className={`min-h-9 whitespace-nowrap rounded-lg px-3 text-xs transition-colors ${
                     tplFilter === tab
                       ? "bg-[var(--panel-2)] font-medium text-[var(--ink-1)] shadow-[inset_0_1px_0_rgba(238,240,246,0.06)]"
                       : "text-[var(--ink-3)] hover:bg-[var(--bg)] hover:text-[var(--ink-1)]"
@@ -1116,12 +1138,13 @@ export default function HomePage() {
                 value={tplQuery}
                 onChange={(e) => setTplQuery(e.target.value)}
                 placeholder="搜索模板或行业"
-                className="h-8 w-48 rounded-lg border border-[var(--border)] bg-[var(--bg)] pl-9 pr-3 text-xs text-[var(--ink-1)] placeholder-[var(--ink-3)] outline-none focus:border-[var(--accent)]"
+                aria-label="搜索模板或行业"
+                className="h-10 w-56 rounded-lg border border-[var(--border)] bg-[var(--bg)] pl-9 pr-3 text-xs text-[var(--ink-1)] placeholder-[var(--ink-3)] outline-none focus:border-[var(--accent)]"
               />
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="lf-catalog">
             {filteredTemplates.slice(0, 12).map((tpl) => (
               <div
                 key={tpl.id}
@@ -1134,10 +1157,10 @@ export default function HomePage() {
                 >
                   <StudioImage image={tpl.cover} className="lf-cover-photo" />
                   <div className="flex items-center justify-between">
-                    <span className="rounded-md bg-black/55 px-2 py-0.5 text-[11px] text-white backdrop-blur-xs">
+                    <span className="rounded-md bg-black/55 px-2 py-0.5 text-meta text-white backdrop-blur-xs">
                       {tpl.tag}
                     </span>
-                    <span className="rounded-md bg-black/45 px-2 py-0.5 font-mono text-[11px] text-white/90 tabular-nums">
+                    <span className="rounded-md bg-black/70 px-2 py-0.5 font-mono text-meta text-white/90 tabular-nums">
                       {tpl.nodes.length} 节点
                     </span>
                   </div>
@@ -1148,14 +1171,14 @@ export default function HomePage() {
                         e.stopPropagation();
                         setRemakeTemplate(tpl);
                       }}
-                      className="lf-btn-primary h-8 whitespace-nowrap rounded-lg px-3 text-xs"
+                      className="lf-btn-primary min-h-9 whitespace-nowrap rounded-lg px-3 text-xs"
                     >
                       做同款
                     </button>
                   </div>
                 </div>
                 <div className="flex flex-1 flex-col p-4">
-                  <div className="truncate text-sm font-medium text-[var(--ink-1)]">{tpl.name}</div>
+                  <div className="text-base font-medium text-[var(--ink-1)]">{tpl.name}</div>
                   <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-[var(--ink-3)]">
                     {tpl.description}
                   </p>

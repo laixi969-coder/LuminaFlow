@@ -66,6 +66,21 @@ export function AppShell({ children, hideSidebar = false, fullBleed = false }: A
   const pathname = usePathname();
   const router = useRouter();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const menuButton = React.useRef<HTMLButtonElement>(null);
+  const drawer = React.useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = drawer.current;
+    if (!mobileNavOpen || !dialog) return;
+    dialog.showModal();
+    const desktop = window.matchMedia("(min-width: 48rem)");
+    const dismiss = () => { if (desktop.matches) setMobileNavOpen(false); };
+    desktop.addEventListener("change", dismiss);
+    return () => {
+      desktop.removeEventListener("change", dismiss);
+      dialog.close();
+      menuButton.current?.focus();
+    };
+  }, [mobileNavOpen]);
 
   const {
     sidebarCollapsed,
@@ -136,120 +151,58 @@ export function AppShell({ children, hideSidebar = false, fullBleed = false }: A
     { href: "/learn", label: "学习中心", icon: BookOpen },
   ];
 
-  const renderNavLinks = (collapsed: boolean) => (
-    <>
-      <div className="space-y-0.5">
-        {navItems.map((item) => {
-          const Icon = item.icon;
-          const active = item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
-          return (
-            <Link
-              key={item.href}
-              href={item.href}
-              onClick={() => setMobileNavOpen(false)}
-              className={`relative flex h-9 items-center gap-2.5 whitespace-nowrap rounded-lg px-2.5 text-[13.5px] transition-colors duration-150 ${
-                active
-                  ? "bg-[var(--panel-2)] font-medium text-[var(--ink-1)] shadow-[inset_0_1px_0_rgba(238,240,246,0.06)]"
-                  : "text-[var(--ink-2)] hover:bg-[var(--bg)] hover:text-[var(--ink-1)]"
-              }`}
-            >
-              {active && (
-                <span
-                  aria-hidden="true"
-                  className="absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r-full bg-[var(--accent)]"
-                />
-              )}
-              <Icon
-                className={`h-4 w-4 shrink-0 ${active ? "text-[var(--accent)]" : "text-[var(--ink-3)]"}`}
-                strokeWidth={1.6}
-              />
-              {!collapsed && <span className="truncate">{item.label}</span>}
-            </Link>
-          );
-        })}
-      </div>
-
-      <div className="mt-6 space-y-0.5">
-        {!collapsed && (
-          <div className="mb-2 px-2.5 text-[11px] font-medium tracking-wide text-[var(--ink-3)]">
-            创作
-          </div>
-        )}
-        {createItems.map((item) => {
-          const Icon = item.icon;
-          const active = pathname.startsWith(item.href);
-          return (
-            <Link
-              key={item.href}
-              href={item.href}
-              onClick={() => setMobileNavOpen(false)}
-              className={`relative flex h-9 items-center gap-2.5 whitespace-nowrap rounded-lg px-2.5 text-[13.5px] transition-colors duration-150 ${
-                active
-                  ? "bg-[var(--panel-2)] font-medium text-[var(--ink-1)] shadow-[inset_0_1px_0_rgba(238,240,246,0.06)]"
-                  : "text-[var(--ink-2)] hover:bg-[var(--bg)] hover:text-[var(--ink-1)]"
-              }`}
-            >
-              {active && (
-                <span
-                  aria-hidden="true"
-                  className="absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r-full bg-[var(--accent)]"
-                />
-              )}
-              <Icon
-                className={`h-4 w-4 shrink-0 ${active ? "text-[var(--accent)]" : "text-[var(--ink-3)]"}`}
-                strokeWidth={1.6}
-              />
-              {!collapsed && <span className="truncate">{item.label}</span>}
-            </Link>
-          );
-        })}
-
-      </div>
-
-      <div className="mt-6 space-y-0.5">
-        <div className="mb-2 flex items-center justify-between px-2.5">
-          {!collapsed && (
-            <span className="text-[11px] font-medium tracking-wide text-[var(--ink-3)]">画布</span>
-          )}
-          <button
-            onClick={handleNewCanvas}
-            title="新建画布"
-            aria-label="新建画布"
-            className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--ink-3)] transition-colors hover:bg-[var(--panel-2)] hover:text-[var(--ink-1)]"
-          >
-            <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
-          </button>
+  const renderNavLinks = (collapsed: boolean) => {
+    const link = ({ href, label, icon: Icon }: (typeof navItems)[number]) => {
+      const active = pathname === href || (href !== "/" && pathname.startsWith(href + "/"));
+      return (
+        <Link
+          key={href}
+          href={href}
+          aria-label={label}
+          title={label}
+          aria-current={active ? "page" : undefined}
+          onClick={() => setMobileNavOpen(false)}
+          className={`flex min-h-11 items-center gap-3 rounded-lg px-3 text-sm transition-colors md:min-h-10 ${
+            active
+              ? "bg-[var(--panel-2)] font-semibold text-[var(--ink-1)]"
+              : "text-[var(--ink-2)] hover:bg-[var(--bg)] hover:text-[var(--ink-1)]"
+          } ${collapsed ? "justify-center" : ""}`}
+        >
+          <Icon
+            size={18}
+            className={active ? "text-[var(--accent)]" : "text-[var(--ink-3)]"}
+            strokeWidth={active ? 2 : 1.7}
+          />
+          {!collapsed && <span className="truncate">{label}</span>}
+        </Link>
+      );
+    };
+    return (
+      <>
+        <div className="space-y-1">{navItems.map(link)}</div>
+        <div className="mt-5 space-y-1">
+          {!collapsed && <div className="mb-2 px-3 text-meta font-medium text-[var(--ink-3)]">创作</div>}
+          {createItems.map(link)}
         </div>
-        {activeProjects.map((proj) => {
-          const active = pathname === `/canvas/${proj.id}`;
-          return (
-            <Link
-              key={proj.id}
-              href={`/canvas/${proj.id}`}
-              onClick={() => setMobileNavOpen(false)}
-              className={`relative flex h-9 items-center gap-2.5 whitespace-nowrap rounded-lg px-2.5 text-[13px] transition-colors duration-150 ${
-                active
-                  ? "bg-[var(--panel-2)] font-medium text-[var(--ink-1)]"
-                  : "text-[var(--ink-2)] hover:bg-[var(--bg)] hover:text-[var(--ink-1)]"
-              }`}
+        <div className="mt-5 space-y-1 border-t border-[var(--border)] pt-4">
+          <div className={`flex items-center ${collapsed ? "justify-center" : "justify-between pl-3 pr-1"}`}>
+            {!collapsed && <span className="text-meta font-medium text-[var(--ink-3)]">画布</span>}
+            <button
+              onClick={handleNewCanvas}
+              title="新建画布"
+              aria-label="新建画布"
+              className="grid size-8 place-items-center rounded-lg text-[var(--ink-2)] hover:bg-[var(--panel-2)] hover:text-[var(--ink-1)]"
             >
-              {active && (
-                <span
-                  aria-hidden="true"
-                  className="absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r-full bg-[var(--accent)]"
-                />
-              )}
-              <Workflow
-                className={`h-4 w-4 shrink-0 ${active ? "text-[var(--accent)]" : "text-[var(--ink-3)]"}`}
-                strokeWidth={1.5}
-              />
-              {!collapsed && <span className="truncate">{proj.name}</span>}
-            </Link>
-          );
-        })}
-      </div>
-    </>
-  );
+              <Plus size={17} />
+            </button>
+          </div>
+          {activeProjects.map((project) =>
+            link({ href: "/canvas/" + project.id, label: project.name, icon: Workflow })
+          )}
+        </div>
+      </>
+    );
+  };
 
   return (
     <div className="flex h-dvh w-screen overflow-hidden bg-[var(--page)] text-[var(--ink-1)]">
@@ -265,18 +218,16 @@ export function AppShell({ children, hideSidebar = false, fullBleed = false }: A
       {!hideSidebar && (
         <aside
           className={`hidden shrink-0 flex-col border-r border-[var(--border)] bg-[var(--rail)] transition-[width] duration-200 ease-[var(--ease-out)] md:flex ${
-            sidebarCollapsed ? "w-16" : "w-60"
+            sidebarCollapsed ? "w-[4.5rem]" : "w-56 xl:w-60"
           }`}
         >
-          <div className="flex h-14 items-center justify-between px-4">
-            <Link href="/" className="flex items-center gap-2.5 overflow-hidden whitespace-nowrap">
-              <BrandMark />
-              {!sidebarCollapsed && (
-                <span className="truncate text-[15px] font-semibold tracking-tight text-[var(--ink-1)]">
-                  LuminaFlow
-                </span>
-              )}
-            </Link>
+          <div className={`flex h-16 shrink-0 items-center px-4 ${sidebarCollapsed ? "justify-center" : "justify-between"}`}>
+            {!sidebarCollapsed && (
+              <Link href="/" className="flex items-center gap-2.5 overflow-hidden whitespace-nowrap">
+                <BrandMark />
+                <span className="truncate text-lg font-semibold tracking-tight">LuminaFlow</span>
+              </Link>
+            )}
             <button
               onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
               title={sidebarCollapsed ? "展开导航" : "收起导航"}
@@ -298,7 +249,9 @@ export function AppShell({ children, hideSidebar = false, fullBleed = false }: A
           <div className="border-t border-[var(--border)] p-3">
             <button
               onClick={() => setApiModalOpen(true)}
-              className="flex h-9 w-full items-center justify-between rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--panel-2)]"
+              title={hasLiveApi ? "接口已连接 · API 配置" : "本地预览模式 · API 配置"}
+              aria-label={hasLiveApi ? "接口已连接 · API 配置" : "本地预览模式 · API 配置"}
+              className="flex h-10 w-full items-center justify-center gap-3 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--panel-2)]"
             >
               <span className="flex items-center gap-2 truncate">
                 <span
@@ -313,7 +266,7 @@ export function AppShell({ children, hideSidebar = false, fullBleed = false }: A
                 )}
               </span>
               {!sidebarCollapsed && (
-                <span className="font-mono text-[11px] text-[var(--ink-3)]">API</span>
+                <span className="font-mono text-meta text-[var(--ink-3)]">API</span>
               )}
             </button>
           </div>
@@ -322,13 +275,16 @@ export function AppShell({ children, hideSidebar = false, fullBleed = false }: A
 
       {/* Mobile Drawer Sidebar */}
       {!hideSidebar && mobileNavOpen && (
-        <div
+        <dialog
+          ref={drawer}
+          aria-label="主导航"
+          onCancel={() => setMobileNavOpen(false)}
           onClick={() => setMobileNavOpen(false)}
-          className="fixed inset-0 z-50 flex bg-black/70 backdrop-blur-xs md:hidden"
+          className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none bg-transparent text-[var(--ink-1)] backdrop:bg-black/70"
         >
           <aside
             onClick={(e) => e.stopPropagation()}
-            className="lf-enter flex h-full w-64 flex-col border-r border-[var(--border-strong)] bg-[var(--rail)]"
+            className="lf-enter flex h-full w-72 max-w-full flex-col border-r border-[var(--border-strong)] bg-[var(--rail)]"
           >
             <div className="flex h-14 items-center justify-between border-b border-[var(--border)] px-4">
               <Link
@@ -337,7 +293,7 @@ export function AppShell({ children, hideSidebar = false, fullBleed = false }: A
                 className="flex items-center gap-2.5"
               >
                 <BrandMark />
-                <span className="text-[15px] font-semibold tracking-tight text-[var(--ink-1)]">
+                <span className="text-base font-semibold tracking-tight text-[var(--ink-1)]">
                   LuminaFlow
                 </span>
               </Link>
@@ -368,31 +324,33 @@ export function AppShell({ children, hideSidebar = false, fullBleed = false }: A
                   />
                   <span>{hasLiveApi ? "已接入实调 API" : "本地预览模式"}</span>
                 </span>
-                <span className="font-mono text-[11px] text-[var(--accent)]">API 配置</span>
+                <span className="font-mono text-meta text-[var(--accent)]">API 配置</span>
               </button>
             </div>
           </aside>
-        </div>
+        </dialog>
       )}
 
       {/* Main Column */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {!fullBleed && (
-          <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--rail)]/85 px-4 backdrop-blur-md sm:px-6">
-            <div className="flex min-w-0 items-center gap-2.5">
+          <header className="flex min-h-[3.75rem] shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--rail)] px-3 sm:min-h-16 sm:px-5">
+            <div className="flex min-w-0 items-center gap-0 sm:gap-2.5">
               {!hideSidebar && (
                 <button
                   onClick={() => setMobileNavOpen(true)}
                   aria-label="打开导航菜单"
-                  className="flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--bg)] text-[var(--ink-2)] md:hidden"
+                  ref={menuButton}
+                  aria-expanded={mobileNavOpen}
+                  className="grid size-11 shrink-0 place-items-center rounded-lg text-[var(--ink-2)] md:hidden"
                 >
                   <Menu className="h-4 w-4" />
                 </button>
               )}
               {hideSidebar && (
-                <Link href="/" className="flex items-center gap-2.5 whitespace-nowrap">
+                <Link href="/" aria-label="LuminaFlow 主页" className="flex items-center gap-2.5 whitespace-nowrap">
                   <BrandMark />
-                  <span className="text-[15px] font-semibold tracking-tight text-[var(--ink-1)]">
+                  <span className="hidden text-lg font-semibold tracking-tight sm:inline">
                     LuminaFlow
                   </span>
                 </Link>
@@ -401,33 +359,35 @@ export function AppShell({ children, hideSidebar = false, fullBleed = false }: A
               {/* Global Cmd+K Quick Launcher */}
               <button
                 onClick={() => setCommandPaletteOpen(true)}
-                className="hidden h-9 items-center gap-2.5 whitespace-nowrap rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 text-xs text-[var(--ink-3)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink-2)] lg:flex"
+                aria-label="快速跳转应用、画布或教程"
+                title="快速跳转应用、画布或教程"
+                className="flex size-11 shrink-0 items-center justify-center gap-2.5 whitespace-nowrap rounded-lg text-xs text-[var(--ink-2)] transition-colors hover:bg-[var(--panel-2)] sm:size-10 xl:w-auto xl:border xl:border-[var(--border)] xl:bg-[var(--bg)] xl:px-3"
               >
-                <Search className="h-3.5 w-3.5" strokeWidth={1.6} />
-                <span>快速跳转应用、画布或教程</span>
-                <span className="ml-2 flex items-center gap-0.5">
+                <Search size={17} strokeWidth={1.7} />
+                <span className="hidden xl:inline">快速跳转应用、画布或教程</span>
+                <span className="ml-2 hidden items-center gap-0.5 xl:flex">
                   <span className="lf-kbd">⌘</span>
                   <span className="lf-kbd">K</span>
                 </span>
               </button>
             </div>
 
-            <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            <div className="lf-shell-actions flex shrink-0 items-center gap-0.5 lg:gap-2">
               <Link
                 href="/enterprise"
-                className={`hidden h-9 items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-xs transition-colors lg:flex ${
+                className={`hidden h-10 items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-xs transition-colors lg:flex ${
                   pathname === "/enterprise"
                     ? "border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)]"
                     : "border-[var(--border)] bg-[var(--bg)] text-[var(--ink-2)] hover:border-[var(--border-strong)] hover:text-[var(--ink-1)]"
                 }`}
               >
-                <Building2 className="h-3.5 w-3.5" strokeWidth={1.5} />
+                <Building2 className="size-4" strokeWidth={1.5} />
                 <span>定制服务</span>
               </Link>
 
               <button
                 onClick={() => setApiModalOpen(true)}
-                className="hidden h-9 items-center gap-2 whitespace-nowrap rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 text-xs text-[var(--ink-1)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--panel-2)] sm:flex"
+                className="hidden h-10 items-center gap-2 whitespace-nowrap rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 text-xs text-[var(--ink-1)] transition-colors hover:bg-[var(--panel-2)] sm:flex"
               >
                 <span
                   className={`h-1.5 w-1.5 rounded-full ${
@@ -435,31 +395,33 @@ export function AppShell({ children, hideSidebar = false, fullBleed = false }: A
                   }`}
                 />
                 <span>API 配置</span>
-                <span className="hidden font-mono text-[11px] text-[var(--ink-3)] md:inline">
+                <span className="hidden font-mono text-meta text-[var(--ink-3)] lg:inline">
                   {hasLiveApi ? "Live" : "Demo"}
                 </span>
               </button>
 
               <button
                 onClick={() => setDashboardModalOpen(true)}
+                aria-label={`算力余额 ${credits}，打开仪表盘`}
                 title="仪表盘 · 算力与存储管理"
-                className="flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 font-mono text-xs text-[var(--ink-2)] tabular-nums transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--panel-2)]"
+                className="flex h-10 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 sm:px-2.5 font-mono text-xs text-[var(--ink-2)] tabular-nums transition-colors hover:bg-[var(--panel-2)]"
               >
-                <Flame className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.6} />
-                <span className="text-[var(--ink-1)]">{credits}</span>
+                <Flame className="size-4 text-[var(--accent)]" strokeWidth={1.6} />
+                <span className="hidden max-w-14 truncate text-[var(--ink-1)] min-[24rem]:inline">{credits}</span>
               </button>
 
               <button
                 onClick={() => setTasksDrawerOpen(true)}
+                aria-label={runningTasks ? "生成任务 · " + runningTasks + " 项进行中" : "生成任务"}
                 title="生成任务队列"
-                className="flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs text-[var(--ink-2)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--panel-2)] hover:text-[var(--ink-1)]"
+                className="relative flex h-10 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 sm:px-2.5 text-xs text-[var(--ink-2)] transition-colors hover:bg-[var(--panel-2)] hover:text-[var(--ink-1)]"
               >
-                <ListChecks className="h-4 w-4 text-[var(--ink-3)]" strokeWidth={1.5} />
-                <span className="hidden sm:inline">生成任务</span>
+                <ListChecks className="size-[18px] text-[var(--ink-3)]" strokeWidth={1.5} />
+                <span className="hidden lg:inline">生成任务</span>
                 {runningTasks > 0 && (
-                  <span className="flex items-center gap-1 font-mono text-xs font-semibold text-[var(--accent)] tabular-nums">
+                  <span className="flex items-center gap-1 font-mono text-xs font-semibold text-[var(--accent)] tabular-nums max-lg:absolute max-lg:right-1 max-lg:top-2">
                     <span className="lf-live-dot h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />
-                    {runningTasks}
+                    <span className="hidden lg:inline">{runningTasks}</span>
                   </span>
                 )}
               </button>
@@ -468,9 +430,9 @@ export function AppShell({ children, hideSidebar = false, fullBleed = false }: A
                 onClick={() => setNotificationsOpen(true)}
                 title="消息中心"
                 aria-label="消息中心"
-                className="relative flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--bg)] text-[var(--ink-2)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--panel-2)] hover:text-[var(--ink-1)]"
+                className="relative flex size-10 items-center justify-center rounded-lg text-[var(--ink-2)] transition-colors hover:bg-[var(--panel-2)] hover:text-[var(--ink-1)]"
               >
-                <Bell className="h-4 w-4" strokeWidth={1.5} />
+                <Bell className="size-[18px]" strokeWidth={1.5} />
                 {unreadNotifs > 0 && (
                   <span className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />
                 )}
@@ -480,16 +442,17 @@ export function AppShell({ children, hideSidebar = false, fullBleed = false }: A
                 onClick={() => setAccountModalOpen(true)}
                 title="账户与团队"
                 aria-label="账户与团队"
-                className="flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--bg)] text-[var(--ink-2)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--panel-2)] hover:text-[var(--ink-1)]"
+                className="flex size-10 items-center justify-center rounded-lg text-[var(--ink-2)] transition-colors hover:bg-[var(--panel-2)] hover:text-[var(--ink-1)]"
               >
-                <User className="h-4 w-4" strokeWidth={1.5} />
+                <User className="size-[18px]" strokeWidth={1.5} />
               </button>
 
               <button
                 onClick={handleNewCanvas}
-                className="lf-btn-primary flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 text-xs"
+                aria-label="新建画布"
+                className="lf-btn-primary ml-1 flex h-10 min-w-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-sm sm:px-3.5"
               >
-                <Plus className="h-4 w-4" strokeWidth={2} />
+                <Plus className="size-[18px]" strokeWidth={2} />
                 <span className="hidden sm:inline">新建画布</span>
               </button>
             </div>

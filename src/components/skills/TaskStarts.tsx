@@ -58,7 +58,7 @@ export function TaskStarts({
   skills: SkillDefinition[];
 }) {
   return (
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
+    <div className="grid snap-x snap-proximity auto-cols-[min(48%,13rem)] grid-flow-col gap-3 overflow-x-auto p-1 -m-1 sm:auto-cols-[31%] lg:auto-cols-auto lg:grid-cols-5 lg:gap-4">
       {starts.map(([id, title, cover]) => {
         const skill = skills.find((s) => s.id === id);
         if (!skill) return null;
@@ -67,24 +67,30 @@ export function TaskStarts({
             key={id}
             aria-pressed={active === id}
             onClick={() => onSelect(skill)}
-            className="group relative overflow-hidden rounded-xl border border-[var(--border)] text-left hover:border-[var(--accent)] aria-pressed:border-[var(--accent)]"
+            className="group flex min-w-0 snap-start flex-col gap-2.5 text-left"
           >
-            <img
-              className="h-32 w-full object-cover motion-safe:transition-transform motion-safe:group-hover:scale-105"
-              src={studioImageUrl(cover, true)}
-              alt=""
-            />
-            <div className="absolute inset-0 flex flex-col justify-end bg-gradient-to-t from-black/95 via-black/35 to-transparent p-3 text-white">
-              <div className="flex items-center justify-between gap-1 text-sm font-semibold">
-                {title}
-                {active === id ? <Check size={16} /> : <ArrowUpRight size={15} />}
-              </div>
-              <span className="mt-1 truncate text-xs text-white/80">
-                {getWorkflow(skill)
-                  .deliverables.map((d) => d.name)
-                  .join(" · ")}
-              </span>
-            </div>
+            <span className="relative block aspect-[1.8] w-full overflow-hidden rounded-xl bg-[var(--panel-2)]">
+              <img
+                className="size-full object-cover transition-transform duration-300 motion-safe:group-hover:scale-105"
+                src={studioImageUrl(cover, true)}
+                alt=""
+              />
+              {active === id && (
+                <span className="absolute right-2 top-2 grid size-7 place-items-center rounded-lg bg-[var(--accent)] text-[var(--on-accent)]">
+                  <Check size={17} strokeWidth={2.5} />
+                </span>
+              )}
+            </span>
+            <span className="flex w-full items-center justify-between gap-1 text-base font-semibold group-hover:text-[var(--accent)] group-aria-pressed:text-[var(--accent)]">
+              {title}
+              <ArrowUpRight size={16} className="text-[var(--ink-3)] group-hover:text-[var(--accent)]" />
+            </span>
+            <span
+              className="-mt-1.5 line-clamp-2 text-xs text-[var(--ink-3)]"
+              title={getWorkflow(skill).deliverables.map(d => d.name).join(" · ")}
+            >
+              {getWorkflow(skill).deliverables.map(d => d.name).join(" · ")}
+            </span>
           </button>
         );
       })}
@@ -112,8 +118,8 @@ export function SkillPreview({ skill, projects }: { skill: SkillDefinition; proj
   );
   return (
     <section className="space-y-2 text-xs">
-      <div className="flex justify-between gap-2">
-        <strong>{p ? "最近一次交付" : "交付预览"}</strong>
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <strong className="text-base font-semibold">{p ? "最近一次交付" : "交付预览"}</strong>
         <span className="text-[var(--ink-2)]">
           {images || videos
             ? "图像 " + images + " · 视频 " + videos + " · 预估 " + (images * 11 + videos * 28) + " 积分"

@@ -61,7 +61,7 @@ export default function LearnPage() {
                 {featured.tags.map((tag) => (
                   <span
                     key={tag}
-                    className="rounded-md bg-black/35 px-2.5 py-1 text-[11px] text-white/85"
+                    className="rounded-md bg-black/35 px-2.5 py-1 text-meta text-white/85"
                   >
                     #{tag}
                   </span>
@@ -127,7 +127,7 @@ export default function LearnPage() {
                     style={{ background: tut.accentGradient }}
                   >
                     <StudioImage image={tut.cover} className="lf-cover-photo" />
-                    <div className="flex items-center justify-between text-[11px]">
+                    <div className="flex items-center justify-between text-meta">
                       <span className="rounded bg-black/50 px-2 py-0.5 text-white/90">
                         {tut.category}
                       </span>
@@ -135,7 +135,7 @@ export default function LearnPage() {
                         {tut.level}
                       </span>
                     </div>
-                    <div className="flex items-center gap-1.5 font-mono text-[11px] text-white/80 tabular-nums">
+                    <div className="flex items-center gap-1.5 font-mono text-meta text-white/80 tabular-nums">
                       <Clock className="h-3.5 w-3.5" strokeWidth={1.5} />
                       <span>{tut.readMinutes} 分钟阅读 · {tut.steps.length} 个实操步骤</span>
                     </div>

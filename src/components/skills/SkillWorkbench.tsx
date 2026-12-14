@@ -319,7 +319,7 @@ function RunBrief({
         }
       }}
     >
-      <h3 className="text-sm font-semibold">制作简报</h3>
+      <h3 className="text-lg font-semibold">制作简报</h3>
       {examples.length > 0 && (
         <div>
           <p className="mb-2 text-xs text-[var(--ink-2)]">
@@ -359,7 +359,7 @@ function RunBrief({
           onChange={(e) => setDetails(e.target.value)}
         />
       </label>
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <label>
           品牌套件
           <select
@@ -501,10 +501,8 @@ export function SkillWorkbench() {
         <>
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
-              <div className="mb-2 text-xs text-[var(--accent)]">
-                {selectedSkill.category}
-              </div>
-              <h2 className="text-2xl font-semibold">{selectedSkill.name}</h2>
+              <h2 className="text-xl font-semibold sm:text-2xl">{selectedSkill.name}</h2>
+              <p className="mt-1 text-xs text-[var(--ink-3)]">{selectedSkill.category}</p>
             </div>
             <div className="flex gap-1">
               <button
@@ -565,24 +563,24 @@ export function SkillWorkbench() {
           </div>
           <SkillPreview skill={selectedSkill} projects={state.projects} />
           <div>
-            <h3 className="mb-2 text-xs font-medium text-[var(--ink-3)]">
+            <h3 className="mb-2 text-base font-semibold">
               制作步骤
             </h3>
-            <ol className="list-decimal space-y-1 pl-4 text-sm text-[var(--ink-2)]">
+            <ol className="lf-reading list-decimal space-y-2 pl-5 text-[var(--ink-2)] marker:text-[var(--ink-3)]">
               {workflow.steps.map((s, i) => (
                 <li key={i}>{s}</li>
               ))}
             </ol>
           </div>
           <div>
-            <h3 className="mb-2 text-xs font-medium text-[var(--ink-3)]">
+            <h3 className="mb-2 text-base font-semibold">
               交付物
             </h3>
-            <div className="divide-y divide-[var(--border)] rounded-lg border border-[var(--border)]">
+            <div className="divide-y divide-[var(--border)]">
               {workflow.deliverables.map((d, i) => (
                 <div
                   key={i}
-                  className="flex items-center justify-between gap-2 px-3 py-2 text-sm"
+                  className="flex items-center justify-between gap-2 py-2 text-sm"
                   title={d.instruction}
                 >
                   <span>{d.name}</span>
@@ -593,7 +591,7 @@ export function SkillWorkbench() {
               ))}
             </div>
           </div>
-          <div className="space-y-1 text-xs text-[var(--ink-2)]">
+          <div className="space-y-2 text-sm text-[var(--ink-2)]">
             {workflow.checks.map((c, i) => (
               <p key={i} className="flex gap-2">
                 <Check size={13} className="mt-0.5 shrink-0 text-[var(--up)]" />
@@ -622,8 +620,8 @@ export function SkillWorkbench() {
     <div className="mx-auto max-w-[1440px] space-y-5 p-4 md:p-7">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">技能工作台</h1>
-          <p className="mt-1 text-sm text-[var(--ink-3)]">
+          <h1 className="text-2xl font-semibold sm:text-page">技能工作台</h1>
+          <p className="mt-1.5 text-base text-[var(--ink-2)]">
             选择制作方法，查看交付物，再把简报带到画布。
           </p>
         </div>
@@ -672,8 +670,8 @@ export function SkillWorkbench() {
           返回当前画布
         </button>
       )}
-      <div className="grid items-start gap-5 xl:grid-cols-[minmax(320px,.9fr)_minmax(400px,1.15fr)]">
-        <section className="lf-surface rounded-xl p-4">
+      <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(21rem,0.82fr)_minmax(0,1.18fr)]">
+        <section className="min-w-0 xl:sticky xl:top-6">
           <div className="flex flex-wrap gap-2">
             {(["全部", "已收藏", "我的技能"] as const).map((s) => (
               <button
@@ -692,7 +690,7 @@ export function SkillWorkbench() {
           <label className="relative mt-3 block">
             <Search
               size={15}
-              className="absolute left-3 top-3 text-[var(--ink-3)]"
+              className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--ink-3)]"
             />
             <input
               aria-label="搜索技能或交付物"
@@ -734,7 +732,7 @@ export function SkillWorkbench() {
           <div className="my-3 text-xs tabular-nums text-[var(--ink-3)]">
             {filtered.length} 项技能
           </div>
-          <div className="max-h-[45vh] space-y-1 overflow-y-auto xl:max-h-[64vh]">
+          <div className="max-h-[42dvh] space-y-1 overflow-y-auto px-1 py-1 xl:max-h-[max(16rem,calc(100dvh-19rem))]">
             {filtered.map((s) => (
               <button
                 key={s.id}
@@ -751,10 +749,10 @@ export function SkillWorkbench() {
                   className="mt-1 shrink-0 text-[var(--ink-3)]"
                 />
                 <span className="min-w-0 flex-1">
-                  <strong className="block text-sm font-medium">
+                  <strong className="block break-words text-base font-medium">
                     {s.name}
                   </strong>
-                  <span className="mt-0.5 block truncate text-xs text-[var(--ink-3)]">
+                  <span className="mt-1 block truncate text-meta text-[var(--ink-3)]">
                     {getWorkflow(s)
                       .deliverables.map((d) => d.name)
                       .join(" · ")}
@@ -774,7 +772,7 @@ export function SkillWorkbench() {
         </section>
         <section
           ref={detailRef}
-          className="lf-surface min-w-0 rounded-xl p-5 md:p-6"
+          className="lf-surface min-w-0 scroll-mt-4 rounded-xl p-4 md:p-6"
         >
           {author ? (
             <SkillAuthor

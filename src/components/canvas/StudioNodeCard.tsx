@@ -80,7 +80,7 @@ export function StudioNodeCard({ data, selected }: StudioNodeCardProps) {
 
   return (
     <div
-      className={`w-[320px] rounded-xl border bg-[var(--panel-2)] transition-colors duration-150 ${
+      className={`lf-studio-node w-[320px] rounded-xl border bg-[var(--panel-2)] transition-colors duration-150 ${
         selected ? "border-[var(--accent)]" : "border-[var(--border-strong)] hover:border-[var(--border-strong)]"
       }`}
     >
@@ -96,18 +96,20 @@ export function StudioNodeCard({ data, selected }: StudioNodeCardProps) {
           />
           <Icon className="h-4 w-4 shrink-0 text-[var(--ink-3)]" strokeWidth={1.5} />
           <input
+            aria-label="节点名称"
+            title={data.label}
             value={data.label}
             onChange={(e) => data.onUpdate?.({ label: e.target.value })}
-            className="nodrag min-w-0 flex-1 bg-transparent text-xs font-medium text-[var(--ink-1)] outline-none"
+            className="nodrag min-w-0 flex-1 bg-transparent text-sm font-semibold text-[var(--ink-1)] outline-none"
           />
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1">
           {data.nodeType !== "upload" && !(data.remake && ["script","text"].includes(data.nodeType)) && (
             <button
               onClick={data.onQuery || data.onRun}
               disabled={data.approved || (data.status === "running" && !data.remake && !data.onQuery)}
               title={data.approved ? "到作品模式解除锁定后可运行" : data.onQuery ? "查看生成任务" : "运行此节点"}
-              className="nodrag flex h-6 items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--panel-3)] px-2 text-[11px] font-medium text-[var(--ink-1)] transition-colors hover:bg-[var(--accent)] hover:text-[var(--on-accent)] disabled:opacity-50"
+              className="nodrag flex min-h-8 items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--panel-3)] px-2 text-xs font-medium text-[var(--ink-1)] transition-colors hover:bg-[var(--accent)] hover:text-[var(--on-accent)] disabled:opacity-50"
             >
               {data.status === "running" ? (
                 <Loader2 className="h-3 w-3 animate-spin" strokeWidth={1.5} />
@@ -163,7 +165,7 @@ export function StudioNodeCard({ data, selected }: StudioNodeCardProps) {
                 <div className="absolute bottom-2 right-2 flex gap-1">
                   <button
                     onClick={() => fileRef.current?.click()}
-                    className="rounded-md bg-black/75 px-2 py-1 text-[11px] text-[var(--ink-1)]"
+                    className="rounded-md bg-black/75 px-2 py-1 text-meta text-[var(--ink-1)]"
                   >
                     更换
                   </button>
@@ -173,14 +175,14 @@ export function StudioNodeCard({ data, selected }: StudioNodeCardProps) {
               <div className="grid grid-cols-2 gap-2">
                 <button
                   onClick={() => fileRef.current?.click()}
-                  className="flex h-20 flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-[var(--border-strong)] bg-[var(--bg)] text-[11px] text-[var(--ink-3)] hover:border-[var(--border-strong)] hover:text-[var(--ink-1)]"
+                  className="flex h-20 flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-[var(--border-strong)] bg-[var(--bg)] text-xs text-[var(--ink-3)] hover:border-[var(--border-strong)] hover:text-[var(--ink-1)]"
                 >
                   <Upload className="h-4 w-4" strokeWidth={1.5} />
                   <span>本地上传</span>
                 </button>
                 <button
                   onClick={() => data.onPickMedia?.()}
-                  className="flex h-20 flex-col items-center justify-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--bg)] text-[11px] text-[var(--ink-3)] hover:border-white/[0.2] hover:text-[var(--ink-1)]"
+                  className="flex h-20 flex-col items-center justify-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--bg)] text-xs text-[var(--ink-3)] hover:border-white/[0.2] hover:text-[var(--ink-1)]"
                 >
                   <Layers className="h-4 w-4" strokeWidth={1.5} />
                   <span>从商品/素材选</span>
@@ -206,7 +208,7 @@ export function StudioNodeCard({ data, selected }: StudioNodeCardProps) {
                 <select
                   value={data.voiceSpeed || "1.0x"}
                   onChange={(e) => data.onUpdate?.({ voiceSpeed: e.target.value })}
-                  className="h-8 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-1.5 font-mono text-[11px] text-[var(--ink-2)] outline-none"
+                  className="h-8 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-1.5 font-mono text-xs text-[var(--ink-2)] outline-none"
                 >
                   <option value="0.85x">0.85x</option>
                   <option value="1.0x">1.0x</option>
@@ -217,9 +219,10 @@ export function StudioNodeCard({ data, selected }: StudioNodeCardProps) {
             )}
             <textarea
               rows={4}
+              aria-label="节点内容"
               value={data.content || ""}
               onChange={(e) => data.onUpdate?.({ content: e.target.value })}
-              className="w-full resize-none rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5 text-xs leading-relaxed text-[var(--ink-1)] outline-none focus:border-[var(--accent)]"
+              className="w-full resize-none rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5 text-base leading-relaxed text-[var(--ink-1)] outline-none focus:border-[var(--accent)]"
             />
           </div>
         )}
@@ -229,7 +232,7 @@ export function StudioNodeCard({ data, selected }: StudioNodeCardProps) {
             {(data.shots || []).map((s, idx) => (
               <div
                 key={s.id}
-                className="space-y-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5 text-[11px]"
+                className="space-y-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5 text-meta"
               >
                 <div className="flex items-center justify-between font-medium text-[var(--ink-1)]">
                   <span>
@@ -261,7 +264,7 @@ export function StudioNodeCard({ data, selected }: StudioNodeCardProps) {
                     })
                   }
                   placeholder="画面描述"
-                  className="w-full rounded border border-[var(--border)] bg-[var(--panel-2)] px-2 py-1 text-[11px] text-[var(--ink-2)] outline-none focus:border-[var(--accent)]"
+                  className="w-full rounded border border-[var(--border)] bg-[var(--panel-2)] px-2 py-1 text-xs text-[var(--ink-2)] outline-none focus:border-[var(--accent)]"
                 />
                 <input
                   value={s.voiceover}
@@ -273,7 +276,7 @@ export function StudioNodeCard({ data, selected }: StudioNodeCardProps) {
                     })
                   }
                   placeholder="口播台词"
-                  className="w-full rounded border border-[var(--border)] bg-[var(--panel-2)] px-2 py-1 text-[11px] text-[var(--ink-3)] outline-none focus:border-[var(--accent)]"
+                  className="w-full rounded border border-[var(--border)] bg-[var(--panel-2)] px-2 py-1 text-xs text-[var(--ink-3)] outline-none focus:border-[var(--accent)]"
                 />
               </div>
             ))}
@@ -293,7 +296,7 @@ export function StudioNodeCard({ data, selected }: StudioNodeCardProps) {
                   ],
                 })
               }
-              className="flex h-7 w-full items-center justify-center gap-1 rounded-lg border border-dashed border-[var(--border-strong)] text-[11px] text-[var(--ink-3)] hover:border-white/[0.2] hover:text-[var(--ink-1)]"
+              className="flex h-7 w-full items-center justify-center gap-1 rounded-lg border border-dashed border-[var(--border-strong)] text-xs text-[var(--ink-3)] hover:border-white/[0.2] hover:text-[var(--ink-1)]"
             >
               <Plus className="h-3 w-3" /> 添加分镜
             </button>
@@ -334,7 +337,7 @@ export function StudioNodeCard({ data, selected }: StudioNodeCardProps) {
             </label>
             <Link
               href="/apps/director"
-              className="col-span-2 flex h-7 items-center justify-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--bg)] text-[11px] text-[var(--accent)] hover:bg-[var(--panel-3)]"
+              className="col-span-2 flex h-7 items-center justify-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--bg)] text-xs text-[var(--accent)] hover:bg-[var(--panel-3)]"
             >
               <ExternalLink className="h-3 w-3" /> 打开 3D 导演台全屏视口
             </Link>
@@ -350,7 +353,7 @@ export function StudioNodeCard({ data, selected }: StudioNodeCardProps) {
                 <select
                   value={data.editMode || "局部替换填充"}
                   onChange={(e) => data.onUpdate?.({ editMode: e.target.value })}
-                  className="h-7 flex-1 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 text-[11px] text-[var(--ink-1)] outline-none"
+                  className="h-7 flex-1 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 text-xs text-[var(--ink-1)] outline-none"
                 >
                   <option value="局部替换填充">局部替换填充</option>
                   <option value="抠图换背景">抠图换背景</option>
@@ -359,7 +362,7 @@ export function StudioNodeCard({ data, selected }: StudioNodeCardProps) {
                 </select>
                 <Link
                   href="/apps/region"
-                  className="flex h-7 items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 text-[11px] text-[var(--accent)] hover:bg-[var(--panel-3)]"
+                  className="flex h-7 items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 text-xs text-[var(--accent)] hover:bg-[var(--panel-3)]"
                 >
                   <ExternalLink className="h-3 w-3" /> 涂抹台
                 </Link>
@@ -367,10 +370,11 @@ export function StudioNodeCard({ data, selected }: StudioNodeCardProps) {
             )}
             <textarea
               rows={3}
+              aria-label="节点提示词"
               value={data.prompt || ""}
               onChange={(e) => data.onUpdate?.({ prompt: e.target.value })}
               placeholder="提示词（上游连线内容将自动注入）"
-              className="w-full resize-none rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5 text-xs text-[var(--ink-1)] placeholder-[var(--ink-3)] outline-none focus:border-[var(--accent)]"
+              className="w-full resize-none rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5 text-base text-[var(--ink-1)] placeholder-[var(--ink-3)] outline-none focus:border-[var(--accent)]"
             />
             <select
               value={
@@ -378,7 +382,7 @@ export function StudioNodeCard({ data, selected }: StudioNodeCardProps) {
                 (data.nodeType === "video" ? "kling-v2-6" : "fal-ai/flux-2-pro")
               }
               onChange={(e) => data.onUpdate?.({ model: e.target.value })}
-              className="h-8 w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-[11px] text-[var(--ink-2)] outline-none"
+              className="h-8 w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-xs text-[var(--ink-2)] outline-none"
             >
               {data.model &&
                 !(data.nodeType === "video" ? LATEST_VIDEO_MODELS : LATEST_IMAGE_MODELS).some(
@@ -390,11 +394,12 @@ export function StudioNodeCard({ data, selected }: StudioNodeCardProps) {
                 </option>
               ))}
             </select>
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               <select
+                aria-label="画幅"
                 value={data.aspectRatio || (data.nodeType === "video" ? "16:9" : "3:4")}
                 onChange={(e) => data.onUpdate?.({ aspectRatio: e.target.value })}
-                className="h-7 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-[11px] text-[var(--ink-2)] outline-none"
+                className="h-8 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 text-xs tabular-nums text-[var(--ink-2)] outline-none"
               >
                 <option value="1:1">1:1</option>
                 <option value="3:4">3:4</option>
@@ -406,7 +411,7 @@ export function StudioNodeCard({ data, selected }: StudioNodeCardProps) {
                 <select
                   value={data.duration || "5s"}
                   onChange={(e) => data.onUpdate?.({ duration: e.target.value })}
-                  className="h-7 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-[11px] text-[var(--ink-2)] outline-none"
+                  className="h-8 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 text-xs tabular-nums text-[var(--ink-2)] outline-none"
                 >
                   <option value="5s">5s</option>
                   <option value="10s">10s</option>
@@ -415,14 +420,14 @@ export function StudioNodeCard({ data, selected }: StudioNodeCardProps) {
                 <select
                   value={data.quality || "2K"}
                   onChange={(e) => data.onUpdate?.({ quality: e.target.value })}
-                  className="h-7 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-[11px] text-[var(--ink-2)] outline-none"
+                  className="h-8 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 text-xs tabular-nums text-[var(--ink-2)] outline-none"
                 >
                   <option value="1K">1K</option>
                   <option value="2K">2K</option>
                   <option value="4K">4K</option>
                 </select>
               )}
-              <span className="ml-auto font-mono text-[11px] text-[var(--ink-3)]">
+              <span className="ml-auto text-meta text-[var(--ink-3)]">
                 {data.status === "done"
                   ? "就绪"
                   : data.status === "running"
@@ -470,14 +475,14 @@ export function StudioNodeCard({ data, selected }: StudioNodeCardProps) {
               </>
             )}
             {data.outputNote && (
-              <div className="border-t border-[var(--border)] px-2.5 py-1.5 text-[11px] text-[var(--ink-3)]">
+              <div className="border-t border-[var(--border)] px-2.5 py-1.5 text-meta text-[var(--ink-3)]">
                 {data.outputNote}
               </div>
             )}
           </div>
         )}
         {!data.outputUrl && data.outputNote && (
-          <div className="rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 py-2 text-[11px] text-[var(--ink-2)]">
+          <div className="rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 py-2 text-meta text-[var(--ink-2)]">
             {data.outputNote}
           </div>
         )}

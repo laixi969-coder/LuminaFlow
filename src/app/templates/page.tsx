@@ -43,14 +43,14 @@ export default function TemplatesPage() {
 
   return (
     <AppShell>
-      <div className="mx-auto max-w-[1360px] space-y-6 px-6 py-8 lg:px-8">
+      <div className="mx-auto max-w-[1360px] space-y-6 px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
         {/* Hero Banner */}
-        <div className="flex flex-wrap items-end justify-between gap-4 rounded-2xl border border-[var(--border)] bg-[var(--panel-2)] p-6">
+        <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
-            <h1 className="text-[26px] font-medium leading-[1.2] tracking-[-0.015em] text-[var(--ink-1)]">
+            <h1 className="text-2xl font-semibold sm:text-page text-[var(--ink-1)]">
               一键爆款 · 海量电商设计与视频创意模板库
             </h1>
-            <p className="mt-1.5 text-sm text-[var(--ink-2)]">
+            <p className="mt-2 text-base text-[var(--ink-2)]">
               覆盖 {TEMPLATE_INDUSTRIES.length - 1} 大电商核心类目、{TEMPLATES.length}{" "}
               套多节点工作流模板；上传你的商品即可直接做同款或载入画布深度精修
             </p>
@@ -136,7 +136,7 @@ export default function TemplatesPage() {
             当前筛选条件下暂无模板
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="lf-catalog">
             {filtered.map((tpl) => (
               <div
                 key={tpl.id}
@@ -149,10 +149,10 @@ export default function TemplatesPage() {
                 >
                   <StudioImage image={tpl.cover} className="lf-cover-photo" />
                   <div className="flex items-center justify-between">
-                    <span className="rounded bg-black/55 px-2 py-0.5 text-[11px] text-[var(--ink-1)]">
+                    <span className="rounded bg-black/70 px-2 py-0.5 text-meta text-[var(--ink-1)]">
                       {tpl.format}
                     </span>
-                    <span className="rounded bg-black/55 px-2 py-0.5 font-mono text-[11px] text-white/90 tabular-nums">
+                    <span className="rounded bg-black/70 px-2 py-0.5 font-mono text-meta text-white/90 tabular-nums">
                       {tpl.nodes.length} 节点
                     </span>
                   </div>
@@ -165,7 +165,7 @@ export default function TemplatesPage() {
                           handleUseCanvas(tpl);
                         }}
                         title="直接载入节点画布"
-                        className="flex h-8 w-8 items-center justify-center rounded-lg bg-black/55 text-white hover:bg-black/80"
+                        className="flex h-8 w-8 items-center justify-center rounded-lg bg-black/70 text-white hover:bg-black/80"
                       >
                         <Workflow className="h-3.5 w-3.5" />
                       </button>

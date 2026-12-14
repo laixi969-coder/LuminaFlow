@@ -449,10 +449,10 @@ export function ArtworkEditor({
       aria-modal="true"
       aria-label="图像编辑台"
     >
-      <section className="flex max-h-[96vh] w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg)]">
+      <section className="flex max-h-[96dvh] w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg)]">
         <header className="flex items-center justify-between border-b border-[var(--border)] p-4">
           <div>
-            <h2 className="font-semibold">图像编辑台</h2>
+            <h2 className="text-lg font-semibold">图像编辑台</h2>
             <p className="text-xs text-[var(--ink-3)]">{node.data.label}</p>
           </div>
           <button
@@ -463,7 +463,7 @@ export function ArtworkEditor({
             <X size={16} />
           </button>
         </header>
-        <div className="grid min-h-0 overflow-auto lg:grid-cols-[minmax(0,1fr)_290px]">
+        <div className="grid min-h-0 grid-cols-1 overflow-auto lg:grid-cols-[minmax(0,1fr)_21rem]">
           <div className="flex min-h-48 flex-col items-center justify-center gap-3 bg-[var(--page)] p-3 lg:sticky lg:top-0 lg:self-start">
             {base ? (
               <div
@@ -500,7 +500,7 @@ export function ArtworkEditor({
                 {marks.map((m, i) => (
                   <span
                     key={i}
-                    className="pointer-events-none absolute grid h-5 w-5 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-[var(--accent)] text-[10px] font-semibold text-black"
+                    className="pointer-events-none absolute grid h-5 w-5 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-[var(--accent)] text-meta font-semibold text-black"
                     style={{ left: m.x * 100 + "%", top: m.y * 100 + "%" }}
                   >
                     {i + 1}

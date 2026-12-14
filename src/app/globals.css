@@ -2,6 +2,20 @@
 @import "tailwindcss";
 @import "@xyflow/react/dist/style.css";
 
+/* Use a shared reading scale without scaling React Flow geometry or spacing. */
+@theme {
+  --text-meta: 0.8125rem;
+  --text-meta--line-height: 1.45;
+  --text-xs: 0.875rem;
+  --text-xs--line-height: 1.45;
+  --text-sm: 0.9375rem;
+  --text-sm--line-height: 1.5;
+  --text-base: 1rem;
+  --text-base--line-height: 1.625;
+  --text-page: 1.75rem;
+  --text-page--line-height: 1.28;
+}
+
 :root {
   /* Product Substrate — Obsidian Darkroom Ramp (cool-obsidian tinted dark, steps UP in lightness) */
   --page: #0a0b0e;
@@ -15,7 +29,7 @@
   /* Ink — AA contrast verified against --bg (#12151c) */
   --ink-1: #eef0f6;
   --ink-2: #b4bac8;
-  --ink-3: #8c93a6; /* 5.3:1 on #12151c, 4.7:1 on #191d26 */
+  --ink-3: #9ba4b8; /* 5.9:1 or higher through panel-3 */
 
   /* Brand Accent (Warm Tungsten Amber) + Partner Agent-Auto (Steel Teal) */
   --accent: #e5a03b;
@@ -33,7 +47,7 @@
   /* Functional Semantics */
   --up: #3fcb86;
   --up-soft: rgba(63, 203, 134, 0.12);
-  --down: #f0645a;
+  --down: #ff8076;
   --down-soft: rgba(240, 100, 90, 0.12);
   --warn: #e5a03b;
 
@@ -45,7 +59,7 @@
   --shadow-lg: 0 32px 72px -32px rgba(2, 4, 10, 0.78), inset 0 1px 0 rgba(238, 240, 246, 0.06);
 
   /* Typography & Motion */
-  --font-sans: "HarmonyOS Sans SC", "PingFang SC", "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-sans: "HarmonyOS Sans SC", "PingFang SC", "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
   --font-mono: "JetBrains Mono", "SFMono-Regular", ui-monospace, Menlo, Monaco, Consolas, monospace;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
 }
@@ -65,6 +79,10 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   color-scheme: dark;
+  font-size: var(--text-base);
+  line-height: var(--text-base--line-height);
+  accent-color: var(--accent);
+  text-underline-offset: 0.18em;
 }
 
 h1,
@@ -77,11 +95,45 @@ p {
   text-wrap: pretty;
 }
 
+:where(p, h1, h2, h3, figcaption, .whitespace-pre-wrap) {
+  overflow-wrap: anywhere;
+}
+
+:where(input, textarea) {
+  caret-color: var(--accent);
+}
+
+::placeholder {
+  color: var(--ink-3);
+  opacity: 1;
+}
+
+:where(button:enabled, [role="button"], select:enabled, a[href]) {
+  cursor: pointer;
+}
+
+:where(button, a, label) > svg {
+  flex-shrink: 0;
+}
+
+.lf-reading {
+  max-inline-size: 36em;
+  font-size: var(--text-base);
+  line-height: 1.75;
+}
+
+.lf-catalog {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
+}
+
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
 
 /* Focus-visible universal accessibility ring */
+[role="button"]:focus-visible,
 button:focus-visible,
 a:focus-visible,
 input:focus-visible,
@@ -95,13 +147,11 @@ select:focus-visible {
 .lf-surface {
   background: var(--bg);
   border: 1px solid var(--border);
-  box-shadow: var(--shadow);
 }
 
 .lf-surface-interactive {
   background: var(--bg);
   border: 1px solid var(--border);
-  box-shadow: var(--shadow);
   transition: border-color 180ms var(--ease-out), background-color 180ms var(--ease-out), transform 180ms var(--ease-out);
 }
 
@@ -156,19 +206,20 @@ select:focus-visible {
   cursor: not-allowed;
 }
 
-/* Subtle top rim glow reserved exclusively for Hero Composer */
+/* The composer is one writing surface with a shared keyboard focus indicator. */
 .lf-composer-shell {
-  background:
-    radial-gradient(460px 180px at 88% -20%, rgba(229, 160, 59, 0.11), transparent 70%),
-    var(--bg);
+  container: composer / inline-size;
+  background: var(--bg);
   border: 1px solid var(--border-strong);
-  box-shadow: var(--shadow-lg);
-  transition: border-color 180ms var(--ease-out), box-shadow 180ms var(--ease-out);
+  transition: border-color 180ms var(--ease-out);
 }
 
 .lf-composer-shell:focus-within {
-  border-color: rgba(229, 160, 59, 0.42);
-  box-shadow: var(--shadow-lg), 0 0 0 3px var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.lf-composer-shell > textarea:focus-visible {
+  box-shadow: none;
 }
 
 /* Keycap signature */
@@ -176,14 +227,14 @@ select:focus-visible {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 20px;
-  height: 20px;
+  min-width: 1.4rem;
+  min-height: 1.4rem;
   padding: 0 5px;
   border-radius: 5px;
   border: 1px solid var(--border-strong);
   background: var(--panel-2);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--text-meta);
   line-height: 1;
   color: var(--ink-2);
 }
@@ -205,8 +256,8 @@ select:focus-visible {
 
 @keyframes lf-panel-enter {
   from {
-    opacity: 0;
-    transform: translateY(6px);
+    opacity: 0.85;
+    transform: translateY(4px);
   }
   to {
     opacity: 1;
@@ -252,12 +303,12 @@ select:focus-visible {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(232, 236, 244, 0.12);
+  background: rgba(232, 236, 244, 0.23);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(232, 236, 244, 0.24);
+  background: rgba(232, 236, 244, 0.38);
 }
 
 /* React Flow Darkroom Theme */
@@ -295,18 +346,273 @@ select:focus-visible {
 }
 
 .studio-field {
-  display: block; width: 100%; padding: .55rem .75rem; border: 1px solid var(--border-strong);
-  color: var(--ink-1); background: var(--page); border-radius: .5rem; font-size: .84rem;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 0.55rem 0.75rem;
+  border: 1px solid var(--border-strong);
+  color: var(--ink-1);
+  background: var(--page);
+  border-radius: 0.5rem;
+  font-size: var(--text-base);
+  line-height: 1.5;
 }
+
 .studio-secondary {
-  display: inline-flex; gap: .4rem; align-items: center; justify-content: center;
-  padding: .48rem .7rem; border-radius: .5rem; border: 1px solid var(--border-strong);
-  background: var(--bg); color: var(--ink-2); font-size: .8rem;
+  display: inline-flex;
+  gap: 0.4rem;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.25rem;
+  padding: 0.4rem 0.7rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
+  color: var(--ink-2);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs--line-height);
+  font-weight: 500;
 }
-.studio-secondary:hover, .skill-row:hover { background: var(--panel-2); color: var(--ink-1); }
-.studio-secondary[aria-pressed=true], .skill-row[aria-pressed=true] {
-  color: var(--accent); border-color: var(--accent); background: var(--accent-soft);
+
+.studio-secondary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
-.skill-row { display: flex; align-items: center; gap: .7rem; width: 100%; text-align: left; padding: .7rem; border: 1px solid transparent; border-radius: .5rem; }
-.skill-author label { display: block; font-size: .78rem; color: var(--ink-2); }
-.skill-author label .studio-field { margin-top: .35rem; }
+
+.studio-secondary:hover:not(:disabled),
+.skill-row:hover {
+  background: var(--panel-2);
+  color: var(--ink-1);
+}
+
+.studio-secondary[aria-pressed="true"],
+.skill-row[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.skill-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  width: 100%;
+  text-align: left;
+  padding: 0.75rem;
+  border: 1px solid transparent;
+  border-radius: 0.5rem;
+}
+
+.skill-row[aria-pressed="true"] .text-meta {
+  color: var(--ink-2);
+}
+
+.skill-author label {
+  display: block;
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+
+.skill-author label .studio-field {
+  margin-top: 0.4rem;
+}
+
+@media (max-width: 40rem), (pointer: coarse) {
+  :is(.studio-secondary, .lf-btn-primary, .lf-shell-actions > button, .lf-composer-tools button) {
+    min-height: 2.75rem;
+  }
+
+  /* Keep the keyboard from triggering automatic zoom on touch devices. */
+  input:not([type="range"], [type="checkbox"], [type="radio"], [type="color"]),
+  select,
+  textarea {
+    font-size: max(1rem, 16px);
+  }
+}
+
+@container composer (min-width: 38rem) {
+  .lf-composer-tools > div:first-child {
+    flex: 1 1 0;
+  }
+}
+
+@media (max-width: 39.999rem) {
+  .lf-composer-tools > div:first-child > button,
+  .lf-composer-tools > div:first-child > div > button {
+    display: flex;
+    min-width: 0;
+    width: 100%;
+    justify-content: center;
+    padding-inline: 0.375rem;
+  }
+}
+
+/* Measure the drawable area after the resizable assistant has taken its share. */
+.lf-canvas {
+  container: canvas / inline-size;
+}
+
+.lf-studio-node :is(input, select, textarea) {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.lf-canvas-top > div > button,
+.lf-canvas-tools > button,
+.lf-agent-panel > div:first-child button {
+  min-height: 2.125rem;
+  min-width: 2.125rem;
+  flex-shrink: 0;
+}
+
+.lf-canvas-tools > * {
+  flex-shrink: 0;
+}
+
+.lf-canvas-top .lf-project-bar > button.truncate {
+  flex-shrink: 1;
+}
+
+.lf-run-short {
+  display: none;
+}
+
+.lf-canvas-rail {
+  max-height: calc(100% - 9rem);
+}
+
+.lf-canvas-rail button {
+  flex-shrink: 0;
+}
+
+.lf-agent-panel {
+  container: assistant / inline-size;
+}
+
+@container assistant (max-width: 23rem) {
+  .lf-agent-panel > div:first-child button:has(span) svg {
+    display: none;
+  }
+}
+
+@container canvas (max-width: 72rem) {
+  .lf-save-time {
+    display: none;
+  }
+
+  .lf-canvas-actions > button > span.hidden {
+    display: none;
+  }
+}
+
+@container canvas (max-width: 47rem) {
+  .lf-canvas-top {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.375rem;
+  }
+
+  .lf-project-bar > button.truncate {
+    max-width: none;
+  }
+
+  .lf-canvas-actions {
+    min-height: 2.875rem;
+    justify-content: space-between;
+    gap: 0;
+  }
+
+  .lf-canvas-actions > button {
+    padding-inline: 0.375rem;
+    justify-content: center;
+  }
+
+  .lf-canvas-rail {
+    top: calc(50% + 1.5rem);
+    max-height: calc(100% - 12rem);
+  }
+}
+
+/* Keep zoom and both run actions visible without a horizontal scroll. */
+@container canvas (max-width: 43rem) {
+  .lf-canvas-tools {
+    display: grid;
+    width: min(96%, 25rem);
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    padding: 0.25rem;
+  }
+
+  .lf-canvas-tools > button {
+    width: 100%;
+    min-height: 2.5rem;
+    justify-content: center;
+    padding-inline: 0.25rem;
+  }
+
+  .lf-canvas-tools > .w-px,
+  .lf-canvas-tools > button > span.hidden,
+  .lf-run-long {
+    display: none;
+  }
+
+  .lf-run-short {
+    display: inline;
+  }
+
+  .lf-zoom,
+  .lf-run {
+    grid-column: span 2;
+  }
+
+  .lf-zoom {
+    gap: 0;
+    padding-inline: 0;
+  }
+
+  .lf-zoom input {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .lf-shortcuts {
+    bottom: 7rem;
+  }
+
+  .lf-canvas-rail {
+    top: 50%;
+    max-height: calc(100% - 14.5rem);
+  }
+
+  .lf-canvas .react-flow__minimap {
+    bottom: 6rem;
+  }
+}
+
+@container canvas (max-width: 30rem) {
+  .lf-canvas-top {
+    inset-inline: 0.5rem;
+    top: 0.5rem;
+  }
+
+  .lf-canvas-actions > button {
+    padding-inline: 0.25rem;
+    min-height: 2.5rem;
+  }
+
+  .lf-chat-name, .lf-api-name {
+    display: none;
+  }
+}
+
+@container canvas (max-width: 24rem) {
+  .lf-canvas-credits {
+    display: none;
+  }
+
+  .lf-canvas-top .lf-canvas-actions > button {
+    min-width: 0;
+    width: auto;
+    flex: 1;
+  }
+}
