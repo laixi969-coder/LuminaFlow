@@ -15,6 +15,13 @@ const negative = "(?:不含|不要|不做|不生成|不需要|不用|无需|去�
 const excludeFilm = new RegExp(negative + "(?:短视频|视频|短片|广告片)(?!封面)");
 const excludeImage = new RegExp(negative + "[^,，。；]{0,7}(?:主图|首图|封面|海报)");
 export const onlyText = (t: string) =>
+  (/(?:给|做|写|出|要|拟|秒|生成|设计).*(?:广告|短片|视频|口播|拍摄)(?:的)?(?:分镜)?(?:脚本|文案|策划案)(?:[,。！!]|$)/.test(
+    normalized(t),
+  ) &&
+    !/拍摄成片|同时制作|并制作|附带|带上|和脚本|以及脚本|主图|海报|封面|(?:剪|做|拍|输出|交付)(?:成|一条)?(?:视频|成片|短片)(?!脚本|文案)/.test(
+      t,
+    )) ||
+  /只(?:要|写|需|做|出).{0,30}(?:脚本|分镜表|文字稿)(?:$|[，。；,;])/.test(t) ||
   /只(?:写|做|要)(?:[0-9一二三四五六七八九十两]+(?:秒|个?镜头)的?)*(?:脚本|文字|文案|分镜)(?![和及与、](?:[0-9一二三四五六七八九十两]+张)?(?:主图|海报|封面|视频|图片))/.test(
     normalized(t),
   );
@@ -79,54 +86,110 @@ export function imageOrders(request: string): ImageOrder[] {
   }
   return list;
 }
-export function cutRequest(request: string): Cut | undefined {
+// A model can suggest pacing. Explicit timings, deliverables and the spending cap win.
+export function filmIntent(request: string) {
+  const t = normalized(request).replace(/(?:短)?视频封面/g, "");
+  return (
+    !onlyText(request) &&
+    !noFilm(request) &&
+    /视频|短片|广告片|宣传片|运镜|抖音广告|镜头|分镜|秒.{0,12}广告|广告.{0,12}秒|(?:拍|制作|做)(?:一条|一支).{0,16}广告|\bvideo\b/i.test(
+      t,
+    )
+  );
+}
+
+export function nativeSeconds(t: string) {
+  const m = normalized(t).match(new RegExp("(" + number + ")(?:秒|s)", "i"));
+  return m ? String(integer(m[1])) : "5";
+}
+
+export function planFilm(request: string, suggestion?: number, maxShots = 12) {
   if (noFilm(request) || onlyText(request)) return;
   const t = normalized(request);
-  const count = t.match(new RegExp("(" + number + ")(?:个|段)?(?:分镜头?|镜头|镜(?!头))"));
-  if (!count) return;
-  const n = integer(count[1]);
-  if (n < 1 || n > 12 || /[.\-]\d+(?:个|段)?(?:分镜|镜头|镜)/.test(t))
-    throw Error("支持 1 至 12 个镜头，请分段制作");
-  const each = t.match(
-    new RegExp("每(?:个|段|一)?(?:镜头|镜|段)?(?:时长|为|约)?(" + number + ")(?:秒|s)", "i"),
-  );
+  const perShot = t.match(new RegExp("(" + number + ")(?:秒|s)(?:一个镜头|一镜)(?!到底)", "i"));
+  const plain = perShot ? t.replace(perShot[0], "") : t;
+  const count = plain.match(new RegExp("(" + number + ")(?:个|段)?(?:分镜头?|镜头|镜(?!头))"));
+  const single = /一镜到底|单镜头|不切镜|不要分镜|单个镜头/.test(plain);
+  if (!count && !filmIntent(request) && !single) return;
+  const each =
+    perShot ??
+    t.match(new RegExp("每(?:一?个|段|一)?(?:镜头|镜|段)?(?:时长|为|约)?(" + number + ")(?:秒|s)", "i"));
   const total = t.replace(each?.[0] ?? "", "").match(new RegExp("(" + number + ")(?:秒|s)", "i"));
-  const duration = total ? integer(total[1]) : n * (each ? integer(each[1]) : 5);
-  if (each && duration !== n * integer(each[1]))
+  const audioTerms = "(?:旁白|配音|口播|字幕|背景音乐|音乐|配乐|BGM)";
+  const requested = t.replace(
+    new RegExp(
+      "(?:不需要|不要|不用|无需|不含|不加|不带|去掉|无|不)(?:添加|加|带)?" +
+        audioTerms +
+        "(?:(?:、|,|和|及|与|或|/|\\+)" +
+        audioTerms +
+        ")*",
+      "ig",
+    ),
+    "",
+  );
+  const asked = (key: string) => new RegExp(key, "i").test(requested);
+  const narration = asked("旁白|配音|口播"),
+    captions = asked("字幕"),
+    music = asked("音乐|配乐|BGM");
+  const fast = /快切|快节奏|卡点|蒙太奇/.test(t);
+  const slow = /慢节奏|舒缓|长镜头|沉浸/.test(t);
+  const sequence = fast || /多镜头|多场景|分镜拍摄|自动分镜/.test(t);
+  const post = narration || captions || music;
+  const segment = each ? integer(each[1]) : undefined;
+  const fixed = count ? integer(count[1]) : single ? 1 : undefined;
+  if (single && fixed !== 1) throw Error("一镜到底与指定镜头数冲突");
+  if ((fixed !== undefined && (fixed < 1 || fixed > 12)) || /[.\-]\d+(?:个|段)?(?:分镜|镜头|镜)/.test(t))
+    throw Error("支持 1 至 12 个镜头，请分段制作");
+  if (segment !== undefined && (segment < 1 || segment > 10)) throw Error("每镜时长需为 1 至 10 整秒");
+  const duration = total ? integer(total[1]) : fixed ? fixed * (segment ?? 5) : segment ? 3 * segment : 15;
+  if (duration < 1 || duration > 120 || /\d+\.\d+(?:秒|s)|-\d+(?:秒|s)/i.test(t))
+    throw Error("成片时长需为 1 至 120 整秒");
+  if (segment && (duration % segment || (fixed && duration !== fixed * segment)))
     throw Error("镜头数量乘以每镜时长与总时长不符，请核对后再制作");
-  const seconds = Array.from({ length: n }, (_, i) => Math.floor(duration / n) + (i < duration % n ? 1 : 0));
-  if (seconds.some((s) => s < 1 || s > 10) || /\d+\.\d+秒/.test(t))
+  // Native single takes can exceed the per-clip limit of the local editor.
+  if (single && !post && !segment) return;
+  // Leave a short, unedited take on its native video path.
+  if (
+    !count &&
+    !segment &&
+    !post &&
+    !sequence &&
+    (duration <= 10 || (!total && !/一条|一支|拍摄|做个|拍个|自动制作/.test(t)))
+  )
+    return;
+  const min = Math.max(sequence && !fixed ? 2 : 1, Math.ceil(duration / 10));
+  const preferred = Math.min(12, Math.max(min, Math.round(duration / (fast ? 3 : slow ? 8 : 5))));
+  const feasible =
+    suggestion !== undefined &&
+    Number.isSafeInteger(suggestion) &&
+    suggestion >= min &&
+    suggestion <= Math.min(12, duration);
+  const ideal = feasible ? suggestion : preferred;
+  const n = fixed ?? (segment ? duration / segment : Math.max(min, Math.min(ideal, maxShots)));
+  if (!Number.isInteger(n) || n < 1 || n > 12 || duration < n || duration > 10 * n)
     throw Error("合片要求每镜 1 至 10 整秒，请调整镜头数或时长");
+  const seconds = Array.from({ length: n }, (_, i) => Math.floor(duration / n) + (i < duration % n ? 1 : 0));
   const film = groups(request)
     .filter((x) => !/封面|主图|首图|海报/.test(x))
     .join("，");
-  const asked = (key: string) =>
-    new RegExp(key, "i").test(t) &&
-    !new RegExp("(?:不需要|不要|不用|无需|不含|不加|无)(?:加|带)?(?:" + key + ")", "i").test(t);
+  const ratio = aspect(film, /横屏|横版|宽屏|横向/.test(film) ? "16:9" : "9:16");
+  const reason =
+    n > maxShots
+      ? "预算不足，保留必要镜头"
+      : fixed || segment
+        ? "按指定镜头与时长"
+        : n < ideal
+          ? "在预算内减少镜头，保留总时长与交付要求"
+          : feasible
+            ? "根据创意规划安排镜头"
+            : fast
+              ? "按快切节奏分镜"
+              : slow
+                ? "按舒缓节奏分镜"
+                : "按叙事节奏自动分镜";
   return {
-    seconds,
-    ratio: aspect(film, "9:16"),
-    narration: asked("旁白|配音|口播"),
-    captions: asked("字幕"),
-    music: asked("音乐|配乐|BGM"),
+    cut: { seconds, ratio, narration, captions, music } satisfies Cut,
+    reason,
+    locked: !!(fixed || segment),
   };
-}
-
-export function summary(t: string, mediaCost?: (action: "image" | "video") => number) {
-  if (onlyText(t)) return "";
-  const orders = imageOrders(t);
-  const parts = orders.map((x) => x.count + " 张 " + x.ratio + " " + x.name);
-  const cut = cutRequest(t);
-  if (cut)
-    parts.push(
-      cut.ratio + " · " + cut.seconds.length + " 镜共 " + cut.seconds.reduce((a, b) => a + b, 0) + " 秒",
-    );
-  if (compareIdeas(t)) parts.push("三案择优");
-  if (mediaCost) {
-    const count = orders.reduce((sum, x) => sum + x.count, 0);
-    const credits =
-      count * mediaCost("image") + (cut?.seconds.length || 0) * (mediaCost("image") + mediaCost("video"));
-    if (credits) parts.push("上述图像与分镜预计 " + credits + " 媒体积分");
-  }
-  return parts.join(" / ");
 }

@@ -27,6 +27,7 @@ async function handlePOST(req: Request) {
     }).formData();
     const frames = form.get("kind") === "boards";
     const inputs = form.getAll("input");
+    const strictClips = !frames && form.get("verifyClips") === "yes";
     const captions = form.getAll("caption"),
       music = form.get("music") === "yes";
     const durations = form.getAll("seconds").map(Number);
@@ -81,6 +82,50 @@ async function handlePOST(req: Request) {
         "-i",
         file,
       ];
+      if (strictClips) {
+        const { stdout } = await execute(
+          "ffprobe",
+          [
+            "-v",
+            "error",
+            "-protocol_whitelist",
+            "file,pipe",
+            "-f",
+            kind,
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=duration:format=duration",
+            "-of",
+            "json",
+            file,
+          ],
+          { timeout: 10000 },
+        );
+        const meta = JSON.parse(stdout);
+        const actual = Number(
+          meta.streams?.[0]?.duration ?? meta.format?.duration,
+        );
+        if (!meta.streams?.length || !Number.isFinite(actual) || actual <= 0)
+          throw Error("镜头 " + (i + 1) + " 无可读取的视频时长");
+        // Allow two frames of timestamp rounding at 24 fps, never fill a missing shot by freezing it.
+        if (actual + 2 / 24 < seconds)
+          return Response.json(
+            {
+              code: "SHORT_CLIP",
+              shot: i + 1,
+              error:
+                "镜头 " +
+                (i + 1) +
+                " 仅 " +
+                actual.toFixed(2) +
+                " 秒，需提供完整的 " +
+                seconds +
+                " 秒画面。",
+            },
+            { status: 422 },
+          );
+      }
       let audio = "0:a:0";
       let audioFilter = "apad";
       const narration = voice[i]?.trim().slice(0, 400);
@@ -119,6 +164,18 @@ async function handlePOST(req: Request) {
           ],
           { timeout: 10000 },
         );
+        if (strictClips) {
+          const { stderr } = await execute(
+            "ffmpeg",
+            ["-nostdin", "-i", wav, "-af", "volumedetect", "-f", "null", "-"],
+            { timeout: 10000 },
+          );
+          const peak = Number(stderr.match(/max_volume:\s*(-?[\d.]+) dB/)?.[1]);
+          if (!Number.isFinite(peak) || peak <= -80)
+            throw Error(
+              "镜头 " + (i + 1) + " 旁白静音或不可读取，请检查合成语音",
+            );
+        }
         const rate = Number(stdout.trim()) / seconds;
         if (rate > 1) audioFilter = "atempo=" + rate.toFixed(4) + ",apad";
         args.push("-i", wav);
@@ -154,7 +211,7 @@ async function handlePOST(req: Request) {
       }
       const filter = frames
         ? `scale=${w}:${h},zoompan=z='min(zoom+0.0007,1.1)':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=${seconds * 24}:s=${w}x${h}:fps=24`
-        : `scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2,fps=24,tpad=stop_mode=clone:stop_duration=${seconds}`;
+        : `scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2,fps=24,tpad=stop_mode=clone:stop_duration=${strictClips ? 2 / 24 : seconds}`;
       let video = "0:v:0";
       if (captions.length) {
         const caption = captions[i];

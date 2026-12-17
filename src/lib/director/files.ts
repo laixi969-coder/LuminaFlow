@@ -144,7 +144,28 @@ export async function composePoster(d: DirectorPlan, source: StudioNode, typeset
   };
 }
 
+// Layout changes can replace the project during export. Only reuse the file
+// while the plan, its dependencies and all immutable node data still match.
+const deliveries = new WeakMap<
+  DirectorPlan,
+  { name: string; data: Map<string, StudioNode["data"]>; file: Blob }
+>();
+export function preparedDelivery(p?: CanvasProject) {
+  if (!p?.director) return;
+  const ready = deliveries.get(p.director);
+  if (
+    !ready ||
+    ready.name !== p.name ||
+    ready.data.size !== p.nodes.length ||
+    p.nodes.some((n) => ready.data.get(n.id) !== n.data)
+  )
+    return;
+  verifyPlan(p);
+  return ready.file;
+}
 export async function deliveryArchive(p: CanvasProject) {
+  const ready = preparedDelivery(p);
+  if (ready) return ready;
   const d = verifyPlan(p),
     preview = d.mode === "preview";
   const { default: Zip } = await import("jszip");
@@ -153,6 +174,18 @@ export async function deliveryArchive(p: CanvasProject) {
       p.name,
       preview ? "本地预演 · 非真实模型成品，视频为示意静帧" : "真实通道 · 请核对成品与授权范围",
       d.request,
+      d.planningNote,
+      ...(d.revisions || []).map(
+        (r) =>
+          "重规划 · " +
+          skills.get(d.steps.find((s) => s.id === r.id)!.skill)!.name +
+          " · 调整 " +
+          r.affected +
+          " 步 · 新增 " +
+          r.credits +
+          " 媒体积分 · " +
+          r.reason,
+      ),
       ...(d.repairs || []).map(
         (r) =>
           "返修 · " +
@@ -221,13 +254,17 @@ export async function deliveryArchive(p: CanvasProject) {
         price: d.price,
         manifest: d.manifest,
         repairs: d.repairs,
+        revisions: d.revisions,
+        planningNote: d.planningNote,
         cut: d.cut,
       },
       null,
       2,
     ),
   );
-  return zip.generateAsync({ type: "blob" });
+  const file = await zip.generateAsync({ type: "blob" });
+  deliveries.set(d, { name: p.name, data: new Map(p.nodes.map((n) => [n.id, n.data])), file });
+  return file;
 }
 
 async function videoBlob(url: string) {

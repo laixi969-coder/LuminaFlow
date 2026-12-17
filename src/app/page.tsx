@@ -1,9 +1,8 @@
 "use client";
 
-import {summary} from "@/lib/director/brief";
 import { memoryFor } from "@/lib/director/memory";
 import { startDirector } from "@/store/directorSessions";
-import { chosenDirection, makePlan, mediaCost, pricePlan, revisedPrice } from "@/lib/director/plan";
+import { chosenDirection, makePlan, planSummary, pricePlan, revisedPrice } from "@/lib/director/plan";
 import { directorExamples, routeSkills, isReviewOnly, skills as directorSkills } from "@/lib/director/routing";
 import { submissionNotice } from "@/lib/api/taskProgress";
 import { operationHeaders } from "@/lib/operations/activity";
@@ -192,8 +191,8 @@ export default function HomePage() {
   const routed=useMemo(()=>directing&&prompt.trim()?routeSkills(prompt):[],[directing,prompt]);
   const spec=useMemo(()=>{
     if(!directing||newPrice||isReviewOnly(prompt))return {};
-    try{return {summary:summary(prompt,livePlan?mediaCost:undefined)}}catch(e){return {error:e instanceof Error?e.message:"请核对制作要求"}}
-  },[prompt,directing,newPrice,livePlan]);
+    try{return {summary:planSummary(prompt,routed,livePlan,planMode==="auto"?autoBudget:undefined)}}catch(e){return {error:e instanceof Error?e.message:"请核对制作要求"}}
+  },[prompt,routed,directing,newPrice,livePlan,planMode,autoBudget]);
   const brandMemory=memoryFor(directorMemories,activeTeamId,activeBrandKit?.id);
   const scopedProjects=projects.filter(p=>(p.teamId??"team-personal")===activeTeamId&&(!activeBrandKit||p.brandKitId===activeBrandKit.id));
   const memories=scopedProjects.filter(p=>!p.deleted && (newPrice
@@ -305,7 +304,7 @@ export default function HomePage() {
         }
         if(prompt.trim().length>2000)throw Error("请将项目需求控制在 2000 字以内");
         if(spec.error)throw Error(spec.error);
-        let selection=routed;
+        let selection=routed, shotCount:number|undefined, guides:string[]|undefined;
         if(livePlan){
           const res=await fetch("/api/agent",{
             method:"POST",headers:operationHeaders(useStudioStore.getState().activeTeamId),signal:controller.signal,
@@ -314,6 +313,8 @@ export default function HomePage() {
           const result=await res.json();
           if(!res.ok)throw Error(result.error||"无法规划");
           selection=result.selection;
+          shotCount=result.shotCount;
+          guides=result.guides;
         }
         if(!selection.length)throw Error("请说明需要的成品，例如海报、商品套图、图文或广告短片");
         if(controller.signal.aborted)return;
@@ -322,12 +323,11 @@ export default function HomePage() {
           memoryFor(latest.directorMemories,activeTeamId,activeBrandKit?.id)!==brandMemory)
           throw Error("团队、品牌或记忆已变更，请重新提交需求");
         const {nodes,edges,director}=makePlan({
-          request:prompt.trim(),references:images,selection,brand:activeBrandKit,preference:designPreference,
+          request:prompt.trim(),references:images,selection,shotCount,guides,budget:planMode==="auto"?autoBudget:undefined,brand:activeBrandKit,preference:designPreference,
           product:productInfo&&[productInfo.name,productInfo.sku,productInfo.sellingPoints].join(" · "),
           brandMemory:skipBrandMemory||memory?undefined:brandMemory?.text,
           memory:memory&&chosenDirection(memory),mode:livePlan?"live":"preview",strategy:planMode==="live"?"confirm":"auto",
         });
-        if(planMode==="auto")director.budget=autoBudget;
         const p=createProject(prompt.trim().slice(0,24),nodes,edges,director);
         if(planMode==="auto"||planMode==="preview")void startDirector(p.id);
         for(const id of new Set(director.steps.map(s=>s.skill)))incrementSkillUsage(id);

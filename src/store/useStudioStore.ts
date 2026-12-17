@@ -41,6 +41,17 @@ function uid(prefix: string) {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
+function canvasSnapshot(p: CanvasProject, label: string): CanvasSnapshot {
+  return {
+    id: uid("snap"),
+    label,
+    director: p.director,
+    createdAt: new Date().toISOString(),
+    nodes: p.nodes.map((n) => ({ ...n, data: { ...n.data } })),
+    edges: p.edges.map((e) => ({ ...e })),
+  };
+}
+
 function changesOrigin(current: string, next?: string) {
   if (next === undefined || current === next) return false;
   try {
@@ -710,13 +721,7 @@ export const useStudioStore = create<StudioState>()(
         set((s) => ({
           projects: s.projects.map((p) => {
             if (p.id !== projectId) return p;
-            const snap: CanvasSnapshot = {
-              id: uid("snap"),
-              label,
-              createdAt: new Date().toISOString(),
-              nodes: p.nodes.map((n) => ({ ...n, data: { ...n.data } })),
-              edges: p.edges.map((e) => ({ ...e })),
-            };
+            const snap = canvasSnapshot(p, label);
             return {
               ...p,
               historySnapshots: [snap, ...(p.historySnapshots || [])].slice(0, 20),
@@ -729,9 +734,31 @@ export const useStudioStore = create<StudioState>()(
           projects: s.projects.map((p) => {
             if (p.id !== projectId) return p;
             const snap = (p.historySnapshots || []).find((x) => x.id === snapshotId);
-            if (!snap) return p;
+            if (!snap || (p.director && p.nodes.some(n => n.data.status === "running"))) return p;
+            let director = p.director;
+            let historySnapshots = p.historySnapshots;
+            if (snap.director && director) {
+              // Plain undo only knows about nodes and edges. Keep the full
+              // outgoing version when switching between different plans.
+              if (snap.director.revisions?.at(-1)?.id !== director.revisions?.at(-1)?.id) {
+                historySnapshots = [canvasSnapshot(p, "切换计划前"), ...(historySnapshots ?? [])].slice(0, 20);
+              }
+              const retries = { ...director.retries };
+              for (const [id, count] of Object.entries(snap.director.retries)) {
+                retries[id] = Math.max(retries[id] ?? 0, count);
+              }
+              director = {
+                ...snap.director,
+                spent: Math.max(director.spent, snap.director.spent),
+                budget: director.budget,
+                strategy: director.strategy,
+                retries,
+              };
+            }
             return {
               ...p,
+              historySnapshots,
+              director,
               nodes: snap.nodes.map((n) => ({ ...n, data: { ...n.data } })),
               edges: snap.edges.map((e) => ({ ...e })),
               updatedAt: new Date().toISOString(),

@@ -41,9 +41,9 @@ test("one-line campaigns produce only the requested media and preserve role, pri
   assert.deepEqual(deliveries(cases[1]), ["店铺首图", "使用场景图", "详情页模块"]);
   assert.ok(deliveries(cases[2]).includes("小红书发布文案"));
   assert.equal(cases[3].nodes.find((n) => n.data.nodeType === "video").data.duration, "10s");
-  assert.equal(cases[4].nodes.find((n) => n.data.nodeType === "video").data.duration, "15s");
+  assert.deepEqual(cases[4].director.cut.seconds, [5, 5, 5]);
   assert.ok(!deliveries(cases[4]).includes("使用场景图"));
-  assert.equal(cost(cases[4].director.steps), 3 * 11 + 28);
+  assert.equal(cost(cases[4].director.steps), 2 * 11 + 3 * (11 + 28));
   const p = plan("给咖啡做海报", { references: [{ name: "原图", url: "/cup.jpg", role: "构图" }] });
   assert.equal(p.nodes.find((n) => n.data.nodeType === "upload").data.referenceRole, "构图");
 });
@@ -59,7 +59,10 @@ test("review only never generates media and missing inputs or illegal plans cann
 });
 test("a branch reset preserves other deliverables and immutable originals", () => {
   const p = plan(directorExamples[4][1]);
-  const images = p.nodes.filter((n) => n.data.nodeType === "image");
+  const images = p.nodes.filter(
+    (n) => n.data.nodeType === "image" && p.director.steps.find((s) => s.id === n.id)?.deliver,
+  );
+  assert.equal(images.length, 2);
   for (const n of images) {
     n.data.status = "done";
     n.data.outputUrl = "/" + n.id;
@@ -140,14 +143,14 @@ test("model routing accepts catalog IDs, rejects fabricated skills and requires 
   t.after(() => mock.close());
   t.mock.method(publicConnection, "dispatch", mock.dispatch.bind(mock));
   const origin = "http://localhost:3000";
-  async function send(apiConfig = {}) {
+  async function send(apiConfig = {}, prompt = "面向通勤女性做咖啡杯新品推广，需要套图与社交笔记") {
     return POST(
       new Request(origin + "/api/agent", {
         method: "POST",
         headers: { origin, "content-type": "application/json" },
         body: JSON.stringify({
           director: "plan",
-          prompt: "面向通勤女性做咖啡杯新品推广，需要套图与社交笔记",
+          prompt,
           apiConfig,
         }),
       }),
@@ -155,7 +158,16 @@ test("model routing accepts catalog IDs, rejects fabricated skills and requires 
   }
   assert.equal((await send()).status, 409);
   const config = { llmApiKey: "test", llmBaseUrl: "https://director.example/v1", llmModel: "test" };
-  for (const content of ['["shop-gallery","rednote-series"]', '["missing-skill"]']) {
+  for (const content of [
+    '["shop-gallery","rednote-series"]',
+    '["missing-skill"]',
+    JSON.stringify({
+      selection: ["short-video-storyboard", "poster-production", "shop-gallery"],
+      guides: ["commerce-strategy", "director-emotion-shots"],
+      shotCount: 4,
+    }),
+    JSON.stringify({ selection: ["short-video-storyboard"], guides: ["missing-skill"] }),
+  ]) {
     mock
       .get("https://director.example")
       .intercept({ path: "/v1/chat/completions", method: "POST" })
@@ -163,6 +175,17 @@ test("model routing accepts catalog IDs, rejects fabricated skills and requires 
   }
   assert.deepEqual((await (await send(config)).json()).selection, ["shop-gallery", "rednote-series"]);
   assert.equal((await send(config)).status, 502);
+  const request = "做一条15秒茶叶广告，突出香味";
+  const reply = await (await send(config, request)).json();
+  assert.deepEqual(reply, {
+    selection: ["short-video-storyboard"],
+    guides: ["commerce-strategy", "director-emotion-shots"],
+    shotCount: 4,
+  });
+  const d = verifyPlan(plan(request, { mode: "live", ...reply }));
+  assert.deepEqual(d.cut.seconds, [4, 4, 4, 3]);
+  assert.equal(cost(d.steps), 4 * 39);
+  assert.equal((await send(config, request)).status, 502);
 });
 
 test("a price revision creates an independent local project without billable steps", () => {
@@ -417,6 +440,19 @@ test("the assembler writes two cuts, caption pixels and a non-silent backing tra
   const video = streams.find((s) => s.codec_type === "video");
   assert.equal(video.width, video.height);
   assert.ok(Math.abs(Number(video.duration) - 2) < 0.1);
+  const insufficient = new FormData();
+  insufficient.set("kind", "clips");
+  insufficient.set("verifyClips", "yes");
+  insufficient.set("ratio", "1:1");
+  insufficient.set("seconds", "5");
+  insufficient.set("input", new Blob([input], { type: "video/mp4" }), "short.mp4");
+  const rejected = await POST(
+    new Request(origin + "/api/remake/assemble", { method: "POST", headers: { origin }, body: insufficient }),
+  );
+  assert.equal(rejected.status, 422);
+  const reason = await rejected.json();
+  assert.equal(reason.code, "SHORT_CLIP");
+  assert.equal(reason.shot, 1);
   const pixel = (t, y) =>
     ffmpeg(
       [
@@ -572,4 +608,245 @@ test("confirmed brand preferences persist across projects and stay isolated by t
   await assert.rejects(restoreWorkspaceBackup(JSON.stringify(invalid)), /品牌记忆/);
   store.getState().deleteBrandKit(brand.id);
   assert.equal(store.getState().directorMemories.length, 0);
+});
+
+test("a single sentence plans the whole film; explicit timing and other deliverables constrain the budget", () => {
+  const request = "给春山乌龙拍一条15秒竖屏广告，配旁白、字幕和音乐";
+  const film = (t, o = {}) => verifyPlan(plan(t, { mode: "live", ...o }));
+  const d = film(request);
+  assert.deepEqual(d.cut, {
+    seconds: [5, 5, 5],
+    ratio: "9:16",
+    narration: true,
+    captions: true,
+    music: true,
+  });
+  assert.equal(d.steps.filter((s) => s.action === "assemble").length, 1);
+  assert.equal(d.steps.filter((s) => s.purpose === "film").length, 1);
+  assert.equal(d.steps.filter((s) => s.purpose === "copy").length, 1);
+  assert.equal(cost(d.steps), 117);
+  assert.deepEqual(film(request, { budget: 78 }).cut.seconds, [8, 7]);
+  assert.deepEqual(film(request + "，快切").cut.seconds, [3, 3, 3, 3, 3]);
+  assert.deepEqual(film(request + "，慢节奏").cut.seconds, [8, 7]);
+  assert.deepEqual(film(request, { shotCount: 4 }).cut.seconds, [4, 4, 4, 3]);
+  assert.deepEqual(film(request, { shotCount: 1 }).cut.seconds, [5, 5, 5]);
+  assert.deepEqual(film(request + "，固定三个镜头", { shotCount: 4, budget: 78 }).cut.seconds, [5, 5, 5]);
+  assert.deepEqual(film("拍30秒广告，10秒一镜").cut.seconds, [10, 10, 10]);
+  const mixed = film("给春山乌龙做2张主图和15秒抖音广告，配字幕", { budget: 100 });
+  assert.equal(cost(mixed.steps), 100);
+  assert.deepEqual(mixed.cut.seconds, [8, 7]);
+  assert.equal(mixed.manifest.filter((m) => m.ratio === "1:1").length, 2);
+  const plain = { seconds: [5, 5, 5], ratio: "9:16", narration: false, captions: false, music: false };
+  assert.deepEqual(film("制作15秒广告，无字幕，不配音，不要音乐").cut, plain);
+  assert.deepEqual(film("制作15秒广告，不要配音、字幕和背景音乐").cut, plain);
+  const { planSummary } = load("@/lib/director/plan");
+  assert.match(planSummary(request, routeSkills(request), true, 78), /2 镜共 15 秒.*78 媒体积分/);
+  const launch = directorExamples[4][1];
+  assert.match(planSummary(launch, routeSkills(launch), true, 100), /2 镜共 15 秒.*100 媒体积分/);
+  assert.deepEqual(film(request, { budget: 0 }).cut.seconds, [5, 5, 5]);
+  assert.equal(film("拍一条十五秒竖屏广告，一镜到底").manifest.find((m) => m.seconds).seconds, 15);
+  assert.equal(cost(film("给我一条15秒广告脚本，主打香味").steps), 0);
+  assert.equal(cost(film("给我一条15秒广告脚本").steps), 0);
+  assert.equal(cost(film("只做一张视频封面，不要视频").steps), 11);
+  assert.throws(() => film("拍一条121秒广告"), /120/);
+  assert.throws(() => film("拍一条15秒广告，每镜6秒"), /总时长/);
+});
+
+test("a new storyboard changes pacing and skill dependencies while protecting other approved branches", () => {
+  const { revise, applyRevision } = load("@/lib/director/revision");
+  const p = finished(plan("给新品做一张1:1主图和15秒竖屏广告，带字幕", { mode: "live", budget: 245 }));
+  const d = p.director;
+  d.spent = cost(d.steps);
+  const check = d.steps.find((s) => s.purpose === "film");
+  const main = d.steps.find((s) => s.skill === "shop-gallery" && s.deliver);
+  const photo = p.nodes.find((n) => n.id === main.id);
+  photo.data.approved = true;
+  const verdict = readReview(
+    '{"decision":"replan","scope":"storyboard","reason":"重新组织叙事","seconds":[4,5,6]}',
+  );
+  const proposal = revise(p, check, verdict);
+  assert.equal(proposal.required, 245);
+  assert.equal(proposal.revision.credits, 117);
+  const next = applyRevision(p, check, proposal);
+  const revised = verifyPlan(next);
+  assert.deepEqual(revised.cut.seconds, [4, 5, 6]);
+  assert.deepEqual(p.director.cut.seconds, [5, 5, 5]);
+  assert.deepEqual(revised.manifest, d.manifest);
+  assert.ok(completed(next, main));
+  const script = revised.steps.find((s) => s.purpose === "script");
+  assert.equal(script.inputs[0], proposal.revision.id);
+  assert.ok(next.nodes.find((n) => n.id === script.id).data.content.includes("4、5、6"));
+  assert.ok(!completed(next, script));
+  assert.equal(revise(p, check, { ...verdict, seconds: [4, 4, 4] }), undefined);
+  assert.equal(revise(p, check, { scope: "direction", reason: "重做整案" }), undefined);
+  assert.equal(
+    revise(
+      next,
+      revised.steps.find((s) => s.id === check.id),
+      verdict,
+    ),
+    undefined,
+  );
+  const fixed = finished(plan(directorExamples[6][1], { mode: "live" }));
+  assert.equal(
+    revise(
+      fixed,
+      fixed.director.steps.find((s) => s.purpose === "film"),
+      verdict,
+    ),
+    undefined,
+  );
+  assert.throws(() => readReview('{"decision":"replan","scope":"delete","reason":"越界"}'));
+  assert.throws(() => readReview('{"decision":"replan","reason":"缺少作用范围"}'));
+});
+
+test("a rejected direction waits for budget, resumes once, and restores the prior graph without refunding spend", async (t) => {
+  const p = finished(plan(directorExamples[0][1], { mode: "live" }));
+  const d = p.director,
+    check = d.steps.find((s) => s.action === "check");
+  d.spent = d.budget;
+  const prior = p.nodes.find((n) => n.id === check.inputs[0]).data.outputUrl;
+  Object.assign(p.nodes.find((n) => n.id === check.id).data, {
+    status: "error",
+    directorRepair: JSON.stringify({ decision: "replan", scope: "direction", reason: "场景与品牌偏离" }),
+  });
+  const id = open(p),
+    calls = [];
+  t.mock.method(global, "fetch", async (url, opts) => {
+    const body = JSON.parse(opts.body);
+    calls.push([url, body]);
+    if (url === "/api/generate") return Response.json({ error: "停止测试" }, { status: 422 });
+    return Response.json({ llm: true, image: true, providerMode: "live", content: "新创意方向" });
+  });
+  await assert.rejects(start(id), /重规划.*22/);
+  assert.equal(get(id).nodes.find((n) => n.id === check.inputs[0]).data.outputUrl, prior);
+  assert.equal(get(id).director.revisions, undefined);
+  await restoreWorkspaceBackup(exportWorkspaceBackup());
+  editPlan(id, { budget: 22 });
+  await assert.rejects(start(id), /停止测试/);
+  assert.equal(calls.filter(([, body]) => body.directorPurpose === "revision").length, 1);
+  assert.equal(calls.filter(([, body]) => body.director === "check").length, 0);
+  assert.equal(calls.filter(([url]) => url === "/api/generate").length, 1);
+  assert.equal(get(id).director.revisions.length, 1);
+  const spent = get(id).director.spent;
+  await restoreWorkspaceBackup(exportWorkspaceBackup());
+  store.getState().restoreCanvasSnapshot(id, get(id).historySnapshots[0].id);
+  assert.equal(verifyPlan(get(id)).spent, spent);
+  assert.equal(get(id).director.revisions, undefined);
+  assert.equal(get(id).nodes.find((n) => n.id === check.inputs[0]).data.outputUrl, prior);
+  assert.equal(get(id).nodes.find((n) => n.id === check.id).data.status, "error");
+  const newer = get(id).historySnapshots[0];
+  assert.equal(newer.director.revisions.length, 1);
+  store.getState().restoreCanvasSnapshot(id, newer.id);
+  assert.equal(verifyPlan(get(id)).spent, spent);
+  assert.equal(get(id).director.revisions[0].scope, "direction");
+});
+
+test("copy replanning stops at a bounded manual checkpoint if new versions keep failing", async (t) => {
+  const id = open(plan("只写脚本，15秒竖屏广告", { mode: "live" }));
+  let checks = 0;
+  t.mock.method(global, "fetch", async (url, opts) => {
+    assert.notEqual(url, "/api/generate");
+    const body = JSON.parse(opts.body);
+    const content =
+      body.director === "check"
+        ? JSON.stringify({ decision: "replan", scope: "copy", reason: "文案问题" + ++checks })
+        : "文字版本" + checks;
+    return Response.json({ llm: true, providerMode: "live", content });
+  });
+  await assert.rejects(start(id), /人工复核/);
+  assert.equal(checks, 3);
+  assert.equal(verifyPlan(get(id)).revisions.length, 2);
+  assert.equal(get(id).director.spent, 0);
+});
+
+test("specialists hand off written advice while an infeasible fixed cut submits no paid media", async (t) => {
+  const guides = ["commerce-strategy", "director-emotion-shots"];
+  const id = open(plan("给乌龙做15秒广告，固定3个镜头，每镜5秒", { mode: "live", budget: 78, guides }));
+  const calls = [];
+  t.mock.method(global, "fetch", async (url, opts) => {
+    if (url === "/api/env-status") return Response.json({ llm: true, image: true, video: true });
+    assert.equal(url, "/api/agent");
+    const body = JSON.parse(opts.body);
+    calls.push(body);
+    const content =
+      body.directorPurpose === "script"
+        ? JSON.stringify([1, 2, 3].map((i) => ({ visual: "实拍" + i, voice: "茶叶" })))
+        : body.director === "check"
+          ? JSON.stringify({ decision: "pass", reason: "完整" })
+          : "专项输出" + body.skill.id;
+    return Response.json({ providerMode: "live", content });
+  });
+  await assert.rejects(start(id), /至少需要 117/);
+  assert.deepEqual(
+    calls.slice(0, 2).map((x) => x.skill.id),
+    guides,
+  );
+  assert.ok(calls[1].prompt.includes("专项输出commerce-strategy"));
+  assert.ok(calls[2].prompt.includes("专项输出director-emotion-shots"));
+  assert.equal(get(id).director.spent, 0);
+  assert.deepEqual(deliveries(get(id)), ["逐镜脚本", "广告成片"]);
+  assert.throws(() => plan("做一张海报", { guides: ["not-a-skill"] }), /官方技能/);
+});
+
+test("preflight can split or merge unsubmitted shots without losing product, brand or clip obligations", () => {
+  const { revise, applyRevision } = load("@/lib/director/revision");
+  const p = plan("拍一条15秒香水广告，带字幕，保留片段", {
+    mode: "live",
+    budget: 117,
+    brand: { name: "清晨", primaryColor: "#333333" },
+    references: [{ name: "香水原照", role: "商品外观", url: "/original.jpg" }],
+  });
+  const d = verifyPlan(p);
+  const copy = d.steps.find((s) => s.purpose === "copy");
+  const ask = (p, seconds) =>
+    revise(p, copy, { scope: "storyboard", reason: "节奏需要" + seconds.length + "镜", seconds });
+  const split = ask(p, [3, 4, 4, 4]);
+  assert.equal(split.required, 156);
+  assert.throws(() => applyRevision(p, copy, split), /上限/);
+  assert.deepEqual(d.cut.seconds, [5, 5, 5]);
+  d.budget = 156;
+  const next = applyRevision(p, copy, ask(p, [3, 4, 4, 4]));
+  const revised = verifyPlan(next);
+  assert.equal(revised.revisions[0].credits, 39);
+  assert.equal(revised.steps.filter((s) => s.skill === "sku-check").length, 4);
+  assert.equal(revised.steps.filter((s) => s.skill === "brand-check").length, 4);
+  assert.deepEqual(
+    revised.manifest.filter((m) => m.seconds).map((m) => m.seconds),
+    [3, 4, 4, 4, 15],
+  );
+  assert.equal(next.nodes.find((n) => n.data.label === "逐镜脚本").data.content.includes("写 4 镜"), true);
+  const merge = ask(next, [8, 7]);
+  assert.equal(merge.required, 78);
+  assert.deepEqual(verifyPlan(merge.candidate).cut.seconds, [8, 7]);
+  assert.equal(merge.candidate.director.steps.filter((s) => s.skill === "brand-check").length, 2);
+  assert.equal(ask(finished(p), [8, 7]), undefined);
+});
+
+test("visual replanning in confirmation mode shows the new approach before regenerating artwork", async (t) => {
+  const p = finished(plan(directorExamples[0][1], { mode: "live", strategy: "confirm", budget: 22 }));
+  const d = p.director,
+    check = d.steps.find((s) => s.action === "check");
+  d.spent = 11;
+  d.checkpoint = check.id;
+  Object.assign(p.nodes.find((n) => n.id === check.id).data, {
+    status: "error",
+    directorRepair: JSON.stringify({ decision: "replan", scope: "visual", reason: "光线风格错误" }),
+  });
+  const id = open(p),
+    calls = [];
+  t.mock.method(global, "fetch", async (url, opts) => {
+    if (url === "/api/env-status") return Response.json({ llm: true, image: true });
+    assert.equal(url, "/api/agent");
+    const body = JSON.parse(opts.body);
+    calls.push(body.skill.id);
+    return Response.json({ providerMode: "live", content: "改用柔和侧光" });
+  });
+  assert.match(await start(id), /确认重规划方案/);
+  const current = get(id),
+    change = verifyPlan(current).revisions[0];
+  assert.equal(change.scope, "visual");
+  assert.equal(current.nodes.find((n) => n.id === change.id).data.content, "改用柔和侧光");
+  assert.deepEqual(calls, ["product-video-lighting"]);
+  assert.equal(current.director.spent, 11);
 });

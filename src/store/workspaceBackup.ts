@@ -50,6 +50,11 @@ async function parseBackup(raw: string) {
     }
     validateCanvasGraph(project.nodes, project.edges);
     if(project.director) verifyPlan(project);
+    for (const snap of project.historySnapshots ?? []) {
+      if (!snap.director) continue;
+      validateCanvasGraph(snap.nodes, snap.edges);
+      verifyPlan({ ...project, nodes: snap.nodes, edges: snap.edges, director: snap.director });
+    }
   }
   state.savedWorkflows = state.savedWorkflows.map(workflow => {
     const edges = workflow.edges ?? [];

@@ -174,6 +174,7 @@ export interface ChatSession {
 }
 
 export interface CanvasSnapshot {
+  director?: CanvasProject["director"];
   id: string;
   label: string;
   createdAt: string;

@@ -1,3 +1,4 @@
+import { dependentIds, invalidate, revise, applyRevision } from "./revision";
 import type { CanvasProject, StudioNode, StudioNodeData } from "@/types/studio";
 import { useStudioStore as store } from "@/store/useStudioStore";
 import { flushStudioStorage } from "@/store/studioStorage";
@@ -11,9 +12,19 @@ import {
 } from "@/lib/skills/references";
 import { reviewImages } from "@/lib/skills/referenceStyle";
 import { loadImage } from "@/lib/artwork/layout";
+import { ShortClipError } from "@/lib/remake/proof";
 import { assembleCut, shots, modelJSON } from "./film";
 import { composePoster, sample, fitRatio, filmEvidence } from "./files";
-import { completed, signature, mediaCost, verifyPlan, type DirectorPlan, type DirectorStep } from "./plan";
+import {
+  completed,
+  signature,
+  cost,
+  mediaCost,
+  verifyPlan,
+  type RevisionScope,
+  type DirectorPlan,
+  type DirectorStep,
+} from "./plan";
 
 function project(id: string) {
   const p = store.getState().projects.find((p) => p.id === id && !p.deleted);
@@ -35,36 +46,8 @@ export function editPlan(id: string, patch: Partial<DirectorPlan>, nodes?: Studi
   }));
 }
 const node = (p: CanvasProject, id: string) => p.nodes.find((n) => n.id === id)!;
-function dependentIds(d: DirectorPlan, first: string) {
-  const ids = new Set([first]);
-  for (const s of d.steps) if (s.inputs.some((i) => ids.has(i))) ids.add(s.id);
-  return ids;
-}
-export function invalidate(p: CanvasProject, first: string, fix?: string) {
-  const d = verifyPlan(p);
-  const ids = dependentIds(d, first);
-  return p.nodes.map((n) => {
-    if (!ids.has(n.id)) return n;
-    if (n.data.approved || (n.data.status === "running" && !(fix && n.data.nodeType === "text")))
-      throw Error("请先解除定稿或等待运行中的操作结束");
-    const step = d.steps.find((s) => s.id === n.id)!;
-    const data: StudioNodeData = {
-      ...n.data,
-      content: n.data.nodeType === "text" ? step.instruction : undefined,
-      status: "idle",
-      inputStamp: undefined,
-      directorRepair: undefined,
-      outputUrl: undefined,
-      outputMediaType: undefined,
-      generationTaskId: undefined,
-      artwork: undefined,
-      outputNote: undefined,
-    };
-    if (n.id === first && fix && step.action !== "layout")
-      data.prompt = "返修要求 · " + fix + "\n" + (data.prompt || "");
-    return { ...n, data };
-  });
-}
+
+export { invalidate } from "./revision";
 
 export function readReview(raw: string) {
   let value;
@@ -73,7 +56,18 @@ export function readReview(raw: string) {
   } catch {}
   if (
     !value ||
-    !["pass", "manual", "repair"].includes(value.decision) ||
+    !["pass", "manual", "repair", "replan"].includes(value.decision) ||
+    (value.decision === "replan" &&
+      (!["direction", "visual", "storyboard", "copy"].includes(value.scope) ||
+        value.shot !== undefined ||
+        value.fix !== undefined)) ||
+    (value.decision !== "replan" && (value.scope !== undefined || value.seconds !== undefined)) ||
+    (value.seconds !== undefined &&
+      (value.scope !== "storyboard" ||
+        !Array.isArray(value.seconds) ||
+        !value.seconds.length ||
+        value.seconds.length > 12 ||
+        value.seconds.some((n: number) => !Number.isInteger(n) || n < 1 || n > 10))) ||
     typeof value.reason !== "string" ||
     !value.reason.trim() ||
     (value.fix !== undefined && !["image", "title-first", "price-first", "clip"].includes(value.fix)) ||
@@ -81,7 +75,9 @@ export function readReview(raw: string) {
   )
     throw Error("未取得明确的验收结论，请重试评审");
   return {
-    decision: value.decision as "pass" | "repair" | "manual",
+    decision: value.decision as "pass" | "repair" | "manual" | "replan",
+    scope: value.scope as RevisionScope | undefined,
+    seconds: value.seconds as number[] | undefined,
     reason: value.reason.trim().slice(0, 1200) as string,
     fix: value.fix as "image" | "title-first" | "price-first" | "clip" | undefined,
     shot: value.shot as number | undefined,
@@ -125,7 +121,8 @@ export function planRepair(p: CanvasProject, check: DirectorStep, verdict: Retur
     (sum, s) => sum + (ids.has(s.id) && node(p, s.id).data.status === "done" ? mediaCost(s.action) : 0),
     0,
   );
-  return { target, credits, reason };
+  const required = d.spent + cost(d.steps.filter((s) => ids.has(s.id) || !completed(p, s)));
+  return { target, credits, reason, required };
 }
 
 async function post(path: string, body: object, p: CanvasProject) {
@@ -206,7 +203,10 @@ async function textStep(p: CanvasProject, s: DirectorStep, inputs: StudioNode[],
     film &&
       "每行是一镜，每镜从左到右依次为 15%、50%、85% 时刻，每张图最多三行。按图片顺序逐行从第 1 镜开始编号。",
     script,
-    film ? brief.slice(0, 2400) : brief,
+    s.action === "check" &&
+      d.cut &&
+      "已定镜头时长（秒） " + d.cut.seconds.join("、") + "。" + (d.planningNote || "保留镜头时长"),
+    film ? brief.slice(0, 2400) : brief.slice(0, 3100),
     titleLock,
     s.action === "check" &&
       inputs[0]?.data.artwork &&
@@ -215,7 +215,7 @@ async function textStep(p: CanvasProject, s: DirectorStep, inputs: StudioNode[],
     refs.evidence,
     ...inputs
       .filter((i) => !script && i.id !== d.brief && i.data.nodeType === "text")
-      .map((i) => i.data.label + " · " + i.data.content?.slice(0, 1100)),
+      .map((i) => i.data.label + " · " + i.data.content?.slice(0, s.purpose === "copy" ? 2400 : 1100)),
   ]
     .filter(Boolean)
     .join("\n");
@@ -235,7 +235,7 @@ async function textStep(p: CanvasProject, s: DirectorStep, inputs: StudioNode[],
   if (film) {
     const verdict = readReview(res.content);
     return JSON.stringify(
-      verdict.decision === "repair" ? verdict : { ...verdict, reason: refs.evidence + "。" + verdict.reason },
+      verdict.decision !== "pass" ? verdict : { ...verdict, reason: refs.evidence + "。" + verdict.reason },
     );
   }
   if (s.purpose === "script") return JSON.stringify(shots(res.content, d.cut!), null, 2);
@@ -318,6 +318,25 @@ async function submitMedia(p: CanvasProject, s: DirectorStep, inputs: StudioNode
   return { outputUrl: result.outputUrl, outputMediaType: result.outputMediaType };
 }
 
+function scheduleRepair(
+  current: CanvasProject & { director: DirectorPlan },
+  repair: NonNullable<ReturnType<typeof planRepair>>,
+) {
+  const { id, director: d } = current;
+  const { target, reason, credits } = repair;
+  const nodes = invalidate(current, target.id, reason);
+  editPlan(
+    id,
+    {
+      steps: d.steps.map((step) => (step.id === target.id ? target : step)),
+      retries: { ...d.retries, [target.id]: (d.retries[target.id] || 0) + 1 },
+      repairs: [...(d.repairs || []), { target: target.id, credits, reason }],
+      checkpoint: undefined,
+    },
+    nodes,
+  );
+}
+
 const active = new Set<string>();
 export async function runDirector(id: string, signal: AbortSignal) {
   if (active.has(id)) throw Error("本项目正在运行");
@@ -383,12 +402,18 @@ export async function runDirector(id: string, signal: AbortSignal) {
       if (v.approved) throw Error("请先解除定稿");
       if (plan.strategy === "step" && executed) return "已完成一步，下一步为" + v.label;
       const first = plan.steps.find((s) => s.action === "image");
+      const afterRevision = plan.steps[plan.steps.indexOf(s) - 1]?.purpose === "revision";
       const checkpoint =
-        (s.skill === "visual-prompt-studio" && plan.steps[0].skill === "aesthetic-direction") ||
+        afterRevision ||
+        (s.skill === "visual-prompt-studio" && !s.purpose) ||
         (first && plan.steps[plan.steps.indexOf(first) + 1] === s);
       if (plan.strategy === "confirm" && checkpoint && plan.checkpoint !== s.id) {
         editPlan(id, { checkpoint: s.id });
-        return s.skill === "visual-prompt-studio" ? "请确认创意方向后继续" : "请确认首张样稿后继续";
+        return afterRevision
+          ? "请确认重规划方案后继续"
+          : s.skill === "visual-prompt-studio"
+            ? "请确认创意方向后继续"
+            : "请确认首张样稿后继续";
       }
       const inputs = s.inputs.map((i) => node(p, i));
       const brief = node(p, plan.brief).data.content?.trim() || "";
@@ -416,6 +441,13 @@ export async function runDirector(id: string, signal: AbortSignal) {
       }
       const media = mediaCost(s.action),
         charge = plan.mode === "live" ? media : 0;
+      if (charge && plan.cut && plan.spent === 0) {
+        const needed = cost(plan.steps.filter((step) => !completed(p, step)));
+        if (needed > plan.budget)
+          throw Error(
+            "本次制作将超出媒体积分上限。已保留文字方案，完成当前计划至少需要 " + needed + " 媒体积分",
+          );
+      }
       if (charge && plan.spent + charge > plan.budget)
         throw Error("本次生成将超出媒体积分上限，请调整预算后继续");
       if (charge)
@@ -436,7 +468,31 @@ export async function runDirector(id: string, signal: AbortSignal) {
       try {
         let patch: Partial<StudioNodeData> | undefined;
         if (s.action === "assemble") {
-          patch = await assembleCut(p, inputs);
+          try {
+            patch = await assembleCut(p, inputs);
+          } catch (e) {
+            if (!(e instanceof ShortClipError) || signal.aborted) throw e;
+            const current = project(id);
+            const check = current.director.steps.find(
+              (step) => step.purpose === "film" && step.inputs[0] === s.id,
+            );
+            if (!check || signature(current, s) !== stamp || node(current, s.id).data.inputStamp !== stamp)
+              throw e;
+            const repair = planRepair(
+              current,
+              check,
+              readReview(
+                JSON.stringify({ decision: "repair", fix: "clip", shot: e.shot, reason: e.message }),
+              ),
+            );
+            if (!repair) throw e;
+            const { required } = repair;
+            if (required > current.director.budget)
+              throw Error(e.message + " 已保留片段，仅重做此镜需将媒体上限调至 " + required);
+            update(s.id, { status: "error", outputNote: e.message });
+            scheduleRepair(project(id), repair);
+            continue;
+          }
         } else if (media) {
           if (plan.mode === "preview")
             patch = {
@@ -475,11 +531,46 @@ export async function runDirector(id: string, signal: AbortSignal) {
                 signature(current, s) !== stamp
               )
                 throw Error("评审期间素材已改变，请重新检查");
+              const d = current.director;
               const repair = planRepair(current, s, verdict);
+              const subject = d.steps.find((step) => step.id === s.inputs[0]);
+              const target =
+                subject?.action === "layout" && (!verdict.fix || verdict.fix === "image")
+                  ? d.steps.find((step) => step.id === subject.inputs[0])
+                  : subject;
+              const exhausted =
+                target &&
+                verdict.decision === "repair" &&
+                d.strategy === "auto" &&
+                !verdict.shot &&
+                (!verdict.fix || verdict.fix === "image") &&
+                (d.retries[target.id] || 0) >= 2 &&
+                target.action === "image";
+              const scope = verdict.decision === "replan" ? verdict.scope : exhausted ? "visual" : undefined;
+              const revised =
+                scope && !repair
+                  ? revise(current, s, { scope, reason: verdict.reason, seconds: verdict.seconds })
+                  : undefined;
+              if (revised) {
+                if (signal.aborted || revised.required > d.budget) {
+                  update(s.id, { directorRepair: JSON.stringify(verdict), content: verdict.reason });
+                  throw Error(
+                    signal.aborted
+                      ? "已暂停，继续时沿用重规划建议"
+                      : "已保留现有成果。重规划后完成全部交付，媒体上限至少需 " + revised.required + " 积分",
+                  );
+                }
+                const replacement = applyRevision(current, s, revised);
+                store.setState((state) => ({
+                  projects: state.projects.map((item) => (item.id === id ? replacement : item)),
+                }));
+                await flushStudioStorage();
+                continue;
+              }
               if (repair) {
-                const { target, credits, reason } = repair;
+                const { target, credits, reason, required } = repair;
                 const d = current.director;
-                if (signal.aborted || (credits > 0 && d.spent + credits > d.budget)) {
+                if (signal.aborted || (credits > 0 && required > d.budget)) {
                   update(s.id, { directorRepair: JSON.stringify(verdict), content: reason });
                   throw Error(
                     signal.aborted
@@ -489,20 +580,10 @@ export async function runDirector(id: string, signal: AbortSignal) {
                           "需 " +
                           credits +
                           " 积分，媒体上限至少设为 " +
-                          (d.spent + credits),
+                          required,
                   );
                 }
-                const nodes = invalidate(current, target.id, reason);
-                editPlan(
-                  id,
-                  {
-                    steps: d.steps.map((step) => (step.id === target.id ? target : step)),
-                    retries: { ...d.retries, [target.id]: (d.retries[target.id] || 0) + 1 },
-                    repairs: [...(d.repairs || []), { target: target.id, credits, reason }],
-                    checkpoint: undefined,
-                  },
-                  nodes,
-                );
+                scheduleRepair(current, repair);
                 continue;
               }
               update(s.id, { content: verdict.reason });

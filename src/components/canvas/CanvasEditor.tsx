@@ -193,6 +193,15 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
 
+  // A prior plan has different node IDs. Switch versions through snapshots.
+  const revisionId = project?.director?.revisions?.at(-1)?.id;
+  useEffect(() => {
+    undoStackRef.current = [];
+    redoStackRef.current = [];
+    setCanUndo(false);
+    setCanRedo(false);
+  }, [projectId, revisionId]);
+
   const pushUndoState = useCallback(() => {
     const curr = useStudioStore.getState().projects.find((p) => p.id === projectId);
     if (!curr) return;
@@ -1574,6 +1583,10 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                           </div>
                           <button
                             onClick={() => {
+                              if (project.director && project.nodes.some(n => n.data.status === "running")) {
+                                flashNotice("请等待任务结束后再恢复快照");
+                                return;
+                              }
                               pushUndoState();
                               restoreCanvasSnapshot(projectId, snap.id);
                               flashNotice("已回滚至所选快照");

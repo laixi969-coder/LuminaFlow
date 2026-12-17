@@ -14,6 +14,15 @@ export function asDataUrl(blob: Blob): Promise<string> {
   });
 }
 
+export class ShortClipError extends Error {
+  constructor(
+    readonly shot: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
 export async function assemble(
   inputs: (string | Blob)[],
   seconds: number[],
@@ -28,6 +37,7 @@ export async function assemble(
   form.set("ratio", ratio);
   for (const caption of edit?.captions ?? [])
     form.append("caption", caption, "caption.png");
+  if (edit) form.set("verifyClips", "yes");
   if (edit?.music) form.set("music", "yes");
   for (const input of inputs) {
     if (typeof input !== "string") form.append("input", input, "frame.png");
@@ -45,7 +55,17 @@ export async function assemble(
     headers,
     body: form,
   });
-  if (!res.ok) throw new Error((await res.json()).error || "合成失败");
+  if (!res.ok) {
+    const result = await res.json();
+    if (
+      result.code === "SHORT_CLIP" &&
+      Number.isInteger(result.shot) &&
+      result.shot >= 1 &&
+      result.shot <= inputs.length
+    )
+      throw new ShortClipError(result.shot, result.error);
+    throw Error(result.error || "合成失败");
+  }
   return res.blob();
 }
 

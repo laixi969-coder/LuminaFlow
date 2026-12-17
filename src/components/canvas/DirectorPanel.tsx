@@ -144,7 +144,10 @@ export function DirectorPanel({ project: p }: { project: CanvasProject }) {
         )}
         {plan.cut && (
           <p className="mb-2 text-xs text-[var(--accent)]">
+            {plan.planningNote && plan.planningNote + " · "}
             {plan.cut.ratio} · {plan.cut.seconds.length} 镜共 {plan.cut.seconds.reduce((a, b) => a + b, 0)} 秒
+            <br />
+            每镜 {plan.cut.seconds.join(" / ")} 秒
           </p>
         )}
         {plan.cut && (
@@ -171,6 +174,23 @@ export function DirectorPanel({ project: p }: { project: CanvasProject }) {
             style={{ width: (done.length / steps.length) * 100 + "%" }}
           />
         </div>
+        {plan.revisions?.length ? (
+          <details open className="my-3 text-xs leading-relaxed">
+            <summary className="cursor-pointer text-[var(--accent)]">
+              重规划记录 · {plan.revisions.length} 次
+            </summary>
+            {plan.revisions.map((r) => (
+              <p key={r.id} className="my-2">
+                {get(r.id).data.label} · {skills.get(steps.find((s) => s.id === r.id)!.skill)?.name}
+                <br />
+                {r.reason}
+                <br />
+                调整 {r.affected} 步 · 新增 {r.credits} 媒体积分
+              </p>
+            ))}
+            <p>重规划前的成果保存在画布历史中。</p>
+          </details>
+        ) : null}
         {plan.repairs?.length ? (
           <details className="my-3 text-xs leading-relaxed">
             <summary className="cursor-pointer text-[var(--accent)]">
