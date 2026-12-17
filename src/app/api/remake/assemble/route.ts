@@ -27,11 +27,14 @@ async function handlePOST(req: Request) {
     }).formData();
     const frames = form.get("kind") === "boards";
     const inputs = form.getAll("input");
+    const captions = form.getAll("caption"),
+      music = form.get("music") === "yes";
     const durations = form.getAll("seconds").map(Number);
     const voice = form.getAll("voice").map(String);
     if (
       !inputs.length ||
-      inputs.length > 3 ||
+      inputs.length > 12 ||
+      (captions.length > 0 && captions.length !== inputs.length) ||
       durations.length !== inputs.length ||
       durations.some((s) => !Number.isInteger(s) || s < 1 || s > 10)
     )
@@ -152,13 +155,37 @@ async function handlePOST(req: Request) {
       const filter = frames
         ? `scale=${w}:${h},zoompan=z='min(zoom+0.0007,1.1)':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=${seconds * 24}:s=${w}x${h}:fps=24`
         : `scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2,fps=24,tpad=stop_mode=clone:stop_duration=${seconds}`;
+      let video = "0:v:0";
+      if (captions.length) {
+        const caption = captions[i];
+        if (typeof caption === "string" || caption.size > 1024 * 1024)
+          throw Error("无效的字幕图层");
+        const bytes = Buffer.from(await caption.arrayBuffer());
+        if (
+          bytes.length < 24 ||
+          bytes.readUInt32BE(0) !== 0x89504e47 ||
+          bytes.readUInt32BE(16) !== 1080 ||
+          bytes.readUInt32BE(20) !== 220
+        )
+          throw Error("字幕图层尺寸无效");
+        const png = join(dir, "caption-" + i + ".png");
+        await writeFile(png, bytes);
+        const captionIndex = audio === "0:a:0" ? 1 : 2;
+        args.push(
+          "-f",
+          "png_pipe",
+          "-i",
+          png,
+          "-filter_complex",
+          `[0:v]${filter},setsar=1[base];[${captionIndex}:v]scale=${Math.floor(Math.min(w * 0.93, h * 1.18))}:-1[caption];[base][caption]overlay=(W-w)/2:H-h-H*0.075[out]`,
+        );
+        video = "[out]";
+      } else args.push("-vf", filter + ",setsar=1");
       args.push(
         "-map",
-        "0:v:0",
+        video,
         "-map",
         audio,
-        "-vf",
-        filter + ",setsar=1",
         "-af",
         audioFilter,
         "-t",
@@ -184,6 +211,25 @@ async function handlePOST(req: Request) {
     }
     await writeFile(join(dir, "list"), parts.join("\n"));
     const final = join(dir, "film.mp4");
+    // Quiet synthesized chord progression, mixed once across the whole edit.
+    const mix = music
+      ? [
+          "-f",
+          "lavfi",
+          "-i",
+          "aevalsrc=0.025*(sin(2*PI*220*t)+sin(2*PI*329.63*t)+sin(2*PI*554.37*t)+sin(2*PI*(440+110*mod(floor(t/2)\\,2))*t))*exp(-2*mod(t\\,1)):s=48000",
+          "-filter_complex",
+          "[0:a][1:a]amix=inputs=2:duration=first:normalize=0[a]",
+          "-map",
+          "0:v:0",
+          "-map",
+          "[a]",
+          "-c:v",
+          "copy",
+          "-c:a",
+          "aac",
+        ]
+      : ["-c", "copy"];
     await execute(
       "ffmpeg",
       [
@@ -196,10 +242,9 @@ async function handlePOST(req: Request) {
         "1",
         "-i",
         join(dir, "list"),
+        ...mix,
         "-t",
         String(durations.reduce((a, b) => a + b, 0)),
-        "-c",
-        "copy",
         "-movflags",
         "+faststart",
         final,

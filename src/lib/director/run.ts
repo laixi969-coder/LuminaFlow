@@ -11,7 +11,8 @@ import {
 } from "@/lib/skills/references";
 import { reviewImages } from "@/lib/skills/referenceStyle";
 import { loadImage } from "@/lib/artwork/layout";
-import { composePoster, sample } from "./files";
+import { assembleCut, shots, modelJSON } from "./film";
+import { composePoster, sample, fitRatio, filmEvidence } from "./files";
 import { completed, signature, mediaCost, verifyPlan, type DirectorPlan, type DirectorStep } from "./plan";
 
 function project(id: string) {
@@ -34,10 +35,14 @@ export function editPlan(id: string, patch: Partial<DirectorPlan>, nodes?: Studi
   }));
 }
 const node = (p: CanvasProject, id: string) => p.nodes.find((n) => n.id === id)!;
-export function invalidate(p: CanvasProject, first: string, fix?: string) {
-  const d = verifyPlan(p);
+function dependentIds(d: DirectorPlan, first: string) {
   const ids = new Set([first]);
   for (const s of d.steps) if (s.inputs.some((i) => ids.has(i))) ids.add(s.id);
+  return ids;
+}
+export function invalidate(p: CanvasProject, first: string, fix?: string) {
+  const d = verifyPlan(p);
+  const ids = dependentIds(d, first);
   return p.nodes.map((n) => {
     if (!ids.has(n.id)) return n;
     if (n.data.approved || (n.data.status === "running" && !(fix && n.data.nodeType === "text")))
@@ -48,13 +53,15 @@ export function invalidate(p: CanvasProject, first: string, fix?: string) {
       content: n.data.nodeType === "text" ? step.instruction : undefined,
       status: "idle",
       inputStamp: undefined,
+      directorRepair: undefined,
       outputUrl: undefined,
       outputMediaType: undefined,
       generationTaskId: undefined,
       artwork: undefined,
       outputNote: undefined,
     };
-    if (n.id === first && fix) data.prompt = (data.prompt || "") + "\n返修要求 · " + fix;
+    if (n.id === first && fix && step.action !== "layout")
+      data.prompt = "返修要求 · " + fix + "\n" + (data.prompt || "");
     return { ...n, data };
   });
 }
@@ -68,14 +75,59 @@ export function readReview(raw: string) {
     !value ||
     !["pass", "manual", "repair"].includes(value.decision) ||
     typeof value.reason !== "string" ||
-    !value.reason.trim()
+    !value.reason.trim() ||
+    (value.fix !== undefined && !["image", "title-first", "price-first", "clip"].includes(value.fix)) ||
+    (value.shot !== undefined && (!Number.isInteger(value.shot) || value.shot < 1 || value.shot > 12))
   )
     throw Error("未取得明确的验收结论，请重试评审");
   return {
     decision: value.decision as "pass" | "repair" | "manual",
     reason: value.reason.trim().slice(0, 1200) as string,
+    fix: value.fix as "image" | "title-first" | "price-first" | "clip" | undefined,
+    shot: value.shot as number | undefined,
   };
 }
+// The reviewer describes a defect. Only the verified graph can select an executable target.
+export function planRepair(p: CanvasProject, check: DirectorStep, verdict: ReturnType<typeof readReview>) {
+  const d = verifyPlan(p);
+  if (check.action !== "check" || verdict.decision !== "repair" || d.mode !== "live" || d.strategy === "step")
+    return;
+  const subject = d.steps.find((s) => s.id === check.inputs[0]);
+  if (!subject) return;
+  let target: DirectorStep | undefined;
+  const { fix, shot, reason } = verdict;
+  if (subject.action === "assemble" || subject.action === "video") {
+    if (fix !== "clip" || !shot) return;
+    target =
+      subject.action === "video"
+        ? shot === 1
+          ? subject
+          : undefined
+        : d.steps.find((s) => s.action === "video" && s.shot === shot - 1 && subject.inputs.includes(s.id));
+  } else if (shot !== undefined || fix === "clip") return;
+  else if (fix === "title-first" || fix === "price-first") {
+    if (subject.action !== "layout" || !d.price) return;
+    const layers = node(p, subject.id).data.artwork?.layout.layers;
+    if (
+      !layers ||
+      layers.some((l) => l.kind === "text" && l.text.startsWith("¥") && l.x < 0.5) === (fix === "price-first")
+    )
+      return;
+    target = { ...subject, layoutPriority: fix };
+  } else {
+    target = subject.action === "layout" ? d.steps.find((s) => s.id === subject.inputs[0]) : subject;
+    if (target?.action !== "image") return;
+  }
+  if (!target || (d.retries[target.id] || 0) >= 2) return;
+  const ids = dependentIds(d, target.id);
+  if (!ids.has(check.id) || p.nodes.some((n) => ids.has(n.id) && n.data.approved)) return;
+  const credits = d.steps.reduce(
+    (sum, s) => sum + (ids.has(s.id) && node(p, s.id).data.status === "done" ? mediaCost(s.action) : 0),
+    0,
+  );
+  return { target, credits, reason };
+}
+
 async function post(path: string, body: object, p: CanvasProject) {
   const res = await fetch("/api/" + path, {
     method: "POST",
@@ -92,6 +144,18 @@ async function textStep(p: CanvasProject, s: DirectorStep, inputs: StudioNode[],
   const images = inputImages(inputs);
   if (s.action === "check" && images[0]) images[0].role = "待审稿";
   if (d.mode === "preview") {
+    if (s.purpose === "script")
+      return JSON.stringify(
+        d.cut!.seconds.map((_, i) => ({
+          visual: "镜头 " + (i + 1) + " · " + d.title,
+          voice: "示例口播 " + (i + 1),
+        })),
+        null,
+        2,
+      );
+    if (s.purpose === "judge")
+      return JSON.stringify({ winner: "A", reason: "本地仅示范交接，未进行 AI 比稿。" });
+    if (s.purpose === "concept") return n.data.label + " · " + d.title + "（本地示意）";
     if (s.action === "check") {
       const im = await loadImage(images[0].url);
       return JSON.stringify({
@@ -109,7 +173,21 @@ async function textStep(p: CanvasProject, s: DirectorStep, inputs: StudioNode[],
       .join("\n");
   }
   requireSupportedImages(images, 4);
-  const refs = await reviewImages(images, true);
+  const film = s.purpose === "film";
+  const cut = film && inputs[0].data.nodeType === "video-compose" ? d.cut : undefined;
+  const refs = film ? await filmEvidence(inputs[0].data, cut) : await reviewImages(images, true);
+  const script = cut
+    ? shots(inputs[1].data.content!, cut)
+        .map(
+          (shot, i) =>
+            "第 " +
+            (i + 1) +
+            " 镜 · " +
+            shot.visual.slice(0, 130) +
+            (cut.captions ? " · 字幕 " + shot.voice : ""),
+        )
+        .join("\n")
+    : undefined;
   const titleLock =
     (inputs[0]?.data.artwork || s.skill === "cjk-typesetting") &&
     [
@@ -121,23 +199,46 @@ async function textStep(p: CanvasProject, s: DirectorStep, inputs: StudioNode[],
     ].join(" ");
   const prompt = [
     s.action === "write" ? n.data.content || s.instruction : s.instruction,
-    brief,
+    s.purpose === "script" &&
+      '只返回 JSON 数组，每镜一项，格式为 [{"visual":"画面和运镜","voice":"旁白与字幕原文"}]，每镜口播不超过该镜秒数乘以 5 个字。',
+    s.purpose === "judge" &&
+      '只返回 JSON 对象，格式为 {"winner":"A","reason":"逐一对比三案的依据"}，winner 限 A、B、C。',
+    film &&
+      "每行是一镜，每镜从左到右依次为 15%、50%、85% 时刻，每张图最多三行。按图片顺序逐行从第 1 镜开始编号。",
+    script,
+    film ? brief.slice(0, 2400) : brief,
     titleLock,
+    s.action === "check" &&
+      inputs[0]?.data.artwork &&
+      "当前稿有独立文字层。如果只需调整标题与价格的先后，请指定 fix 为 title-first 或 price-first。标题和金额必须保留。",
     referenceInstructions(images),
     refs.evidence,
     ...inputs
-      .filter((i) => i.id !== d.brief && i.data.nodeType === "text")
-      .map((i) => i.data.content?.slice(0, 1100)),
+      .filter((i) => !script && i.id !== d.brief && i.data.nodeType === "text")
+      .map((i) => i.data.label + " · " + i.data.content?.slice(0, 1100)),
   ]
     .filter(Boolean)
     .join("\n");
   const res = await post(
     "agent",
-    { director: s.action, skill: { id: s.skill }, prompt, referenceImages: refs.referenceImages },
+    {
+      director: s.action,
+      directorPurpose: s.purpose,
+      skill: { id: s.skill },
+      prompt,
+      referenceImages: refs.referenceImages,
+    },
     p,
   );
   if (res.providerMode !== "live" || typeof res.content !== "string" || !res.content.trim())
     throw Error("未取得真实文字结果");
+  if (film) {
+    const verdict = readReview(res.content);
+    return JSON.stringify(
+      verdict.decision === "repair" ? verdict : { ...verdict, reason: refs.evidence + "。" + verdict.reason },
+    );
+  }
+  if (s.purpose === "script") return JSON.stringify(shots(res.content, d.cut!), null, 2);
   return res.content;
 }
 
@@ -145,13 +246,24 @@ async function submitMedia(p: CanvasProject, s: DirectorStep, inputs: StudioNode
   const n = node(p, s.id),
     video = s.action === "video";
   const images = inputImages(inputs);
+  const script =
+    s.shot !== undefined &&
+    inputs.find((i) => i.id === p.director!.steps.find((step) => step.purpose === "script")?.id);
+  const shot = script && shots(script.data.content!, p.director!.cut!)[s.shot!];
   const prompt = [
     n.data.label,
+    s.expectedRatio &&
+      "本步仅制作当前" +
+        (video ? "片段" : "单张画面") +
+        "，画幅 " +
+        s.expectedRatio +
+        "。简报内其他交付物由独立步骤处理。",
+    shot && shot.visual,
     n.data.prompt,
     referenceInstructions(images),
     brief.slice(0, 2400),
     ...inputs
-      .filter((i) => i.data.nodeType === "text" && i.id !== p.director!.brief)
+      .filter((i) => i.data.nodeType === "text" && i.id !== p.director!.brief && i !== script)
       .map((i) => i.data.content?.slice(0, 950)),
   ]
     .filter(Boolean)
@@ -285,6 +397,23 @@ export async function runDirector(id: string, signal: AbortSignal) {
         inputs.some((i) => i.data.status !== "done" || (i.data.nodeType === "upload" && !i.data.outputUrl))
       )
         throw Error("请补全项目简报与上游素材");
+      // Normalize an unexpected provider ratio locally before review or dependent generation.
+      const mismatch = s.inputs
+        .map((i) => plan.steps.find((step) => step.id === i))
+        .find((parent) => parent?.action === "image" && parent.expectedRatio);
+      if (mismatch && plan.mode === "live") {
+        const src = node(p, mismatch.id);
+        const fitted = await fitRatio(src.data.outputUrl!, mismatch.expectedRatio!);
+        if (fitted) {
+          if (node(project(id), src.id)?.data.outputUrl !== src.data.outputUrl)
+            throw Error("素材已变更，请继续制作");
+          update(src.id, {
+            outputUrl: fitted,
+            outputNote: "已保留完整主体并扩边至 " + mismatch.expectedRatio,
+          });
+          continue;
+        }
+      }
       const media = mediaCost(s.action),
         charge = plan.mode === "live" ? media : 0;
       if (charge && plan.spent + charge > plan.budget)
@@ -306,7 +435,9 @@ export async function runDirector(id: string, signal: AbortSignal) {
       executed++;
       try {
         let patch: Partial<StudioNodeData> | undefined;
-        if (media) {
+        if (s.action === "assemble") {
+          patch = await assembleCut(p, inputs);
+        } else if (media) {
           if (plan.mode === "preview")
             patch = {
               outputUrl: await sample(plan, n, inputImages(inputs)[0]?.url),
@@ -325,27 +456,68 @@ export async function runDirector(id: string, signal: AbortSignal) {
           }
         } else if (s.action === "layout")
           patch = await composePoster(
-            plan,
+            s.layoutPriority ? { ...plan, priceFirst: s.layoutPriority === "price-first" } : plan,
             inputs[0],
-            inputs[1].id !== plan.brief ? inputs[1].data.content : undefined,
+            !s.layoutPriority && inputs[1].id !== plan.brief ? inputs[1].data.content : undefined,
           );
         else {
-          const raw = await textStep(p, s, inputs, brief);
+          if (s.purpose === "script" && !plan.cut) throw Error("缺少镜头时长");
+          const queued =
+            s.action === "check" && v.status === "error" && v.inputStamp === stamp && v.directorRepair;
+          const raw = queued || (await textStep(p, s, inputs, brief));
           if (s.action === "check") {
             const verdict = readReview(raw);
             if (verdict.decision !== "pass") {
               const current = project(id);
-              const source = inputs[0].data.artwork?.sourceId || inputs[0].id;
-              const tries = plan.retries[source] || 0;
-              if (verdict.decision === "repair" && tries < 2 && plan.strategy !== "step" && !signal.aborted) {
-                const nodes = invalidate(current, source, verdict.reason);
-                editPlan(id, { retries: { ...plan.retries, [source]: tries + 1 } }, nodes);
+              if (
+                node(current, s.id)?.data.status !== "running" ||
+                node(current, s.id).data.inputStamp !== stamp ||
+                signature(current, s) !== stamp
+              )
+                throw Error("评审期间素材已改变，请重新检查");
+              const repair = planRepair(current, s, verdict);
+              if (repair) {
+                const { target, credits, reason } = repair;
+                const d = current.director;
+                if (signal.aborted || (credits > 0 && d.spent + credits > d.budget)) {
+                  update(s.id, { directorRepair: JSON.stringify(verdict), content: reason });
+                  throw Error(
+                    signal.aborted
+                      ? "已暂停，继续时沿用评审意见"
+                      : "本次生成将超出媒体积分上限。已保留原稿，返修" +
+                          node(current, target.id).data.label +
+                          "需 " +
+                          credits +
+                          " 积分，媒体上限至少设为 " +
+                          (d.spent + credits),
+                  );
+                }
+                const nodes = invalidate(current, target.id, reason);
+                editPlan(
+                  id,
+                  {
+                    steps: d.steps.map((step) => (step.id === target.id ? target : step)),
+                    retries: { ...d.retries, [target.id]: (d.retries[target.id] || 0) + 1 },
+                    repairs: [...(d.repairs || []), { target: target.id, credits, reason }],
+                    checkpoint: undefined,
+                  },
+                  nodes,
+                );
                 continue;
               }
               update(s.id, { content: verdict.reason });
               throw Error("请人工复核 · " + verdict.reason);
             }
-            patch = { content: verdict.reason };
+            patch = { content: verdict.reason, directorRepair: undefined };
+          } else if (s.purpose === "judge") {
+            const verdict = modelJSON(raw);
+            const selected = inputs[["A", "B", "C"].indexOf(verdict?.winner)];
+            if (!selected || typeof verdict.reason !== "string" || !verdict.reason.trim())
+              throw Error("比稿没有明确选项和依据，请重试");
+            patch = {
+              content: selected.data.label + " 入选\n" + selected.data.content,
+              outputNote: "评选依据 · " + verdict.reason.trim().slice(0, 1200),
+            };
           } else patch = { content: raw };
         }
         const latest = node(project(id), s.id)?.data;

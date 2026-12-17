@@ -4,6 +4,7 @@ import {commissionPlan} from "@/lib/production";
 import { patchTasks, retainTasks } from "./generationTasks";
 import { activity } from "@/lib/operations/activity";
 import { create } from "zustand";
+import { validMemory, type BrandMemory } from "@/lib/director/memory";
 import { createJSONStorage, persist } from "zustand/middleware";
 import type {
   AgentMessage,
@@ -254,6 +255,7 @@ export interface StudioState {
   skillUsageOverrides: Record<string, number>;
   products: ProductItem[];
   brandKits: BrandKit[];
+  directorMemories: BrandMemory[];
   assets: AssetItem[];
   tasks: GenerationTask[];
   savedWorkflows: WorkflowTemplate[];
@@ -461,6 +463,7 @@ export function selectWorkspaceData(state: StudioState) {
     skillUsageOverrides: state.skillUsageOverrides,
     products: state.products,
     brandKits: state.brandKits,
+    directorMemories: state.directorMemories,
     assets: state.assets,
     tasks: state.tasks,
     savedWorkflows: state.savedWorkflows,
@@ -501,6 +504,7 @@ export const useStudioStore = create<StudioState>()(
       skillUsageOverrides: {},
       products: DEMO_PRODUCTS,
       brandKits: [DEFAULT_BRAND_KIT],
+      directorMemories: [],
       assets: [],
       tasks: [],
       savedWorkflows: TEMPLATES.slice(0, 3),
@@ -1089,6 +1093,7 @@ export const useStudioStore = create<StudioState>()(
       deleteBrandKit: (id) =>
         set((s) => ({
           brandKits: s.brandKits.filter((b) => b.id !== id),
+          directorMemories: s.directorMemories.filter((m) => m.brandKitId !== id),
           activeBrandKitId: s.activeBrandKitId === id ? null : s.activeBrandKitId,
         })),
 
@@ -1253,6 +1258,7 @@ export const useStudioStore = create<StudioState>()(
         return {
           ...currentState,
           ...persisted,
+          directorMemories: Array.isArray(persisted.directorMemories) ? persisted.directorMemories.filter(validMemory) : currentState.directorMemories,
           tasks: Array.isArray(persisted.tasks) ? retainTasks(persisted.tasks) : currentState.tasks,
           teams: Array.isArray(persisted.teams) && persisted.teams.length > 0 ? persisted.teams : currentState.teams,
           activeTeamId: persisted.activeTeamId || currentState.activeTeamId,

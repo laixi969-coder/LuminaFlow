@@ -1,3 +1,4 @@
+import { validMemory } from "@/lib/director/memory";
 import { verifyPlan } from "@/lib/director/plan";
 import { validateCanvasGraph } from "@/lib/canvasGraph";
 import { flushStudioStorage } from "./studioStorage";
@@ -37,6 +38,8 @@ async function parseBackup(raw: string) {
     if (key === "apiConfig" || !Object.hasOwn(backup.state, key)) continue;
     const value = backup.state[key];
     if (!validField(key, value, initialValue)) throw new Error("备份字段格式无效：" + key);
+    if (key === "directorMemories" && (!Array.isArray(value) || !value.every(validMemory)))
+      throw Error("备份中的品牌记忆无效");
     fields[key] = value;
   }
   const migrated = sourceVersion !== version ? await migrate!(fields, sourceVersion) : fields;

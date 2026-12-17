@@ -1,3 +1,4 @@
+import { noFilm, cutRequest, imageOrders, onlyText } from "./brief";
 import { OFFICIAL_SKILLS } from "@/data/skills";
 import { getWorkflow } from "@/lib/skills/workflow";
 
@@ -9,6 +10,9 @@ export const directorExamples = [
   ["小红书图文", "写一篇雨天通勤的小红书图文，带一张封面"],
   ["广告短片", "拍一条 10 秒的竖屏耳机广告短片，从地铁喧闹切换到安静"],
   ["新品上市", "给桂花乌龙做新品上市推广，需要小红书图文、电商主图和 15 秒抖音广告"],
+  ["多尺寸组图", "为这个杯子做 3 张不同的 1:1 电商主图和 2 张 9:16 抖音封面，不要视频"],
+  ["多镜头广告", "拍一条 15 秒香水广告，3 个镜头，每个 5 秒，配旁白、字幕和音乐"],
+  ["创意比稿", "为春山乌龙做三套创意比稿，择优制作一张海报，售价 28 元"],
 ];
 export const isReviewOnly = (t: string) =>
   /只(?:需|做|要|帮我)?(?:评审|审稿|检查|分析|点评|诊断)|不(?:用|要)?(?:改图|生图|出图)|^(?:请|帮我)?(?:评审|审稿|点评|检查|诊断)/.test(
@@ -20,13 +24,9 @@ const exact = (t: string) =>
 // Keep user exclusions authoritative even when the model suggests extra work.
 export function allowed(t: string, id: string) {
   const flow = getWorkflow(skills.get(id)!);
-  if (isReviewOnly(t) || /只(?:写|做|要)(?:脚本|文字|文案|分镜)/.test(t))
+  if (isReviewOnly(t) || onlyText(t))
     return !flow.deliverables.some((d) => d.nodeType === "image" || d.nodeType === "video");
-  if (
-    /不(?:做|用|要|生成|需要)视频|不含视频|仅做图/.test(t) &&
-    flow.deliverables.some((d) => d.nodeType === "video")
-  )
-    return false;
+  if (noFilm(t) && flow.deliverables.some((d) => d.nodeType === "video")) return false;
   return true;
 }
 
@@ -39,7 +39,7 @@ export function routeSkills(t: string): string[] {
     if (!ids.size || /构图|海报/.test(t)) ids.add("critique-composition");
     return [...ids].slice(0, 5);
   }
-  if (/只(?:写|做|要)(?:脚本|文字|文案|分镜)/.test(t)) return ["commerce-video-structure"];
+  if (onlyText(t)) return ["commerce-video-structure"];
   const [poster, shop, note, film] = production;
   const launch = /新品上市|上市推广|全案|全渠道|整套推广/.test(t);
   const red = /小红书|种草笔记|图文笔记/.test(t);
@@ -51,6 +51,8 @@ export function routeSkills(t: string): string[] {
   if (red && (!wantsPoster || /图文|笔记|文案/.test(t))) ids.add(note);
   if (/短片|视频|广告片|分镜|抖音广告|运镜|\d+\s*秒.{0,12}广告|\bvideo\b/i.test(t) && allowed(t, film))
     ids.add(film);
+  if (/封面/.test(t) && (!red || /抖音封面|视频封面/.test(t))) ids.add("video-thumb");
+  if (/(?:个|段|\d)镜头/.test(t.replace(/\s/g, "")) && allowed(t, film)) ids.add(film);
   if (launch && !ids.size) for (const id of production) if (allowed(t, id)) ids.add(id);
   if (!ids.size && specific.length) for (const s of specific) ids.add(s.id);
   if (!ids.size) {
@@ -85,15 +87,44 @@ export function readSelection(value: unknown, request: string) {
     !Array.isArray(value) ||
     value.length < 1 ||
     value.length > 5 ||
-    value.some((id) => typeof id !== "string" || !skills.has(id) || !allowed(request, id))
+    value.some((id) => typeof id !== "string" || !skills.has(id))
   )
     throw Error("规划结果缺少有效技能，或与需求冲突。请调整需求或使用本地规划。");
-  return [...new Set<string>(value)];
+  if (isReviewOnly(request) || onlyText(request)) {
+    if (value.some((id) => !allowed(request, id))) throw Error("规划结果与纯文字需求冲突");
+    return [...new Set<string>(value)];
+  }
+  const orders = imageOrders(request),
+    cut = cutRequest(request);
+  const required = new Set(orders.map((x) => x.skill));
+  if (cut) required.add("short-video-storyboard");
+  const filmRequested = /视频|短片|广告片|镜头|分镜|运镜|抖音广告|秒.{0,10}广告|\bvideo\b/i.test(
+    request.replace(/(?:短)?视频封面/g, ""),
+  );
+  const picked = value.filter((id) => {
+    if (!allowed(request, id)) return false;
+    if (required.has(id)) return true;
+    if (
+      (cut || (orders.length && !filmRequested)) &&
+      getWorkflow(skills.get(id)!).deliverables.some((x) => x.nodeType === "video")
+    )
+      return false;
+    if (orders.length && id === "shop-gallery" && !/主图|首图|组图|套图|详情页|白底图|场景图/.test(request))
+      return false;
+    if (orders.length && id === "poster-production" && !/海报|主视觉|poster/i.test(request)) return false;
+    if (orders.length && ["rednote-cover", "video-thumb", "channel-relayout"].includes(id)) return false;
+    if (orders.length && id === "rednote-series" && !/图文|笔记|文案/.test(request)) return false;
+    return true;
+  });
+  const ids = [...new Set<string>([...required, ...picked])];
+  if (!ids.length) throw Error("规划结果与需求冲突，请重新规划");
+  if (ids.length > 5) throw Error("交付类型超过五种，请分开制作");
+  return ids;
 }
 
 export function routerInstructions() {
   return [
-    "你是创意总监。只选用户要求的最终制作技能。系统另行添加审美、提示词和质检。不要增加未要求的媒介。仅返回 JSON 字符串数组，1 至 5 个有效 ID，不写说明。单幅海报用 poster-production，电商套图用 shop-gallery，小红书图文用 rednote-series，竖屏广告片用 short-video-storyboard。组合需求选多项，明确只审稿时仅选文字技能。",
+    "你是创意总监。只选用户要求的最终制作技能。系统另行添加审美、提示词和质检。不要增加未要求的媒介。仅返回 JSON 字符串数组，1 至 5 个有效 ID，不写说明。单幅海报用 poster-production，电商套图用 shop-gallery，小红书图文用 rednote-series，竖屏广告片用 short-video-storyboard。组合需求选多项，明确只审稿时仅选文字技能。抖音封面用 video-thumb，封面不代表视频。比稿由系统执行，不要额外选择创意技能。",
     ...OFFICIAL_SKILLS.map((s) =>
       [
         s.id,

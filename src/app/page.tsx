@@ -1,8 +1,10 @@
 "use client";
 
+import {summary} from "@/lib/director/brief";
+import { memoryFor } from "@/lib/director/memory";
 import { startDirector } from "@/store/directorSessions";
-import { makePlan, pricePlan, revisedPrice } from "@/lib/director/plan";
-import { directorExamples, routeSkills, skills as directorSkills } from "@/lib/director/routing";
+import { chosenDirection, makePlan, mediaCost, pricePlan, revisedPrice } from "@/lib/director/plan";
+import { directorExamples, routeSkills, isReviewOnly, skills as directorSkills } from "@/lib/director/routing";
 import { submissionNotice } from "@/lib/api/taskProgress";
 import { operationHeaders } from "@/lib/operations/activity";
 import React, { useMemo, useRef, useState } from "react";
@@ -64,6 +66,8 @@ export default function HomePage() {
     designPreference,
     setManualConfirm,
     activeBrandKitId,
+    activeTeamId,
+    directorMemories,
     setActiveBrandKitId,
     selectedSkillId,
     setSelectedSkillId,
@@ -92,6 +96,8 @@ export default function HomePage() {
   const livePlan=planMode!=="preview";
   const [autoBudget,setAutoBudget] = useState(0);
   const [memoryId,setMemoryId] = useState("");
+  const [skipBrandMemory,setSkipBrandMemory] = useState(false);
+  React.useEffect(()=>{ setSkipBrandMemory(false); setMemoryId(""); },[activeTeamId,activeBrandKitId]);
   const [creationMode, setCreationMode] = useState<CreationMode>("agent");
   const [refMenuOpen, setRefMenuOpen] = useState(false);
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
@@ -184,8 +190,16 @@ export default function HomePage() {
   const activeBrandKit = brandKits.find((b) => b.id === activeBrandKitId) || null;
   const newPrice=directing&&revisedPrice(prompt);
   const routed=useMemo(()=>directing&&prompt.trim()?routeSkills(prompt):[],[directing,prompt]);
-  const memories=projects.filter(p=>!p.deleted && p.director?.steps.some(s=>
-    (s.skill==="aesthetic-direction"||s.action==="layout")&&p.nodes.some(n=>n.id===s.id&&n.data.status==="done")));
+  const spec=useMemo(()=>{
+    if(!directing||newPrice||isReviewOnly(prompt))return {};
+    try{return {summary:summary(prompt,livePlan?mediaCost:undefined)}}catch(e){return {error:e instanceof Error?e.message:"请核对制作要求"}}
+  },[prompt,directing,newPrice,livePlan]);
+  const brandMemory=memoryFor(directorMemories,activeTeamId,activeBrandKit?.id);
+  const scopedProjects=projects.filter(p=>(p.teamId??"team-personal")===activeTeamId&&(!activeBrandKit||p.brandKitId===activeBrandKit.id));
+  const memories=scopedProjects.filter(p=>!p.deleted && (newPrice
+    ? p.director?.steps.some(s=>s.action==="layout"&&p.nodes.some(n=>n.id===s.id&&n.data.status==="done"))
+    : chosenDirection(p)));
+  const memory=memories.find(p=>p.id===memoryId);
   const featuredApps = AI_APPS.filter((a) => a.featured);
   const spotlightApps = featuredApps.slice(0, 2);
   const gridApps = featuredApps.slice(2);
@@ -283,13 +297,14 @@ export default function HomePage() {
     try {
       if(directing){
         if(newPrice){
-          const {nodes,edges,director}=pricePlan(prompt.trim(),projects,memoryId);
+          const {nodes,edges,director}=pricePlan(prompt.trim(),scopedProjects,memory?.id??"");
           const p=createProject(director.title+" · 改价 ¥"+director.price,nodes,edges,director);
           void startDirector(p.id);
           router.push("/canvas/"+p.id);
           return;
         }
         if(prompt.trim().length>2000)throw Error("请将项目需求控制在 2000 字以内");
+        if(spec.error)throw Error(spec.error);
         let selection=routed;
         if(livePlan){
           const res=await fetch("/api/agent",{
@@ -302,12 +317,15 @@ export default function HomePage() {
         }
         if(!selection.length)throw Error("请说明需要的成品，例如海报、商品套图、图文或广告短片");
         if(controller.signal.aborted)return;
-        const memory=memories.find(p=>p.id===memoryId);
-        const prior=memory?.nodes.find(n=>n.id===memory.director?.steps.find(s=>s.skill==="aesthetic-direction")?.id);
+        const latest=useStudioStore.getState()
+        if(latest.activeTeamId!==activeTeamId||latest.activeBrandKitId!==activeBrandKitId||
+          memoryFor(latest.directorMemories,activeTeamId,activeBrandKit?.id)!==brandMemory)
+          throw Error("团队、品牌或记忆已变更，请重新提交需求");
         const {nodes,edges,director}=makePlan({
           request:prompt.trim(),references:images,selection,brand:activeBrandKit,preference:designPreference,
           product:productInfo&&[productInfo.name,productInfo.sku,productInfo.sellingPoints].join(" · "),
-          memory:prior?.data.content,mode:livePlan?"live":"preview",strategy:planMode==="live"?"confirm":"auto",
+          brandMemory:skipBrandMemory||memory?undefined:brandMemory?.text,
+          memory:memory&&chosenDirection(memory),mode:livePlan?"live":"preview",strategy:planMode==="live"?"confirm":"auto",
         });
         if(planMode==="auto")director.budget=autoBudget;
         const p=createProject(prompt.trim().slice(0,24),nodes,edges,director);
@@ -754,9 +772,20 @@ export default function HomePage() {
               <div className="flex flex-wrap gap-2">
                 {directorExamples.map(([name,example])=><button key={name} className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs text-[var(--ink-2)] hover:border-[var(--accent)]" onClick={()=>{handlePromptChange(example);composer.current?.focus()}}>{name}</button>)}
               </div>
+              {!newPrice&&brandMemory&& !memory && <div className="flex items-start gap-3 text-xs leading-relaxed text-[var(--ink-2)]">
+                <label className="flex min-w-0 flex-1 items-start gap-2">
+                  <input type="checkbox" className="mt-1" checked={!skipBrandMemory} disabled={submitting} onChange={e=>setSkipBrandMemory(!e.target.checked)}/>
+                  <span className="break-words">沿用品牌记忆 · {brandMemory.text}</span>
+                </label>
+                <button disabled={submitting} type="button" className="shrink-0 hover:text-[var(--accent)]" onClick={()=>{
+                  useStudioStore.setState(s=>({directorMemories:s.directorMemories.filter(m=>m!==brandMemory)}))
+                  setSkipBrandMemory(false)
+                }}>忘记此条</button>
+              </div>}
               <p className="text-xs leading-relaxed text-[var(--ink-2)]" aria-live="polite">
-                {newPrice?"沿用原海报，另存价签 ¥"+newPrice+"。":routed.length>0?"本地推荐 · "+routed.map(id=>directorSkills.get(id)?.name).join(" / ")+"。 ":""}
-                {newPrice?"仅本地排样，不调用模型。":planMode==="auto"?"立即调用已配置的模型，按媒体积分上限执行。文字调用另计，实际费用由供应商结算。":livePlan?"创建计划会调用一次对话模型，进入画布后再确认制作。":"预演不调用模型，视频以静帧示意。"}
+                {spec.error?<span role="alert" className="text-[var(--down)]">{spec.error}。</span>:spec.summary?<span className="text-[var(--accent)]">{spec.summary}。 </span>:null}
+                {newPrice?"沿用原海报，另存价签 ¥"+newPrice+"。":!spec.summary&&!spec.error&&routed.length>0?"本地推荐 · "+routed.map(id=>directorSkills.get(id)?.name).join(" / ")+"。 ":""}
+                {newPrice?"仅本地排样，不调用模型。":planMode==="auto"?"立即调用已配置的模型，视频会抽帧送审，按媒体积分上限执行。文字调用另计，实际费用由供应商结算。":livePlan?"创建计划会调用一次对话模型，进入画布后再确认制作。":"预演不调用模型，视频以静帧示意。"}
               </p>
             </div>}
             {/* Action Toolbar */}
@@ -825,7 +854,7 @@ export default function HomePage() {
                   <option value="preview">本地预演</option><option value="live">AI 规划与制作</option><option value="auto">AI 全自动</option>
                 </select>
                 {planMode==="auto"&&<label className="text-xs">媒体积分上限 <input type="number" min={0} disabled={submitting} className="min-h-10 w-20 rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-2" value={autoBudget} onChange={e=>{const b=Number(e.target.value);if(Number.isSafeInteger(b)&&b>=0)setAutoBudget(b)}}/></label>}
-                {memories.length>0&&<select aria-label="沿用创意方向" className="min-h-10 max-w-40 rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-2 text-xs" value={memoryId} onChange={e=>setMemoryId(e.target.value)}>
+                {memories.length>0&&<select aria-label="沿用创意方向" className="min-h-10 max-w-40 rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-2 text-xs" value={memory?.id??""} onChange={e=>setMemoryId(e.target.value)}>
                   <option value="">新创意方向</option>
                   {memories.map(p=><option key={p.id} value={p.id}>沿用 · {p.name}</option>)}
                 </select>}</>:<>
@@ -987,7 +1016,7 @@ export default function HomePage() {
                   </button>
                 ) : (
                   <button
-                    disabled={!prompt.trim() || images.length > limit}
+                    disabled={!prompt.trim() || images.length > limit || !!spec.error}
                     onClick={handleSubmit}
                     className="lf-btn-primary flex min-h-10 items-center justify-center gap-2 whitespace-nowrap rounded-lg px-5 text-sm max-sm:w-full"
                   >

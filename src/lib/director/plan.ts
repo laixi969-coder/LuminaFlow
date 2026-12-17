@@ -1,3 +1,4 @@
+import { cutRequest, imageOrders, compareIdeas, onlyText, ratios, type Cut } from "./brief";
 import { sourceStamp } from "@/lib/artwork/layout";
 import type { BrandKit, CanvasProject, StudioNode, StudioEdge } from "@/types/studio";
 import { getWorkflow } from "@/lib/skills/workflow";
@@ -7,7 +8,11 @@ import { production, readSelection, skills, isReviewOnly } from "./routing";
 export type DirectorStep = {
   id: string;
   skill: string;
-  action: "write" | "image" | "video" | "layout" | "check";
+  action: "write" | "image" | "video" | "layout" | "check" | "assemble";
+  purpose?: "concept" | "judge" | "script" | "film";
+  shot?: number;
+  layoutPriority?: "title-first" | "price-first";
+  expectedRatio?: string;
   inputs: string[];
   instruction: string;
   deliver: boolean;
@@ -18,6 +23,8 @@ export type DirectorPlan = {
   strategy: "auto" | "confirm" | "step";
   brief: string;
   steps: DirectorStep[];
+  cut?: Cut;
+  manifest?: Array<{ id: string; name: string; ratio?: string; seconds?: number }>;
   budget: number;
   spent: number;
   title: string;
@@ -25,6 +32,7 @@ export type DirectorPlan = {
   priceFirst?: boolean;
   retries: Record<string, number>;
   checkpoint?: string;
+  repairs?: Array<{ target: string; reason: string; credits: number }>;
 };
 export const mediaCost = (action: DirectorStep["action"]) =>
   action === "video" ? 28 : action === "image" ? 11 : 0;
@@ -54,6 +62,7 @@ type Inputs = {
   preference?: string;
   product?: string;
   memory?: string;
+  brandMemory?: string;
   mode: DirectorPlan["mode"];
   strategy: DirectorPlan["strategy"];
 };
@@ -65,6 +74,7 @@ export function makePlan({
   preference,
   product,
   memory,
+  brandMemory,
   mode,
   strategy,
 }: Inputs) {
@@ -99,6 +109,10 @@ export function makePlan({
     content: [
       request,
       product,
+      brand &&
+        !memory &&
+        brandMemory &&
+        "品牌记忆（仅沿用视觉风格，以本次商品、价格和要求为准） " + brandMemory.slice(0, 400),
       brand &&
         [
           "品牌",
@@ -137,21 +151,43 @@ export function makePlan({
     parents: string[],
     deliver = false,
     aspectRatio?: string,
+    options: Pick<DirectorStep, "purpose" | "shot" | "expectedRatio"> & { seconds?: number } = {},
   ) {
     const inputs = [...new Set(parents)];
     const media = action === "video" || action === "image";
     const id = add(
       {
         label,
-        nodeType: media ? action : action === "layout" ? "image-editor" : "text",
+        nodeType: media
+          ? action
+          : action === "assemble"
+            ? "video-compose"
+            : action === "layout"
+              ? "image-editor"
+              : "text",
         status: "idle",
-        ...(media
-          ? { prompt: instruction, aspectRatio, duration: action === "video" ? duration + "s" : undefined }
+        ...(media || action === "assemble"
+          ? {
+              prompt: instruction,
+              aspectRatio,
+              duration:
+                action === "video" || action === "assemble" ? (options.seconds ?? duration) + "s" : undefined,
+            }
           : { content: instruction }),
       },
       inputs,
     );
-    steps.push({ id, skill, action, inputs, instruction, deliver });
+    steps.push({
+      id,
+      skill,
+      action,
+      inputs,
+      instruction,
+      deliver,
+      purpose: options.purpose,
+      shot: options.shot,
+      expectedRatio: options.expectedRatio,
+    });
     return id;
   }
   const creative = ids.some((i) =>
@@ -160,13 +196,37 @@ export function makePlan({
   let direction = brief,
     visual = brief;
   if (creative) {
-    direction = step(
-      "aesthetic-direction",
-      "write",
-      "创意方向",
-      "确定统一的创意概念、主体、构图、光色和禁忌，控制在 200 字内。",
-      [brief, ...refs],
-    );
+    if (compareIdeas(request)) {
+      const candidates = ["结构秩序与产品识别", "情绪叙事与使用场景", "东方留白与材质细节"].map((theme, i) =>
+        step(
+          "aesthetic-direction",
+          "write",
+          "方案 " + String.fromCharCode(65 + i) + " · " + theme,
+          "只设计一个方向，以" + theme + "为出发点，说明核心创意、镜头、光色、品牌识别与局限，120 字内。",
+          [brief, ...refs],
+          false,
+          undefined,
+          { purpose: "concept" },
+        ),
+      );
+      direction = step(
+        "creative-brainstorm",
+        "write",
+        "比稿决策",
+        "按品牌匹配、渠道可读性、执行风险比较三案，选出一个最优方案。",
+        candidates,
+        false,
+        undefined,
+        { purpose: "judge" },
+      );
+    } else
+      direction = step(
+        "aesthetic-direction",
+        "write",
+        "创意方向",
+        "确定统一的创意概念、主体、构图、光色和禁忌，控制在 200 字内。",
+        [brief, ...refs],
+      );
     visual = step(
       "visual-prompt-studio",
       "write",
@@ -176,16 +236,153 @@ export function makePlan({
     );
   }
   const ratio = request.match(/(?:^|\D)(1:1|3:4|4:3|9:16|16:9)(?!\d)/)?.[1];
+  const orders = creative ? imageOrders(request) : [];
+  const cut = ids.includes("short-video-storyboard") ? cutRequest(request) : undefined;
+  function review(target: string, name: string, anchor?: string) {
+    const original = refs.find((_, i) => !references[i].role || references[i].role === "商品外观");
+    const checks = [
+      ...(original ? ["sku-check"] : []),
+      ...(brand ? ["brand-check"] : []),
+      "critique-composition",
+    ];
+    for (const check of checks) {
+      const label = checks.length === 1 ? "验收" : skills.get(check)!.name;
+      const controls = [
+        ...new Set([original, anchor, ...refs].filter((v): v is string => !!v && v !== target)),
+      ].slice(0, 3);
+      step(
+        check,
+        "check",
+        name + " · " + label,
+        [
+          "图 1 是待评稿，其他图仅作对照。",
+          skills.get(check)!.description,
+          anchor && "与首镜对照，商品、角色、光色应保持一致。",
+        ]
+          .filter(Boolean)
+          .join(" "),
+        [target, ...controls],
+      );
+    }
+  }
+  function reviewFilm(skill: string, target: string, script: string) {
+    step(
+      skill,
+      "check",
+      "成片验收",
+      "根据实际成片抽帧和分镜，检查主体、动作、字幕可读性与镜头衔接。只评估可见证据。",
+      [target, ...(script ? [script] : [])],
+      false,
+      undefined,
+      { purpose: "film" },
+    );
+  }
   for (const id of ids) {
     const skill = skills.get(id)!,
       flow = getWorkflow(skill);
+    if (id === "short-video-storyboard" && cut) {
+      const shots = cut.seconds,
+        total = shots.reduce((a, b) => a + b, 0);
+      const script = step(
+        id,
+        "write",
+        "逐镜脚本",
+        "按顺序写 " +
+          shots.length +
+          " 镜，时长分别为 " +
+          shots.join("、") +
+          " 秒。每镜包括画面、运镜和一句简短口播，保持商品和人物一致。",
+        [direction, ...refs],
+        true,
+        undefined,
+        { purpose: "script" },
+      );
+      const clips: string[] = [];
+      let anchor = "";
+      for (const [i, seconds] of shots.entries()) {
+        const label = "镜头 " + (i + 1),
+          opt = { shot: i, expectedRatio: cut.ratio };
+        const key = step(
+          id,
+          "image",
+          label + " · 关键帧",
+          "只呈现第 " + (i + 1) + " 镜起始画面。继承统一商品、人物与光色，禁止拼图。",
+          [visual, script, ...(anchor && !refs.length ? [anchor] : refs)],
+          false,
+          cut.ratio,
+          opt,
+        );
+        review(key, label, anchor);
+        if (!i) anchor = key;
+        clips.push(
+          step(
+            id,
+            "video",
+            label + " · 片段",
+            "只制作第 " + (i + 1) + " 镜，沿用关键帧，完成本镜动作。",
+            [key, script, visual],
+            mode === "preview" || /交付分镜素材|保留片段/.test(request),
+            cut.ratio,
+            { ...opt, seconds },
+          ),
+        );
+      }
+      if (mode === "live") {
+        const edit = step(
+          id,
+          "assemble",
+          "广告成片",
+          "按镜号拼接，核对时长与画幅。",
+          [script, ...clips],
+          true,
+          cut.ratio,
+          { seconds: total, expectedRatio: cut.ratio },
+        );
+        reviewFilm(id, edit, script);
+      }
+      continue;
+    }
+    const groups = orders.filter((g) => g.skill === id);
+    const variations = [
+      "主体正面与清晰轮廓",
+      "偏侧视角与材质细节",
+      "真实使用环境与比例",
+      "近景纹理与结构",
+      "俯拍与几何秩序",
+    ];
+    const outputs = groups.length
+      ? groups.flatMap((g) =>
+          Array.from({ length: g.count }, (_, i) => ({
+            name: g.name + (g.count > 1 ? " " + (i + 1) : ""),
+            aspectRatio: g.ratio,
+            nodeType: "image" as const,
+            instruction: [
+              flow.deliverables.find((d) => d.nodeType === "image")?.instruction,
+              g.count > 1 &&
+                "独立版本 " +
+                  (i + 1) +
+                  " / " +
+                  g.count +
+                  "，突出" +
+                  variations[i % variations.length] +
+                  "，禁止拼图。",
+            ]
+              .filter(Boolean)
+              .join("。"),
+            usePreviousImage: false,
+          })),
+        )
+      : flow.deliverables;
+    if (groups.length && id === "rednote-series")
+      outputs.push(...flow.deliverables.filter((x) => x.nodeType === "text"));
     let frame = "",
       script = "";
     const [poster, shop, note, film] = production;
     const posterLayers = id === poster && !/无字|纯图|不加字/.test(request);
-    for (const output of flow.deliverables) {
+    for (const output of outputs) {
       const { name, instruction, nodeType } = output;
       if (
+        !groups.length &&
         id === shop &&
         /主图/.test(request) &&
         !/套图|组图|场景图|详情页/.test(request) &&
@@ -195,7 +392,7 @@ export function makePlan({
       if (nodeType === "text" || nodeType === "script") {
         if (id === poster) continue;
         const copy = id === note;
-        const textOnly = /只(?:写|做|要)(?:脚本|文字|文案|分镜)/.test(request);
+        const textOnly = onlyText(request);
         const title = copy ? "小红书发布文案" : textOnly ? "文字成稿" : name;
         const task = copy
           ? "直接写可发布的标题、正文、话题标签。避免编造使用经历。"
@@ -210,6 +407,7 @@ export function makePlan({
         continue;
       }
       if (nodeType === "image") {
+        const specificRatio = groups.length ? output.aspectRatio : undefined;
         const prompt = posterLayers
           ? "只生成无字底图，上方 20% 留空，商品与标识不得进入该区域，标题、金额和其他文案由后续步骤叠加。"
           : [instruction, flow.steps[0], flow.checks.join("。")].filter(Boolean).join("。");
@@ -217,11 +415,12 @@ export function makePlan({
         frame = step(
           id,
           "image",
-          posterLayers ? "海报底图" : name,
-          prompt,
+          posterLayers ? (outputs.length > 1 ? name + " · 底图" : "海报底图") : name,
+          posterLayers && outputs.length > 1 ? prompt + " " + instruction : prompt,
           [visual, ...sources, ...(script ? [script] : [])],
           !posterLayers,
-          (ids.length === 1 && ratio) || output.aspectRatio || "3:4",
+          specificRatio || (ids.length === 1 && ratio) || output.aspectRatio || "3:4",
+          { expectedRatio: specificRatio },
         );
         let target = frame;
         if (posterLayers) {
@@ -235,28 +434,18 @@ export function makePlan({
           target = step(
             "editable-type-layout",
             "layout",
-            "可编辑海报",
+            outputs.length > 1 ? name + " · 可编辑海报" : "可编辑海报",
             "按锁定的标题和金额生成文字层，并校验边界与字宽。",
             [frame, type],
             true,
+            undefined,
+            { expectedRatio: specificRatio },
           );
         }
-        const review =
-          refs.length && references.some((im) => !im.role || im.role === "商品外观")
-            ? "sku-check"
-            : brand
-              ? "brand-check"
-              : "critique-composition";
-        step(
-          review,
-          "check",
-          name + " · 验收",
-          "图 1 是待评稿，其他图仅作对照。检查需求、主体、文案和品牌约束。",
-          [target, ...refs.slice(0, 3)],
-        );
+        review(target, name);
       } else {
         const source = frame ? [frame] : refs.slice(0, 1);
-        step(
+        const clip = step(
           id,
           "video",
           id === film ? "广告短片" : name,
@@ -265,6 +454,7 @@ export function makePlan({
           true,
           (ids.length === 1 && ratio) || output.aspectRatio || "9:16",
         );
+        if (mode === "live") reviewFilm(id, clip, script);
       }
     }
   }
@@ -274,6 +464,18 @@ export function makePlan({
     request,
     brief,
     steps,
+    cut,
+    manifest: steps
+      .filter((s) => s.deliver)
+      .map((s) => {
+        const data = nodes.find((n) => n.id === s.id)!.data;
+        return {
+          id: s.id,
+          name: data.label,
+          ratio: s.expectedRatio,
+          seconds: data.duration ? parseInt(data.duration) : undefined,
+        };
+      }),
     mode,
     strategy,
     title: initialTitle(request),
@@ -283,6 +485,14 @@ export function makePlan({
     retries: {},
   };
   return { nodes, edges, director };
+}
+
+export function chosenDirection(p: CanvasProject) {
+  const step = p.director?.steps.find(
+    (s) => s.purpose === "judge" || (s.skill === "aesthetic-direction" && !s.purpose),
+  );
+  if (!step || ![p.director!.brief, ...step.inputs].every((id) => p.nodes.some((n) => n.id === id))) return;
+  return completed(p, step) ? node(p, step.id).data.content : undefined;
 }
 
 export function verifyPlan(p: CanvasProject) {
@@ -297,6 +507,19 @@ export function verifyPlan(p: CanvasProject) {
     typeof d.request !== "string" ||
     typeof d.title !== "string" ||
     typeof d.price !== "string" ||
+    (d.repairs !== undefined &&
+      (!Array.isArray(d.repairs) ||
+        d.repairs.length > 160 ||
+        d.repairs.some(
+          (r) =>
+            !r ||
+            typeof r.target !== "string" ||
+            !d.steps.some((s) => s.id === r.target) ||
+            typeof r.reason !== "string" ||
+            r.reason.length > 1200 ||
+            !Number.isSafeInteger(r.credits) ||
+            r.credits < 0,
+        ))) ||
     !d.retries ||
     typeof d.retries !== "object" ||
     Object.values(d.retries).some((n) => !Number.isInteger(n) || n < 0 || n > 2) ||
@@ -315,9 +538,14 @@ export function verifyPlan(p: CanvasProject) {
   for (const s of d.steps) {
     const node = p.nodes.find((n) => n.id === s.id);
     const links = p.edges.filter((e) => e.target === s.id).map((e) => e.source);
-    const type = { write: "text", check: "text", image: "image", video: "video", layout: "image-editor" }[
-      s.action
-    ];
+    const type = {
+      write: "text",
+      check: "text",
+      image: "image",
+      video: "video",
+      layout: "image-editor",
+      assemble: "video-compose",
+    }[s.action];
     if (
       typeof type !== "string" ||
       !node ||
@@ -325,6 +553,21 @@ export function verifyPlan(p: CanvasProject) {
       seen.has(s.id) ||
       !skills.has(s.skill) ||
       typeof s.instruction !== "string" ||
+      typeof s.deliver !== "boolean" ||
+      (node.data.directorRepair !== undefined &&
+        (s.action !== "check" ||
+          typeof node.data.directorRepair !== "string" ||
+          node.data.directorRepair.length > 8000)) ||
+      (s.layoutPriority !== undefined &&
+        (s.action !== "layout" || !["title-first", "price-first"].includes(s.layoutPriority))) ||
+      (s.expectedRatio !== undefined &&
+        (!ratios.includes(s.expectedRatio) ||
+          (s.action !== "layout" && s.expectedRatio !== node.data.aspectRatio))) ||
+      (s.purpose !== undefined &&
+        (s.purpose === "film"
+          ? s.action !== "check" || d.mode !== "live"
+          : s.action !== "write" || !["concept", "judge", "script"].includes(s.purpose))) ||
+      (!d.cut && (s.action === "assemble" || s.purpose === "script" || s.shot !== undefined)) ||
       !Array.isArray(s.inputs) ||
       new Set(s.inputs).size !== s.inputs.length ||
       s.inputs.length !== links.length ||
@@ -332,6 +575,86 @@ export function verifyPlan(p: CanvasProject) {
     )
       throw Error("计划节点或依赖已改变，请还原连线或重新规划");
     seen.add(s.id);
+  }
+  for (const review of d.steps.filter((s) => s.purpose === "film")) {
+    const source = d.steps.find((s) => s.id === review.inputs[0]);
+    if (
+      !source?.deliver ||
+      !(source.action === "assemble" || source.action === "video") ||
+      (source.action === "assemble" && review.inputs[1] !== source.inputs[0])
+    )
+      throw Error("成片验收缺少正确的视频或脚本");
+  }
+  const candidates = d.steps.filter((s) => s.purpose === "concept");
+  const judges = d.steps.filter((s) => s.purpose === "judge");
+  if (
+    (candidates.length || judges.length) &&
+    (candidates.length !== 3 ||
+      judges.length !== 1 ||
+      judges[0].inputs.length !== 3 ||
+      candidates.some((s, i) => judges[0].inputs[i] !== s.id))
+  )
+    throw Error("比稿方案或顺序不符，请重新规划");
+  if (d.cut) {
+    const { seconds, ratio, narration, captions, music } = d.cut;
+    if (
+      !Array.isArray(seconds) ||
+      !seconds.length ||
+      seconds.length > 12 ||
+      seconds.some((n) => !Number.isInteger(n) || n < 1 || n > 10) ||
+      !ratios.includes(ratio) ||
+      ![narration, captions, music].every((v) => typeof v === "boolean")
+    )
+      throw Error("镜头时长、画幅或音轨设置无效");
+    const scripts = d.steps.filter((s) => s.purpose === "script");
+    const parts = d.steps.filter((s) => s.shot !== undefined);
+    const clips = parts.filter((s) => s.action === "video");
+    const frames = parts.filter((s) => s.action === "image");
+    const edits = d.steps.filter((s) => s.action === "assemble");
+    if (
+      scripts.length !== 1 ||
+      parts.length !== 2 * seconds.length ||
+      frames.length !== seconds.length ||
+      clips.length !== seconds.length ||
+      parts.some((s) => s.expectedRatio !== ratio || !s.inputs.includes(scripts[0].id)) ||
+      clips.some(
+        (s, i) =>
+          s.shot !== i ||
+          frames[i].shot !== i ||
+          !s.inputs.includes(frames[i].id) ||
+          node(p, s.id).data.duration !== seconds[i] + "s",
+      ) ||
+      edits.length !== (d.mode === "live" ? 1 : 0) ||
+      edits.some(
+        (s) =>
+          !s.deliver ||
+          s.expectedRatio !== ratio ||
+          s.inputs.length !== clips.length + 1 ||
+          s.inputs[0] !== scripts[0].id ||
+          clips.some((c, i) => s.inputs[i + 1] !== c.id) ||
+          node(p, s.id).data.duration !== seconds.reduce((a, b) => a + b, 0) + "s",
+      )
+    )
+      throw Error("脚本、镜头或合片信息与计划不符，请重新规划");
+  }
+  if (d.manifest !== undefined || d.cut || d.steps.some((s) => s.expectedRatio || s.purpose)) {
+    const deliver = d.steps.filter((s) => s.deliver);
+    if (
+      !deliver.length ||
+      !Array.isArray(d.manifest) ||
+      d.manifest.length !== deliver.length ||
+      d.manifest.some((m, i) => {
+        const data = node(p, deliver[i].id).data;
+        return (
+          !m ||
+          m.id !== deliver[i].id ||
+          m.ratio !== deliver[i].expectedRatio ||
+          typeof m.name !== "string" ||
+          m.seconds !== (data.duration ? parseInt(data.duration) : undefined)
+        );
+      })
+    )
+      throw Error("交付清单与实际步骤不一致，请重新规划");
   }
   return d;
 }
@@ -342,7 +665,9 @@ function hasResult(n: StudioNode, mode: DirectorPlan["mode"]) {
   if (d.status !== "done") return false;
   if (d.nodeType === "text") return Boolean(d.content?.trim());
   return Boolean(
-    d.outputUrl && d.outputMediaType === (d.nodeType === "video" && mode === "live" ? "video" : "image"),
+    d.outputUrl &&
+    d.outputMediaType ===
+      ((d.nodeType === "video" || d.nodeType === "video-compose") && mode === "live" ? "video" : "image"),
   );
 }
 // Canvas selection and movement leave the immutable data object unchanged.
@@ -372,6 +697,11 @@ export function signature(p: CanvasProject, s: DirectorStep) {
       n.data.aspectRatio,
       n.data.quality,
       s.action === "layout" ? [d.title, d.price, d.priceFirst] : null,
+      ...(d.cut ? [d.cut] : []),
+      ...(s.purpose ? [s.purpose] : []),
+      ...(s.layoutPriority ? [s.layoutPriority] : []),
+      ...(s.shot !== undefined ? [s.shot] : []),
+      ...(s.expectedRatio ? [s.expectedRatio] : []),
     ]),
   );
 }

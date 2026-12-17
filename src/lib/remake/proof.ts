@@ -21,10 +21,14 @@ export async function assemble(
   boards: boolean,
   voices: string[] = [],
   headers: Record<string, string> = {},
+  edit?: { captions: Blob[]; music: boolean },
 ) {
   const form = new FormData();
   form.set("kind", boards ? "boards" : "clips");
   form.set("ratio", ratio);
+  for (const caption of edit?.captions ?? [])
+    form.append("caption", caption, "caption.png");
+  if (edit?.music) form.set("music", "yes");
   for (const input of inputs) {
     if (typeof input !== "string") form.append("input", input, "frame.png");
     else if (input.startsWith("https://")) form.append("input", input);

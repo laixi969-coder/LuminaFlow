@@ -4,8 +4,10 @@ import { Check, ChevronDown, Download, LoaderCircle, LocateFixed, Play, Square }
 import { useReactFlow } from "@xyflow/react";
 import type { CanvasProject } from "@/types/studio";
 import { skills } from "@/lib/director/routing";
-import { completed, verifyPlan, cost, type DirectorPlan } from "@/lib/director/plan";
+import { memoryFor, remember } from "@/lib/director/memory";
+import { chosenDirection, completed, verifyPlan, cost, type DirectorPlan } from "@/lib/director/plan";
 import { editPlan, invalidate } from "@/lib/director/run";
+import { scriptText, shots } from "@/lib/director/film";
 import { deliveryArchive } from "@/lib/director/files";
 import { saveBlob } from "@/lib/download";
 import { activity } from "@/lib/operations/activity";
@@ -20,6 +22,66 @@ import {
 
 const field =
   "min-h-9 min-w-0 rounded-md border border-[var(--border-strong)] bg-[var(--panel-2)] px-2 text-xs text-[var(--ink-1)]";
+function RememberBrand({ project: p }: { project: CanvasProject }) {
+  const kit = useStudioStore((s) => s.brandKits.find((b) => b.id === p.brandKitId));
+  const team = useStudioStore((s) => s.activeTeamId);
+  const saved = useStudioStore((s) => memoryFor(s.directorMemories, team, p.brandKitId));
+  const [text, setText] = useState(saved?.text ?? "");
+  const [status, setStatus] = useState("");
+  if (!kit || team !== p.teamId) return null;
+  return (
+    <details className="rounded-lg border border-[var(--border)] px-3 py-2 text-xs leading-relaxed">
+      <summary className="cursor-pointer">品牌记忆 · {kit.name}</summary>
+      <p className="my-2 text-[var(--ink-2)]">
+        只保存可复用的风格、构图和禁忌。下次同团队使用此品牌时自动带入，可在首页关闭。
+      </p>
+      <textarea
+        className={field + " w-full min-h-20 resize-y"}
+        aria-label="品牌记忆内容"
+        value={text}
+        maxLength={400}
+        placeholder="例如，柔和侧光，保留包装原色，标题区留白"
+        onChange={(e) => {
+          setText(e.target.value);
+          setStatus("");
+        }}
+      />
+      <div className="mt-1 flex flex-wrap gap-2">
+        <button
+          className="studio-secondary"
+          onClick={() => {
+            setText(chosenDirection(p)?.slice(0, 400) ?? "");
+            setStatus("请去掉只适用于本次活动的信息");
+          }}
+        >
+          引用本次方向
+        </button>
+        <button
+          className="studio-secondary"
+          disabled={!text.trim() || saved?.text === text.trim()}
+          onClick={() => {
+            try {
+              useStudioStore.setState((state) => ({
+                directorMemories: remember(state.directorMemories, state.activeTeamId, p, text),
+              }));
+              setStatus("已保存品牌记忆");
+            } catch (e) {
+              setStatus(e instanceof Error ? e.message : "未能保存");
+            }
+          }}
+        >
+          {saved ? "更新品牌记忆" : "保存品牌记忆"}
+        </button>
+      </div>
+      {status && (
+        <p role="status" className="mt-1 text-[var(--accent)]">
+          {status}
+        </p>
+      )}
+    </details>
+  );
+}
+
 export function DirectorPanel({ project: p }: { project: CanvasProject }) {
   const run = useDirectorSessions((s) => s[p.id]);
   const setMessage = (message: string) => showDirectorMessage(p.id, message);
@@ -75,8 +137,27 @@ export function DirectorPanel({ project: p }: { project: CanvasProject }) {
           </span>
         </header>
         <p className="my-3 break-words text-sm leading-relaxed">{plan.request}</p>
+        {steps.some((s) => s.purpose === "film") && (
+          <p className="mb-2 text-xs text-[var(--ink-2)]">
+            成片每镜抽取 3 帧送视觉模型检查，连续动作和声音细节请播放复核。
+          </p>
+        )}
+        {plan.cut && (
+          <p className="mb-2 text-xs text-[var(--accent)]">
+            {plan.cut.ratio} · {plan.cut.seconds.length} 镜共 {plan.cut.seconds.reduce((a, b) => a + b, 0)} 秒
+          </p>
+        )}
+        {plan.cut && (
+          <p className="mb-2 text-xs text-[var(--ink-2)]">
+            {preview ? "仅预演分镜" : "合成 MP4"} ·{" "}
+            {[plan.cut.narration && "中文旁白", plan.cut.captions && "字幕", plan.cut.music && "合成配乐"]
+              .filter(Boolean)
+              .join(" / ") || "原片音轨"}
+          </p>
+        )}
         <p className="text-xs leading-relaxed text-[var(--ink-2)]">
-          交付 · {results.map((s) => get(s.id).data.label).join("、")}
+          交付 ·{" "}
+          {results.map((s) => [get(s.id).data.label, s.expectedRatio].filter(Boolean).join(" ")).join("、")}
         </p>
         <div className="mt-4 flex items-center justify-between text-xs">
           <b>制作进度</b>
@@ -90,6 +171,20 @@ export function DirectorPanel({ project: p }: { project: CanvasProject }) {
             style={{ width: (done.length / steps.length) * 100 + "%" }}
           />
         </div>
+        {plan.repairs?.length ? (
+          <details className="my-3 text-xs leading-relaxed">
+            <summary className="cursor-pointer text-[var(--accent)]">
+              返修记录 · {plan.repairs.length} 次
+            </summary>
+            {plan.repairs.map((r, i) => (
+              <p key={i} className="py-1">
+                {get(r.target).data.label} · {r.credits ? "预计 " + r.credits + " 媒体积分" : "本地排版"}
+                <br />
+                {r.reason}
+              </p>
+            ))}
+          </details>
+        ) : null}
         <div className="divide-y divide-[var(--border)]">
           {steps.map((s, i) => {
             const n = get(s.id),
@@ -97,6 +192,14 @@ export function DirectorPanel({ project: p }: { project: CanvasProject }) {
               passed = done.includes(s),
               current = pending === s,
               open = opened === s.id;
+            let details = v.prompt || v.content || s.instruction;
+            if (open && passed && s.purpose === "script" && plan.cut) {
+              try {
+                details = scriptText(shots(v.content!, plan.cut), plan.cut);
+              } catch {
+                details = "逐镜脚本格式已改变，请修正内容或重置脚本。";
+              }
+            }
             return (
               <div key={s.id}>
                 <button
@@ -130,7 +233,7 @@ export function DirectorPanel({ project: p }: { project: CanvasProject }) {
                       {v.duration && " · " + v.duration}
                     </small>
                   </span>
-                  {s.action !== "video" && v.outputUrl ? (
+                  {v.outputMediaType !== "video" && v.outputUrl ? (
                     <img className="h-10 w-10 rounded object-contain" src={v.outputUrl} alt={v.label} />
                   ) : current ? (
                     <small className="text-[var(--accent)]">
@@ -142,9 +245,7 @@ export function DirectorPanel({ project: p }: { project: CanvasProject }) {
                 {open && (
                   <div className="space-y-2 pb-3 pl-8 text-xs leading-relaxed text-[var(--ink-2)]">
                     <p>输入 · {s.inputs.map((i) => get(i).data.label).join("、")}</p>
-                    <p className="whitespace-pre-wrap break-words">
-                      {v.prompt || v.content || s.instruction}
-                    </p>
+                    <p className="whitespace-pre-wrap break-words">{details}</p>
                     {v.outputUrl &&
                       (v.outputMediaType === "video" ? (
                         <video controls src={v.outputUrl} className="max-h-60 w-full" />
@@ -167,13 +268,12 @@ export function DirectorPanel({ project: p }: { project: CanvasProject }) {
                             disabled={busy}
                             className="studio-secondary"
                             onClick={() => {
-                              useStudioStore
-                                .getState()
-                                .updateNodeData(p.id, s.id, {
-                                  status: "done",
-                                  content: "人工复核通过。原意见 · " + v.content,
-                                  outputNote: "人工确认",
-                                });
+                              useStudioStore.getState().updateNodeData(p.id, s.id, {
+                                status: "done",
+                                content: "人工复核通过。原意见 · " + v.content,
+                                outputNote: "人工确认",
+                                directorRepair: undefined,
+                              });
                               setMessage("已记录人工确认");
                             }}
                           >
@@ -282,8 +382,11 @@ export function DirectorPanel({ project: p }: { project: CanvasProject }) {
             ? "单独保存，原稿不变。"
             : preview
               ? "无模型调用 · 图片与文字为示意，视频为静帧。"
-              : `预计 ${cost(steps)} 媒体积分，已预留 ${plan.spent}。对话与实际费用另计，自动返修最多两轮。`}
+              : `预计 ${cost(steps)} 媒体积分，已预留 ${plan.spent}。对话与实际费用另计，每项自动返修最多两轮。`}
         </p>
+        {!preview && !pending && p.brandKitId && chosenDirection(p) && (
+          <RememberBrand key={p.id + "-" + p.brandKitId} project={p} />
+        )}
         {(run?.message || next?.data.status === "error") && (
           <p role="status" className="break-words text-[var(--accent)]">
             {run?.message || next?.data.outputNote}
