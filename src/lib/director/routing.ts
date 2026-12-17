@@ -1,4 +1,6 @@
 import { noFilm, filmIntent, planFilm, imageOrders, onlyText } from "./brief";
+import { visualLayout } from "@/data/designReviewSkills";
+import { wantsLayoutReview } from "@/data/visualLayout";
 import { OFFICIAL_SKILLS } from "@/data/skills";
 import { getWorkflow } from "@/lib/skills/workflow";
 
@@ -16,6 +18,7 @@ export const directorExamples = [
   ["自主分镜", "给春山乌龙拍一条 15 秒竖屏广告，配旁白、字幕和音乐"],
 ];
 export const isReviewOnly = (t: string) =>
+  wantsLayoutReview(t) ||
   /只(?:需|做|要|帮我)?(?:评审|审稿|检查|分析|点评|诊断)|不(?:用|要)?(?:改图|生图|出图)|^(?:请|帮我)?(?:评审|审稿|点评|检查|诊断)/.test(
     t.trim(),
   );
@@ -35,9 +38,10 @@ export function routeSkills(t: string): string[] {
   const ids = new Set<string>();
   if (isReviewOnly(t)) {
     for (const s of exact(t)) if (allowed(t, s.id)) ids.add(s.id);
-    if (/品牌/.test(t)) ids.add("brand-check");
+    if (wantsLayoutReview(t)) ids.add(visualLayout.id);
+    if (/品牌/.test(t) && (!ids.has(visualLayout.id) || /品牌(?:巡检|视觉巡检|合规|一致性|规范检查)/.test(t))) ids.add("brand-check");
     if (/商品一致/.test(t)) ids.add("sku-check");
-    if (!ids.size || /构图|海报/.test(t)) ids.add("critique-composition");
+    if (!ids.size || (!ids.has(visualLayout.id) && /构图|海报/.test(t))) ids.add("critique-composition");
     return [...ids].slice(0, 5);
   }
   if (onlyText(t)) {
@@ -94,6 +98,7 @@ export function readSelection(value: unknown, request: string) {
     value.some((id) => typeof id !== "string" || !skills.has(id))
   )
     throw Error("规划结果缺少有效技能，或与需求冲突。请调整需求或使用本地规划。");
+  if (wantsLayoutReview(request)) return routeSkills(request);
   if (isReviewOnly(request) || onlyText(request)) {
     if (value.some((id) => !allowed(request, id))) throw Error("规划结果与纯文字需求冲突");
     return [...new Set<string>(value)];
@@ -147,13 +152,14 @@ export function readGuides(value: unknown, selection: string[], request: string)
   )
     throw Error("策划步骤必须来自官方技能目录，最多三项");
   return [...new Set<string>(value)].filter(
-    (id) => !selection.includes(id) && !["aesthetic-direction", "visual-prompt-studio"].includes(id),
+    (id) => !selection.includes(id) && !["aesthetic-direction", "visual-prompt-studio", visualLayout.id].includes(id),
   );
 }
 
 export function routerInstructions() {
   return [
     "你是创意总监。只选用户要求的最终制作技能。系统另行添加审美、提示词和质检。不要增加未要求的媒介。仅返回 JSON 对象，selection 为 1 至 5 个有效 ID 的数组。视频需要多镜头时可加 shotCount 整数（1 至 12），按故事转折和节奏建议镜头数。需要专项策划时可按执行顺序提供 guides 数组，最多 3 个不同的官方技能 ID，只取文字建议，不生成媒体。例如故事型产品广告可先用 commerce-strategy 再用 director-emotion-shots。简单需求省略，不重复 selection 或系统自动步骤。不要返回其他字段。单幅海报用 poster-production，电商套图用 shop-gallery，小红书图文用 rednote-series，竖屏广告片用 short-video-storyboard。组合需求选多项，明确只审稿时仅选文字技能。抖音封面用 video-thumb，封面不代表视频。比稿由系统执行，不要额外选择创意技能。",
+    "只诊断或优化现有排版时选 visual-layout。制作海报、主图、封面时系统自动检查排版，不要额外选它。",
     ...OFFICIAL_SKILLS.map((s) =>
       [
         s.id,

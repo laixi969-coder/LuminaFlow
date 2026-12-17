@@ -10,6 +10,7 @@ import {
   referenceLimit,
   requireSupportedImages,
 } from "@/lib/skills/references";
+import { layoutMeasurements } from "@/lib/skills/designMeasurements";
 import { reviewImages } from "@/lib/skills/referenceStyle";
 import { loadImage } from "@/lib/artwork/layout";
 import { ShortClipError } from "@/lib/remake/proof";
@@ -194,6 +195,11 @@ async function textStep(p: CanvasProject, s: DirectorStep, inputs: StudioNode[],
       d.price ? "¥" + d.price : "不显示",
       "若原需求有旧金额，以此为准。",
     ].join(" ");
+  const layout = ["visual-layout", "visual-prompt-studio", "layout-grid", "cjk-typesetting"].includes(s.skill);
+  const geometry = layout && layoutMeasurements(brief);
+  const upstream = inputs.filter(i => !script && i.id !== d.brief && i.data.nodeType === "text");
+  // Reserve space for each collaborator even when a long brief approaches the agent limit.
+  const perInput = layout && upstream.length > 1 ? Math.floor(1800 / upstream.length) : s.purpose === "copy" ? 2400 : 1100;
   const prompt = [
     s.action === "write" ? n.data.content || s.instruction : s.instruction,
     s.purpose === "script" &&
@@ -208,14 +214,13 @@ async function textStep(p: CanvasProject, s: DirectorStep, inputs: StudioNode[],
       "已定镜头时长（秒） " + d.cut.seconds.join("、") + "。" + (d.planningNote || "保留镜头时长"),
     film ? brief.slice(0, 2400) : brief.slice(0, 3100),
     titleLock,
+    geometry && "网格与字宽核算\n" + geometry,
     s.action === "check" &&
       inputs[0]?.data.artwork &&
       "当前稿有独立文字层。如果只需调整标题与价格的先后，请指定 fix 为 title-first 或 price-first。标题和金额必须保留。",
     referenceInstructions(images),
     refs.evidence,
-    ...inputs
-      .filter((i) => !script && i.id !== d.brief && i.data.nodeType === "text")
-      .map((i) => i.data.label + " · " + i.data.content?.slice(0, s.purpose === "copy" ? 2400 : 1100)),
+    ...upstream.map(i => i.data.label + " · " + i.data.content?.slice(0, perInput)),
   ]
     .filter(Boolean)
     .join("\n");

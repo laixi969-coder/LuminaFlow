@@ -79,8 +79,9 @@ import { prepareRemake } from "@/lib/remake/recipe";
 import { runRemake } from "@/lib/remake/run";
 import { TEMPLATES } from "@/data/templates";
 import { reviewImages } from "@/lib/skills/referenceStyle";
-import { isDesignReview } from "@/data/designReviewSkills";
-import { nextDesignSkill, searchSkills, skillExample, slashQuery } from "@/lib/skills/workflow";
+import { wantsLayoutReview } from "@/data/visualLayout";
+import { isDesignReview, visualLayout } from "@/data/designReviewSkills";
+import { nextDesignSkills, searchSkills, skillExample, slashQuery } from "@/lib/skills/workflow";
 import type {
   CanvasNodeType,
   SkillDefinition,
@@ -566,15 +567,14 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
     if (!project) return [];
     const pending = new Set(tasks.filter(t => t.status === "running" && t.externalPoll).map(t => t.id));
     return project.nodes.map((n) => {
-      const next = nextDesignSkill(n);
       return {
         ...n,
         data: {
           ...n.data,
-          nextSkill: next && {
+          nextSkills: nextDesignSkills(n).map(next => ({
             name: next.name,
             href: "/skills?" + new URLSearchParams({ project: projectId, skill: next.id, input: n.id }),
-          },
+          })),
           onUpdate: (patch: Partial<StudioNode["data"]>) => updateNodeData(projectId, n.id, patch),
           onDelete: () => {
             pushUndoState();
@@ -776,7 +776,8 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
       n.data.outputUrl && n.data.outputMediaType !== "video" &&
       (n.selected || text.includes("@[" + n.data.label + "]"))
     );
-    const savedExample = requestedReferences.length ? null : skillExample(activeSkill, assets);
+    const requestSkill = activeSkill ?? (wantsLayoutReview(text, requestedReferences.length > 0) ? visualLayout : null);
+    const savedExample = requestedReferences.length ? null : skillExample(requestSkill, assets);
     const controller = new AbortController();
     aiAbortRef.current = controller;
     const startedAt = Date.now();
@@ -785,7 +786,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
     setChatInput("");
     setMentionOpen(false);
     setSlashChatOpen(false);
-    if (activeSkill) incrementSkillUsage(activeSkill.id);
+    if (requestSkill) incrementSkillUsage(requestSkill.id);
 
     const tick = setInterval(() => {
       setAiRunElapsed((Date.now() - startedAt) / 1000);
@@ -795,15 +796,15 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
       id: `u-${Date.now()}`,
       role: "user",
       content: text,
-      skillId: activeSkill?.id,
+      skillId: requestSkill?.id,
       createdAt: new Date().toISOString(),
     });
 
     try {
       const selectedImages = savedExample ? [savedExample] : inputImages(requestedReferences);
-      const inspect = activeSkill?.responseMode === "visual-text";
+      const inspect = requestSkill?.responseMode === "visual-text";
       if (inspect) requireSupportedImages(selectedImages, 4);
-      const refs = inspect ? await reviewImages(selectedImages, isDesignReview(activeSkill)) : undefined;
+      const refs = inspect ? await reviewImages(selectedImages, isDesignReview(requestSkill)) : undefined;
       const res = await fetch("/api/agent", {
         method: "POST",
         headers: operationHeaders(project?.teamId || activeTeamId, projectId),
@@ -814,7 +815,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
             selectedImages.some((im) => "role" in im && im.role) && referenceInstructions(selectedImages),
             refs?.evidence,
           ].filter(Boolean).join("\n"),
-          skill: activeSkill,
+          skill: requestSkill,
           referenceImages: refs?.referenceImages,
           referenceName: requestedReferences[0]?.data.label ?? savedExample?.name,
           preference: useStudioStore.getState().designPreference,
@@ -836,7 +837,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
       const baseNodes = currentProj?.nodes || [];
       const baseEdges = currentProj?.edges || [];
       const createdIds: string[] = [];
-      let prevId = !activeSkill?.styleProfile && baseNodes.length ? baseNodes[baseNodes.length - 1].id : null;
+      let prevId = !requestSkill?.styleProfile && baseNodes.length ? baseNodes[baseNodes.length - 1].id : null;
       const newEdges = [...baseEdges];
 
       const planned = Array.isArray(data.plannedNodes) ? data.plannedNodes : [];
@@ -876,18 +877,18 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
             },
             {
               label: p.label,
-              ...(activeSkill?.responseMode === "visual-text" && p.label === activeSkill.workflow?.deliverables[0].name && { textSkillId: activeSkill.id }),
+              ...(requestSkill?.responseMode === "visual-text" && p.label === requestSkill.workflow?.deliverables[0].name && { textSkillId: requestSkill.id }),
               content: p.content,
               prompt: p.prompt,
               aspectRatio: p.aspectRatio,
               ...(p.nodeType === "script" && { shots: p.shots ?? [] }),
-              status: inspect&&data.providerMode==="demo"&&p.label===activeSkill?.workflow?.deliverables[0].name?"idle":p.nodeType === "text" || p.nodeType === "script" ? "done" : "idle",
+              status: inspect&&data.providerMode==="demo"&&p.label===requestSkill?.workflow?.deliverables[0].name?"idle":p.nodeType === "text" || p.nodeType === "script" ? "done" : "idle",
             }
           );
           createdIds.push(added.id);
           const parent = p.fromIndex !== undefined ? createdIds[p.fromIndex] : p.connectToPrev === false ? null : prevId;
           if (parent) newEdges.push({id:"e-"+parent+"-"+added.id,source:parent,target:added.id,animated:true});
-          if (activeSkill?.responseMode === "visual-text" && p.label === activeSkill.workflow?.deliverables[0].name) {
+          if (requestSkill?.responseMode === "visual-text" && p.label === requestSkill.workflow?.deliverables[0].name) {
             for (const ref of visualReferences)
               if (ref.id !== parent)
                 newEdges.push({

@@ -1,5 +1,7 @@
 "use client";
 
+import { visualLayout } from "@/data/designReviewSkills";
+import { wantsLayoutReview } from "@/data/visualLayout";
 import { memoryFor } from "@/lib/director/memory";
 import { startDirector } from "@/store/directorSessions";
 import { chosenDirection, makePlan, planSummary, pricePlan, revisedPrice } from "@/lib/director/plan";
@@ -162,10 +164,12 @@ export default function HomePage() {
   const [mainRole, setMainRole] = useState<InputImage["role"]>();
   const composer = useRef<HTMLTextAreaElement>(null);
   const lastSuggestion = useRef("");
-  const images = refImage ? [{ ...refImage, role: mainRole }, ...roleImages] : [];
   const planning = heroTab === "canvas" || creationMode === "agent";
+  const planningSkill = selectedSkill ?? ((directing || planning) && wantsLayoutReview(prompt, !!refImage) ? visualLayout : null);
+  const role = mainRole ?? (planningSkill?.id === visualLayout.id ? "待审稿" : undefined);
+  const images = refImage ? [{ ...refImage, role }, ...roleImages] : [];
   const limit =
-    directing ? 4 : planning && selectedSkill?.responseMode === "visual-text"
+    directing ? 4 : planning && planningSkill?.responseMode === "visual-text"
       ? 4
       : !planning && creationMode === "video"
         ? 1
@@ -336,14 +340,14 @@ export default function HomePage() {
       }
       if (
         planning &&
-        selectedSkill &&
+        planningSkill &&
         (images.length > 1 ||
-          selectedSkill.responseMode === "visual-text" ||
-          selectedSkill.id === "reference-director")
+          planningSkill.responseMode === "visual-text" ||
+          planningSkill.id === "reference-director")
       ) {
         const id = useStudioStore
           .getState()
-          .launchSkill(selectedSkill, {
+          .launchSkill(planningSkill, {
             subject: prompt.trim().slice(0, 38),
             details: intent,
             brand: activeBrandKit,
@@ -662,7 +666,7 @@ export default function HomePage() {
             {(refImage || selectedSkill?.id === "reference-director") && (
               <div className="mb-4 max-w-xl">
                 <ReferenceRoles
-                  review={selectedSkill?.responseMode === "visual-text"}
+                  review={planningSkill?.responseMode === "visual-text"}
                   images={images}
                   onChange={(items) => {
                     setRefImage(items[0] ?? null);

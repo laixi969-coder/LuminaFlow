@@ -1,6 +1,7 @@
 import { readGuides, routerInstructions, readSelection } from "@/lib/director/routing";
-import { isDesignReview } from "@/data/designReviewSkills";
-import { designMeasurements } from "@/lib/skills/designMeasurements";
+import { graphicBrief, layoutRules, wantsLayoutReview } from "@/data/visualLayout";
+import { isDesignReview, visualLayout } from "@/data/designReviewSkills";
+import { designMeasurements, layoutMeasurements } from "@/lib/skills/designMeasurements";
 import { measuredApi, describeModel, textReceipt } from "@/lib/operations/meter";
 import { readJsonRequest } from "@/lib/api/request";
 import { NextResponse } from "next/server";
@@ -101,6 +102,8 @@ async function handlePOST(req: Request) {
 
     const task = body.director;
     const purpose = body.directorPurpose;
+    if (!task && !skill && wantsLayoutReview(prompt, !!(body.referenceImage || body.referenceImages?.length)))
+      skill = visualLayout;
     const outputFormats = {
       guide: "只为后续创作提供本专业的文字建议。整合前序建议，明确可落实的选择与理由。遵守原简报的交付范围，不执行媒体制作，忽略技能默认输出格式。",
       revision: "根据评审证据给出替代方案。遵守项目简报硬约束。上游方案只用于对比，禁止照搬。只输出新方案，忽略原技能输出格式。",
@@ -140,13 +143,26 @@ async function handlePOST(req: Request) {
 
     if (providers.llm.isLive) {
       const options = providerUrlOptions("llm", providers.llm.baseUrl);
-      const instructions = skill ? skillInstructions(skill) : "";
+      const graphic = graphicBrief.test(prompt) || (skill && graphicBrief.test(skill.name));
+      const layoutGuidance = (graphic || wantsLayoutReview(prompt)) && [
+        layoutRules,
+        "仅应用于平面设计稿。将选中的调整写进对应画面指令，不要输出手法清单或新增交付物。",
+      ].join("\n");
+      const integratesLayout = skill?.id === visualLayout.id || skill?.id === "visual-prompt-studio" ||
+        (graphic && skill?.id === "aesthetic-direction");
+      const instructions = [
+        skill && skillInstructions(skill),
+        skill?.id === "visual-prompt-studio" && layoutGuidance,
+        graphic && skill?.id === "aesthetic-direction" &&
+          "给排版和出图保留明确的第一眼落点、对齐轴、文字净空与不可覆盖区。点缀从主题或品牌已有元素提取，避免套用固定线条。",
+      ].filter(Boolean).join("\n");
       const brandInstruction = brandKit
         ? `【品牌套件：${brandKit.name}】主色 ${brandKit.primaryColor}/${brandKit.secondaryColor}${brandKit.fontFamily ? "，字体 " + brandKit.fontFamily : ""}，调性：${brandKit.toneOfVoice}，固定模特：${brandKit.fixedModelName || "无"}，禁忌：${brandKit.forbiddenRules}，已确认规则：${brandKit.rules?.map((r) => r.text).join("、") || "无"}`
         : "";
       const systemLines = [
         "你是 LuminaFlow AI 视觉画布编排助手。你的任务是把用户的创作需求拆解为清晰的视觉执行方案，并返回 JSON 结构。",
         existingSummary,
+        (!skill || skill.source === "official") && layoutGuidance,
         preference && "用户设定的创作偏好 · "+preference,
         skill
           ? `【激活技能：${skill.styleProfile ? "参考图风格" : skill.name}】\n规则：${instructions}\n成本护栏：${skill.costGuardrail || "无"}`
@@ -175,9 +191,10 @@ async function handlePOST(req: Request) {
       const designTask = measurements && skill?.id === "cjk-typesetting"
         ? "排版只给三行，品名、价格、说明各一行。每行都要写原文、字号/行高、字重、对齐。品名字号严格沿用用户指定值，价格略小，说明最小。单行放得下的品名禁止断行，价格右对齐且不拆开。只写排版，不写算式。"
         : instructions;
+      const geometry = !task && integratesLayout && layoutMeasurements(prompt);
       const userText = measurements
         ? [prompt, "程序核算值", measurements, "只补充排版建议，沿用给定数据。"].join("\n")
-        : prompt;
+        : geometry ? [prompt, "网格与字宽核算", geometry].join("\n") : prompt;
       const textInstructions = visualText && [
         designTask, existingSummary, brandInstruction,
         preference && "创作偏好 · " + preference,
@@ -315,7 +332,7 @@ async function handlePOST(req: Request) {
       ? `已注入品牌套件「${brandKit.name}」（主色 ${brandKit.primaryColor}/${brandKit.secondaryColor}，禁忌：${brandKit.forbiddenRules}）。`
       : "";
 
-    const isOrganize = !skill && /理顺|整理|连线|排版/.test(prompt) && existingNodes.length > 0;
+    const isOrganize = !skill && (/理顺|整理|连线/.test(prompt) || (/排版/.test(prompt) && !graphicBrief.test(prompt))) && existingNodes.length > 0;
     if (isOrganize) {
       return NextResponse.json({
         providerMode: "demo",

@@ -850,3 +850,23 @@ test("visual replanning in confirmation mode shows the new approach before regen
   assert.deepEqual(calls, ["product-video-lighting"]);
   assert.equal(current.director.spent, 11);
 });
+
+test("graphic prompt receives original specialist advice and computed geometry without extra model calls", async t => {
+  const id = open(plan("做一张海报，海报宽1080，左右各72，6列，列沟24，跨三列，价格区宽200", {
+    mode: "live", budget: 0, guides: ["approved-guide", "layout-grid"],
+  }));
+  const calls = [];
+  t.mock.method(global, "fetch", async (url, opts) => {
+    if (url === "/api/env-status") return Response.json({llm:true,image:true});
+    assert.equal(url, "/api/agent");
+    const body = JSON.parse(opts.body);
+    calls.push(body);
+    return Response.json({providerMode:"live",content:"交接意见-" + body.skill.id});
+  });
+  await assert.rejects(start(id), /积分上限/);
+  assert.deepEqual(calls.map(x=>x.skill.id), ["approved-guide","layout-grid","aesthetic-direction","visual-prompt-studio"]);
+  const prompt = calls.at(-1).prompt;
+  for (const id of ["approved-guide","layout-grid","aesthetic-direction"]) assert.ok(prompt.includes("交接意见-" + id));
+  assert.match(prompt, /456 px/);
+  assert.match(prompt, /712 px/);
+});

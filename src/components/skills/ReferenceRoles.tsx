@@ -8,8 +8,10 @@ export function ReferenceRoles({
   onChange,
   limit,
   review,
+  firstDraft,
 }: {
   review?: boolean;
+  firstDraft?: boolean;
   images: InputImage[];
   onChange: (items: InputImage[]) => void;
   limit: number;
@@ -30,7 +32,7 @@ export function ReferenceRoles({
         name: img.name,
         url: img.url,
         productId: img.productId,
-        role: review && images.length > 0 ? "待审稿" : roles[images.length],
+        role: review && (firstDraft || images.length > 0) ? "待审稿" : roles[images.length],
       },
     ]);
   }

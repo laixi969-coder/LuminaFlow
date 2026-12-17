@@ -1,4 +1,6 @@
-import { isDesignReview } from "@/data/designReviewSkills";
+import { layoutMeasurements } from "./designMeasurements";
+import { layoutChoices, graphicBrief, layoutSuggestion } from "@/data/visualLayout";
+import { isDesignReview, visualLayout } from "@/data/designReviewSkills";
 import { referenceInstructions, type InputImage } from "./references";
 import { OFFICIAL_SKILLS, SKILL_CATEGORIES } from "@/data/skills";
 import { formatStyleProfile, readStyleProfile } from "./styleProfile";
@@ -102,6 +104,16 @@ export interface WorkflowAction {
   connectToPrev?: boolean;
 }
 
+export function previewLayout(request: string, brand?: BrandKit | null, preference?: string) {
+  const context = [
+    brand?.toneOfVoice,
+    brand?.forbiddenRules && "禁忌 " + brand.forbiddenRules,
+    ...(brand?.rules ?? []).map(r => r.text),
+    preference,
+  ].filter(Boolean).join("\n");
+  return [layoutSuggestion(request, context), layoutMeasurements(request)].filter(Boolean).join("\n");
+}
+
 export function planSkill(
   skill: SkillDefinition,
   brief: WorkflowBrief,
@@ -129,6 +141,8 @@ export function planSkill(
   ]
     .filter(Boolean)
     .join("\n");
+  const request = [brief.subject, brief.details].join("\n");
+  const layoutContext = [context, skill.styleProfile && formatStyleProfile(skill.styleProfile)].filter(Boolean).join("\n");
   const plan: WorkflowAction[] = [
     {
       nodeType: "text",
@@ -140,16 +154,22 @@ export function planSkill(
         ...workflow.steps.map((s, i) => i + 1 + ". " + s),
         "交付核对",
         ...workflow.checks,
-      ].join("\n"),
+        skill.id === visualLayout.id && previewLayout(request, brand, brief.preference),
+      ].filter(Boolean).join("\n"),
     },
   ];
   let keyframe = 0;
   for (const output of workflow.deliverables) {
+    // Image-only workflows bypass the director. Send actions, never the method catalogue.
+    const graphic = output.nodeType === "image" && (skill.source === "official" || skill.styleProfile) &&
+      graphicBrief.test([skill.name, output.name, request].join(" "));
+    const adjustments = graphic ? layoutChoices(request, layoutContext + "\n" + output.instruction) : [];
     // The server supplies the built-in review instructions. Only show the editable brief.
     const directions = isDesignReview(skill) ? context : [
       context,
       ...(skill.source === "custom" || skill.id === "live-graphics" ? [skillInstructions(skill)] : []),
       output.instruction,
+      ...adjustments.map(({ method }) => method.action),
       "验收 · " + workflow.checks.join(" / "),
     ].join("\n");
     plan.push({
@@ -437,17 +457,20 @@ export function skillFile(skill: CustomSkillInput) {
 // A handoff opens an editable brief. It never runs the receiving skill or sends
 // project text in a URL. Only a completed source in that same project is eligible.
 const designHandoffs = new Map([
-  ["critique-composition", "poster-single-edit"],
-  ["cjk-typesetting", "editable-type-layout"],
-  ["layout-grid", "channel-relayout"],
-  ["aesthetic-direction", "visual-prompt-studio"],
-  ["approved-guide", "brand-check"],
-  ["interface-states", "mobile-empty"],
+  [visualLayout.id, ["poster-single-edit", "visual-prompt-studio", "cjk-typesetting", "layout-grid"]],
+  ["critique-composition", ["poster-single-edit", visualLayout.id]],
+  ["cjk-typesetting", ["editable-type-layout", visualLayout.id]],
+  ["layout-grid", ["channel-relayout", visualLayout.id]],
+  ["aesthetic-direction", ["visual-prompt-studio", visualLayout.id]],
+  ["approved-guide", ["brand-check", visualLayout.id]],
+  ["brand-check", [visualLayout.id]],
+  ["visual-prompt-studio", [visualLayout.id]],
+  ["interface-states", ["mobile-empty"]],
 ]);
 
-export function nextDesignSkill(node: StudioNode) {
+export function nextDesignSkills(node: StudioNode): SkillDefinition[] {
   const { textSkillId, status, content } = node.data;
-  if (status !== "done" || !textSkillId || !content?.trim()) return;
-  const id = designHandoffs.get(textSkillId);
-  if (id) return OFFICIAL_SKILLS.find(skill => skill.id === id);
+  if (status !== "done" || !textSkillId || !content?.trim()) return [];
+  const ids = designHandoffs.get(textSkillId) ?? [];
+  return ids.flatMap(id => OFFICIAL_SKILLS.filter(skill => skill.id === id));
 }

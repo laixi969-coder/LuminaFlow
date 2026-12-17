@@ -5,12 +5,13 @@ const load = require("jiti").createJiti(__filename, {
   alias: { "@": path.resolve(__dirname, "../src") },
 });
 const { OFFICIAL_SKILLS: all } = load("@/data/skills");
-const { skillGraph, readSkillFile, skillFile, nextDesignSkill, searchSkills } =
+const { skillGraph, readSkillFile, skillFile, nextDesignSkills, searchSkills } =
   load("@/lib/skills/workflow");
 const { designMeasurements } = load("@/lib/skills/designMeasurements");
 const { parseProof, renderProof } = load("@/lib/artwork/typeProof");
 
 const cases = [
+  ["视觉排版诊断与优化", "visual-layout", "poster-single-edit"],
   ["视觉层级与单点精修", "critique-composition", "poster-single-edit"],
   ["中文排版与字阶校样", "cjk-typesetting", "editable-type-layout"],
   ["网格间距与跨幅重排", "layout-grid", "channel-relayout"],
@@ -19,7 +20,7 @@ const cases = [
   ["界面质感与状态审查", "interface-states", "mobile-empty"],
   ["可编辑文字层排样", "editable-type-layout", undefined],
 ];
-test("seven design capabilities have one entry each, keep existing ids, and route only finished text", () => {
+test("design capabilities have one entry each, keep existing ids, and route only finished text", () => {
   for (const [query, id, next] of cases) {
     const skills = searchSkills(all, query);
     assert.deepEqual(
@@ -44,11 +45,11 @@ test("seven design capabilities have one entry each, keep existing ids, and rout
     const result = nodes.at(-1);
     assert.equal(result.data.textSkillId, id);
     assert.equal(edges.filter((e) => e.target === result.id).length, 5);
-    assert(!nextDesignSkill(result));
+    assert(!nextDesignSkills(result).length);
     result.data.status = "done";
-    assert.equal(nextDesignSkill(result)?.id, next);
+    assert.equal(nextDesignSkills(result)[0]?.id, next);
     result.data.content = "";
-    assert(!nextDesignSkill(result));
+    assert(!nextDesignSkills(result).length);
   }
   assert.equal(
     all.find((s) => s.id === "channel-relayout").workflow.deliverables.length,

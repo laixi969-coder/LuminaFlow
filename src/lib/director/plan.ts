@@ -1,7 +1,9 @@
 import { nativeSeconds, planFilm, imageOrders, compareIdeas, onlyText, ratios, type Cut } from "./brief";
+import { visualLayout } from "@/data/designReviewSkills";
+import { graphicBrief } from "@/data/visualLayout";
 import { sourceStamp } from "@/lib/artwork/layout";
 import type { BrandKit, CanvasProject, StudioNode, StudioEdge } from "@/types/studio";
-import { getWorkflow } from "@/lib/skills/workflow";
+import { getWorkflow, previewLayout } from "@/lib/skills/workflow";
 import type { InputImage } from "@/lib/skills/references";
 import { production, readGuides, readSelection, skills, isReviewOnly } from "./routing";
 
@@ -193,6 +195,7 @@ export function stepBuilder(
               ? "image-editor"
               : "text",
         status: "idle",
+        ...(deliver && action === "write" && skill === visualLayout.id && { textSkillId: skill }),
         ...(media || action === "assemble"
           ? {
               prompt: instruction,
@@ -217,15 +220,16 @@ export function stepBuilder(
     });
     return id;
   }
-  function review(target: string, name: string, refs: string[], anchor?: string) {
+  function review(target: string, name: string, refs: string[], options: { anchor?: string; layout?: string[] } = {}) {
+    const { anchor, layout } = options;
     const original = refs.find((id) => nodes.find((n) => n.id === id)?.data.referenceRole === "商品外观");
     const checks = [
       ...(original ? ["sku-check"] : []),
       ...(brand ? ["brand-check"] : []),
-      "critique-composition",
+      layout ? visualLayout.id : "critique-composition",
     ];
     for (const check of checks) {
-      const label = checks.length === 1 ? "验收" : skills.get(check)!.name;
+      const label = check === visualLayout.id ? "排版验收" : checks.length === 1 ? "验收" : skills.get(check)!.name;
       const controls = [
         ...new Set([original, anchor, ...refs].filter((v): v is string => !!v && v !== target)),
       ].slice(0, 3);
@@ -236,11 +240,12 @@ export function stepBuilder(
         [
           "图 1 是待评稿，其他图仅作对照。",
           skills.get(check)!.description,
+          check === visualLayout.id && "对照上游视觉方案和字阶决策核查实际画面，不把意向当成证据。在 reason 中给出区域、证据和最小改动。独立文字层只能切换标题和价格优先级，其他文字层问题转人工。",
           anchor && "与首镜对照，商品、角色、光色应保持一致。",
         ]
           .filter(Boolean)
           .join(" "),
-        [target, ...controls],
+        [target, ...controls, ...(check === visualLayout.id && layout ? layout : [])],
       );
     }
   }
@@ -263,7 +268,7 @@ export function stepBuilder(
         cut.ratio,
         opt,
       );
-      review(key, label, refs, anchor);
+      review(key, label, refs, { anchor });
       if (!i) anchor = key;
       clips.push(
         step(
@@ -305,7 +310,7 @@ function compilePlan(
   const ids = readSelection(selection, request);
   if (references.length > 4) throw Error("最多支持 4 张参考图");
   if (
-    (isReviewOnly(request) ||
+    ((isReviewOnly(request) && !ids.includes(visualLayout.id)) ||
       ids.some((id) => ["brand-check", "sku-check", "critique-composition"].includes(id))) &&
     !references.length
   )
@@ -349,7 +354,7 @@ function compilePlan(
     add({
       nodeType: "upload",
       label: r.name,
-      referenceRole: r.role ?? "商品外观",
+      referenceRole: r.role ?? (ids.includes(visualLayout.id) ? "待审稿" : "商品外观"),
       status: "done",
       outputMediaType: "image",
       outputUrl: r.url,
@@ -358,10 +363,20 @@ function compilePlan(
   const creative = ids.some((i) =>
     getWorkflow(skills.get(i)!).deliverables.some((d) => ["image", "video"].includes(d.nodeType)),
   );
+  const layoutSkills = ids.filter(id => {
+    const skill = skills.get(id)!;
+    return getWorkflow(skill).deliverables.some(d =>
+      d.nodeType === "image" && graphicBrief.test(skill.name + " " + d.name),
+    );
+  });
+  const layoutAdvice = mode === "preview" && (layoutSkills.length || ids.includes(visualLayout.id))
+    ? previewLayout(request, brand, [preference, memory || (brand && brandMemory)].filter(Boolean).join("\n"))
+    : "";
   let direction = brief,
     visual = brief;
   if (creative) {
     let source = brief;
+    const specialists: string[] = [];
     for (const skill of readGuides(guides, ids, request)) {
       source = step(
         skill,
@@ -373,6 +388,7 @@ function compilePlan(
         undefined,
         { purpose: "guide" },
       );
+      specialists.push(source);
     }
     if (compareIdeas(request)) {
       const candidates = ["结构秩序与产品识别", "情绪叙事与使用场景", "东方留白与材质细节"].map((theme, i) =>
@@ -409,8 +425,14 @@ function compilePlan(
       "visual-prompt-studio",
       "write",
       "视觉提示词",
-      "将已确定方向改写为一段各渠道共用的画面指令，保留商品和品牌约束。",
-      [direction, ...refs],
+      [
+        "将已确定方向改写为一段各渠道共用的画面指令，保留商品和品牌约束。",
+        layoutSkills.length && "对平面稿应用视觉排版诊断。沿用选定的审美方向和专项策划中的硬约束，交代阅读顺序、构图轴、净空和保留项，只写选定的画面指令。",
+        layoutSkills.length && layoutAdvice,
+        layoutSkills.includes("poster-production") && !/无字|纯图|不加字/.test(request) &&
+          "可编辑海报只做无字底图，上方 20% 留给独立标题和价签。",
+      ].filter(Boolean).join(" "),
+      [direction, ...(layoutSkills.length ? specialists : []), ...refs],
     );
   }
   const ratio = request.match(/(?:^|\D)(1:1|3:4|4:3|9:16|16:9)(?!\d)/)?.[1];
@@ -446,7 +468,12 @@ function compilePlan(
       { purpose: "copy" },
     );
   }
-  for (const id of ids) {
+  // Combined critiques integrate the actual findings from earlier reviews.
+  const reviews: string[] = [];
+  const ordered = !creative && ids.includes(visualLayout.id)
+    ? [...ids.filter(id => id !== visualLayout.id), visualLayout.id]
+    : ids;
+  for (const id of ordered) {
     const skill = skills.get(id)!,
       flow = getWorkflow(skill);
     if (id === "short-video-storyboard" && cut) {
@@ -544,8 +571,12 @@ function compilePlan(
             : instruction;
         const inputs = creative
           ? [direction, ...(script ? [script] : []), ...(frame ? [frame] : refs)]
-          : [brief, ...refs];
-        const t = step(id, "write", title, task, inputs, true);
+          : [brief, ...refs, ...(id === visualLayout.id ? reviews : [])];
+        const directions = id === visualLayout.id
+          ? [layoutAdvice, "按项目简报和待审稿给出视觉排版优化单，沿用上游核算和已确认的约束。"].filter(Boolean).join("\n")
+          : task;
+        const t = step(id, "write", title, directions, inputs, true);
+        if (!creative) reviews.push(t);
         if (!creative || copy) checkCopy(id, t);
         if (!frame) script = t;
         continue;
@@ -567,14 +598,16 @@ function compilePlan(
           { expectedRatio: specificRatio },
         );
         let target = frame;
+        const layoutInputs = [visual];
         if (posterLayers) {
           const type = step(
             "cjk-typesetting",
             "write",
             "标题与价签校样",
-            "上方 20% 预留带内，建议标题和价签的层级。不得改价或增加文案。第一行只写「标题优先」或「价格优先」，其余说明另起一行。",
-            [direction],
+            "沿用视觉提示词中的阅读顺序，在上方 20% 预留带内安排标题和价签。不得改价或增加文案。第一行只写「标题优先」或「价格优先」，其余说明另起一行。",
+            [visual],
           );
+          layoutInputs.push(type);
           target = step(
             "editable-type-layout",
             "layout",
@@ -586,7 +619,7 @@ function compilePlan(
             { expectedRatio: specificRatio },
           );
         }
-        review(target, name, refs);
+        review(target, name, refs, { layout: layoutSkills.includes(id) ? layoutInputs : undefined });
       } else {
         const source = frame ? [frame] : refs.slice(0, 1);
         const clip = step(

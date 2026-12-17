@@ -13,6 +13,7 @@ import {
   type RevisionScope,
 } from "./plan";
 import { skills } from "./routing";
+import { visualLayout } from "@/data/designReviewSkills";
 
 export function dependentIds(d: DirectorPlan, first: string) {
   const ids = new Set([first]);
@@ -50,7 +51,13 @@ export function invalidate(p: CanvasProject, first: string, fix?: string) {
 
 export type RevisionRequest = { scope: RevisionScope; reason: string; seconds?: number[] };
 
-function strategy(scope: RevisionScope, reason: string, round: number) {
+function strategy(scope: RevisionScope, reason: string, round: number, reviewer: string) {
+  if (scope === "visual" && reviewer === visualLayout.id && /排版|安全区|文字|字阶|对齐|标题|价签|网格|留白|图文|重心/.test(reason)) {
+    if (round) return "visual-prompt-studio";
+    if (/网格|边距|列沟|安全区/.test(reason)) return "layout-grid";
+    if (/字阶|断行|价签|字宽/.test(reason)) return "cjk-typesetting";
+    return visualLayout.id;
+  }
   const story = /场景|情绪|故事|人物|共鸣|叙事/.test(reason);
   const options = {
     direction: story
@@ -193,7 +200,7 @@ export function revise(p: CanvasProject, check: DirectorStep, request: RevisionR
       return;
   }
   const id = crypto.randomUUID(),
-    skill = strategy(scope, reason, prior.filter((r) => r.scope === scope).length);
+    skill = strategy(scope, reason, prior.filter((r) => r.scope === scope).length, check.skill);
   if (!skills.has(skill)) return;
   const instruction = [
     "重新制定" + scopeNames[scope] + "。上游是原方案，需改变失败的核心做法。",

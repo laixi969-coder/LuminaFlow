@@ -19,7 +19,8 @@ import {
 import { SKILL_CATEGORIES } from "@/data/skills";
 import {
   getWorkflow,
-  nextDesignSkill,
+  nextDesignSkills,
+  previewLayout,
   readSkillFile,
   searchSkills,
   skillExample,
@@ -30,6 +31,8 @@ import {
 } from "@/lib/skills/workflow";
 import { SkillPreview } from "./TaskStarts";
 import { ReferenceRoles } from "./ReferenceRoles";
+import { layoutFamilies } from "@/data/visualLayout";
+import { visualLayout } from "@/data/designReviewSkills";
 import { referenceLimit, type InputImage } from "@/lib/skills/references";
 import { StyleProfileEditor } from "./StyleProfileEditor";
 import { readStyleRules, styleSubjectInstruction } from "@/lib/skills/styleProfile";
@@ -271,12 +274,13 @@ function RunBrief({
     assets,
     brandKits,
     activeBrandKitId,
+    designPreference,
     launchSkill,
     pushToast,
   } = useStudioStore();
   const existing = projects.find((p) => p.id === projectId && !p.deleted);
   const inputId = useSearchParams().get("input");
-  const input = existing?.nodes.find(n => n.id === inputId && nextDesignSkill(n)?.id === skill.id);
+  const input = existing?.nodes.find(n => n.id === inputId && nextDesignSkills(n).some(next => next.id === skill.id));
   const [subject, setSubject] = useState(input && existing ? existing.name.slice(0,160) : "");
   const [details, setDetails] = useState(input?.data.content || "");
   const [brandId, setBrandId] = useState(
@@ -296,6 +300,8 @@ function RunBrief({
         ? referenceLimit(api.imageProtocol, api.imageModel)
         : 1;
   const busy = references.length > limit || details.length > 3500;
+  const brand = brandKits.find(b => b.id === brandId);
+  const preview = skill.id === visualLayout.id && previewLayout([subject, details].join("\n"), brand, designPreference);
   return (
     <form
       className="skill-author space-y-3 border-t border-[var(--border-strong)] pt-5"
@@ -309,7 +315,7 @@ function RunBrief({
               subject,
               details,
               reference: references[0] ?? null, references,
-              brand: brandKits.find((b) => b.id === brandId),
+              brand,
             },
             projectId,
           );
@@ -385,8 +391,28 @@ function RunBrief({
           </select>
         </label>
       </div>
+      {skill.id === visualLayout.id && (
+        <section aria-label="排版手法预演" className="space-y-2 border-l-2 border-[var(--accent)] pl-3 text-sm leading-relaxed">
+          <h4 className="font-semibold">排版手法预演</h4>
+          <p aria-live="polite" className="whitespace-pre-line text-[var(--ink-2)]">
+            {preview || "按文字描述和品牌要求匹配。可试「茶礼海报重心失衡，不用线条，给三种方向」。"}
+          </p>
+          <details>
+            <summary className="cursor-pointer text-[var(--accent)]">
+              {layoutFamilies.length} 类问题 · {layoutFamilies.flatMap(f => f.methods).length} 种手法
+            </summary>
+            {layoutFamilies.map(f => (
+              <div key={f.problem} className="mt-2">
+                <strong>{f.problem}</strong>
+                <p className="text-[var(--ink-2)]">{f.methods.map(m => m.name).join("、")}</p>
+              </div>
+            ))}
+          </details>
+        </section>
+      )}
       <ReferenceRoles
         review={skill.responseMode === "visual-text"}
+        firstDraft={skill.id === visualLayout.id}
         images={references}
         onChange={setReferences}
         limit={limit}

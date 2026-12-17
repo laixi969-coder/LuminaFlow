@@ -87,7 +87,7 @@ LuminaFlow 帮助电商视觉和商业短片团队把商品图、品牌规范和
 
 新增的 [10 个制作技能](src/data/productionSkills.ts) 覆盖竞品拆解、反馈合并、直播贴片、商品核对、品牌巡检、定稿规范、多图融合、广告单变量测试、包装样机和跨渠道排版。可查看[调研记录](docs/lovart-review/README.md)和[回归测试](tests/production.test.cjs)。
 
-**内容盘点**　当前有 [182 项官方技能](src/data/skills.ts)，其中 158 项显式定义了工作流。另有 [25 个模板](src/data/templates.ts)、[12 篇教程](src/data/tutorials.ts) 和 [18 个应用](src/data/apps.ts)。数量用于核对目录，扩充内容时跟随数据源更新。
+**内容盘点**　当前有 [183 项官方技能](src/data/skills.ts)，其中 159 项显式定义了工作流。另有 [25 个模板](src/data/templates.ts)、[12 篇教程](src/data/tutorials.ts) 和 [18 个应用](src/data/apps.ts)。数量用于核对目录，扩充内容时跟随数据源更新。
 
 | 使用目的 | 对应应用 |
 | --- | --- |

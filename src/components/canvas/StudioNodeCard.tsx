@@ -52,7 +52,7 @@ interface StudioNodeCardProps extends NodeProps<StudioNode> {
     onDelete?: () => void;
     onDuplicate?: () => void;
     onRun?: () => void;
-    nextSkill?: { href: string; name: string };
+    nextSkills?: { href: string; name: string }[];
     onQuery?: () => void;
     onArtEdit?: () => void;
     onPreview?: (url: string) => void;
@@ -229,11 +229,11 @@ export function StudioNodeCard({ data, selected }: StudioNodeCardProps) {
             {data.status === "done" && data.textSkillId === "editable-type-layout" && (
               <TypeProof content={data.content || ""} />
             )}
-            {data.nextSkill && (
-              <Link className="nodrag block text-sm text-[var(--accent)]" href={data.nextSkill.href}>
-                带入{data.nextSkill.name} →
+            {data.nextSkills?.map(next => (
+              <Link key={next.href} className="nodrag block text-sm text-[var(--accent)]" href={next.href}>
+                带入{next.name} →
               </Link>
-            )}
+            ))}
           </div>
         )}
 

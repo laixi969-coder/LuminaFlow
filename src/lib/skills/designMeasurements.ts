@@ -70,3 +70,12 @@ export function designMeasurements(id: string, input: string) {
   }
   return [...new Set(result)].join("\n");
 }
+
+// A layout brief can contain both a grid and a separate title/price row.
+// Keep the same ambiguity and unit checks as the two dedicated skills.
+export function layoutMeasurements(brief: string) {
+  return ["layout-grid", "cjk-typesetting"]
+    .map(id => designMeasurements(id, brief))
+    .filter(Boolean)
+    .join("\n");
+}

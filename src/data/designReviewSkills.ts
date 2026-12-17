@@ -1,4 +1,5 @@
 import type { SkillCategory, SkillDefinition } from "@/types/studio";
+import { layoutRules } from "./visualLayout";
 import { copy, recipe } from "./workflowRecipe";
 
 // Keep the established composition and approved-guide IDs so existing graphs,
@@ -71,7 +72,25 @@ export const approvedGuide = review(
   ["每项规则有依据与适用范围", "不同应用保留同一品牌识别"],
 );
 
+export const visualLayout = review(
+  "visual-layout",
+  "视觉排版诊断与优化",
+  "平面设计",
+  "结合品牌、网格和字阶判断排版问题，可组合互补手法，或比较不同方向。",
+  "待审稿、阅读目标与不可改动项",
+  "附图或描述版面。例如人物必须保持大小，标题无处放字。注明用途、尺寸及锁定区域。",
+  [
+    "判断第一眼落点和预期阅读顺序是否一致",
+    "先排除与锁定项冲突的做法，再从留白、避让、分组、字阶、配色、图文和节奏中选主因",
+    "按需加入互补手法，交付改稿指令与缩略图复查办法",
+  ],
+  "视觉排版优化单",
+  layoutRules + "\n按稿件写出可见依据、主手法与必要的配合、可直接执行的改稿指令和复查标准。具体到元素、方向、相对位置和保留项。没有问题就说明保留原因，证据不足只列待补项。",
+  ["手法与问题对应，不套用全部手法", "保留原文、商品识别与锁定区域"],
+);
+
 export const designReviewSkills = [
+  visualLayout,
   review(
     "cjk-typesetting",
     "中文排版与字阶校样",
