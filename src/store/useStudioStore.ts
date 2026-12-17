@@ -289,7 +289,7 @@ export interface StudioState {
   addInquiry: (inq: Omit<EnterpriseInquiry, "id" | "createdAt">) => void;
 
   // Projects & Canvas
-  createProject: (name?: string, initialNodes?: StudioNode[], initialEdges?: StudioEdge[]) => CanvasProject;
+  createProject: (name?: string, initialNodes?: StudioNode[], initialEdges?: StudioEdge[], director?: CanvasProject["director"]) => CanvasProject;
   createProjectFromTemplate: (template: WorkflowTemplate) => CanvasProject;
   duplicateProject: (projectId: string) => CanvasProject | null;
   importProjectJson: (raw: { name?: string; nodes?: StudioNode[]; edges?: StudioEdge[] }) => CanvasProject;
@@ -627,12 +627,13 @@ export const useStudioStore = create<StudioState>()(
           ],
         })),
 
-      createProject: (name, initialNodes = [], initialEdges = []) => {
+      createProject: (name, initialNodes = [], initialEdges = [], director) => {
         const proj: CanvasProject = {
           id: uid("proj"),
           name: name || `未命名画布 ${get().projects.length + 1}`,
           teamId: get().activeTeamId,
           updatedAt: new Date().toISOString(),
+          director,
           nodes: initialNodes,
           edges: initialEdges,
           messages: [],

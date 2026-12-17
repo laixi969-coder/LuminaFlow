@@ -10,8 +10,8 @@ async function handlePOST(req: Request) {
   const body = await readJsonRequest<{ apiConfig?: Partial<ApiProviderConfig> }>(req);
   if (body instanceof Response) return body;
   try {
-    const { image, video } = resolveProviders(body.apiConfig);
-    return NextResponse.json({ image: image.isLive, video: video.isLive });
+    const { image, video, llm } = resolveProviders(body.apiConfig);
+    return NextResponse.json({ image: image.isLive, video: video.isLive, llm: llm.isLive });
   } catch (error) {
     if (error instanceof ProviderPolicyError) return NextResponse.json({ error: error.message }, { status: 400 });
     throw error;

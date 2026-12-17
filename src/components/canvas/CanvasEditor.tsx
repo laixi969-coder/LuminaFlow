@@ -71,14 +71,16 @@ import {
 } from "@/lib/skills/references";
 import { Works, type EditAction } from "./Works";
 import { ArtworkEditor } from "./ArtworkEditor";
+import { DirectorPanel } from "./DirectorPanel";
 import { ProjectFiles } from "./ProjectFiles";
 import { CanvasReview } from "./CanvasReview";
 import { MediaPickerModal } from "@/components/modals/MediaPickerModal";
 import { prepareRemake } from "@/lib/remake/recipe";
 import { runRemake } from "@/lib/remake/run";
 import { TEMPLATES } from "@/data/templates";
-import { visionThumbnail } from "@/lib/skills/referenceStyle";
-import { searchSkills, skillExample, slashQuery } from "@/lib/skills/workflow";
+import { reviewImages } from "@/lib/skills/referenceStyle";
+import { isDesignReview } from "@/data/designReviewSkills";
+import { nextDesignSkill, searchSkills, skillExample, slashQuery } from "@/lib/skills/workflow";
 import type {
   CanvasNodeType,
   SkillDefinition,
@@ -234,7 +236,10 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
   const [aiOpen, setAiOpen] = useState(
     () => typeof window !== "undefined" && window.matchMedia("(min-width: 64rem)").matches,
   );
-  const [aiTab, setAiTab] = useState<"chat" | "sessions" | "skills">("chat");
+  const [aiTab, setAiTab] = useState<"chat" | "sessions" | "skills" | "director">("chat");
+  const hasPlan=!!project?.director;
+  useEffect(()=>{if(hasPlan){setAiTab("director");setAiOpen(true)}},[hasPlan,projectId]);
+  const openPlan=()=>{setAiTab("director");setAiOpen(true)};
   const [drawerWidth, setDrawerWidth] = useState(372);
   const [chatInput, setChatInput] = useState("");
   const [mentionOpen, setMentionOpen] = useState(false);
@@ -302,6 +307,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
     async (nodeId: string) => {
       const currentProj = useStudioStore.getState().projects.find((p) => p.id === projectId);
       if (!currentProj || currentProj.deleted) return;
+      if(currentProj.director?.steps.some(s=>s.id===nodeId)){openPlan();return}
       const targetNode = currentProj.nodes.find((n) => n.id === nodeId);
       if (targetNode?.data.approved) {
         useStudioStore.getState().pushToast("已锁定定稿，如需重做请在作品中解除锁定", "info");
@@ -353,18 +359,21 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
             throw new Error("原文字技能已变更或删除，请在技能工作台重新选择。");
           }
           if (textSkill) requireSupportedImages(images, 4);
-          const referenceImages = textSkill
-            ? await Promise.all(images.map((im) => visionThumbnail(im)))
-            : undefined;
+          const refs = textSkill ? await reviewImages(images, isDesignReview(textSkill)) : undefined;
+          const requestText = targetNode.data.content || targetNode.data.label;
+          const duplicateBrief = isDesignReview(textSkill) && upstreamNodes.length === 1 &&
+            upstreamText.startsWith(requestText + "\n制作步骤\n");
           const res = await fetch("/api/agent", {
             method: "POST",
             headers: operationHeaders(currentProj.teamId || activeTeamId, projectId),
             body: JSON.stringify({
               skill: textSkill,
-              referenceImages,
-              prompt: `${targetNode.data.content || targetNode.data.label}${
-                upstreamText ? `（上游参考：${upstreamText}）` : ""
-              }`,
+              referenceImages: refs?.referenceImages,
+              prompt: [
+                requestText,
+                refs?.evidence,
+                upstreamText && !duplicateBrief && `（上游参考：${upstreamText}）`,
+              ].filter(Boolean).join("\n"),
               brandKit: activeBrandKit,
               manualConfirm: false,
               apiConfig,
@@ -547,27 +556,34 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
   const enrichedNodes = useMemo(() => {
     if (!project) return [];
     const pending = new Set(tasks.filter(t => t.status === "running" && t.externalPoll).map(t => t.id));
-    return project.nodes.map((n) => ({
-      ...n,
-      data: {
-        ...n.data,
-        onUpdate: (patch: Partial<StudioNode["data"]>) => updateNodeData(projectId, n.id, patch),
-        onDelete: () => {
-          pushUndoState();
-          removeNodeFromProject(projectId, n.id);
+    return project.nodes.map((n) => {
+      const next = nextDesignSkill(n);
+      return {
+        ...n,
+        data: {
+          ...n.data,
+          nextSkill: next && {
+            name: next.name,
+            href: "/skills?" + new URLSearchParams({ project: projectId, skill: next.id, input: n.id }),
+          },
+          onUpdate: (patch: Partial<StudioNode["data"]>) => updateNodeData(projectId, n.id, patch),
+          onDelete: () => {
+            pushUndoState();
+            removeNodeFromProject(projectId, n.id);
+          },
+          onDuplicate: () => {
+            pushUndoState();
+            duplicateNodeInProject(projectId, n.id);
+          },
+          onQuery: n.data.generationTaskId && pending.has(n.data.generationTaskId)
+            ? () => setTasksDrawerOpen(true) : undefined,
+          onRun: () => runSingleNode(n.id),
+          onPreview: (url: string) => setLightboxUrl(url),
+          onPickMedia: () => setPickingNodeId(n.id),
+          onArtEdit: () => {setAction("edit");setArtNodeId(n.id)},
         },
-        onDuplicate: () => {
-          pushUndoState();
-          duplicateNodeInProject(projectId, n.id);
-        },
-        onQuery: n.data.generationTaskId && pending.has(n.data.generationTaskId)
-          ? () => setTasksDrawerOpen(true) : undefined,
-        onRun: () => runSingleNode(n.id),
-        onPreview: (url: string) => setLightboxUrl(url),
-        onPickMedia: () => setPickingNodeId(n.id),
-        onArtEdit: () => {setAction("edit");setArtNodeId(n.id)},
-      },
-    }));
+      };
+    });
   }, [
     duplicateNodeInProject,
     tasks,
@@ -778,19 +794,19 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
       const selectedImages = savedExample ? [savedExample] : inputImages(requestedReferences);
       const inspect = activeSkill?.responseMode === "visual-text";
       if (inspect) requireSupportedImages(selectedImages, 4);
-      const referenceImages = inspect
-        ? await Promise.all(selectedImages.map((im) => visionThumbnail(im)))
-        : undefined;
+      const refs = inspect ? await reviewImages(selectedImages, isDesignReview(activeSkill)) : undefined;
       const res = await fetch("/api/agent", {
         method: "POST",
         headers: operationHeaders(project?.teamId || activeTeamId, projectId),
         signal: controller.signal,
         body: JSON.stringify({
-          prompt: selectedImages.some((im) => "role" in im && im.role)
-            ? [text, referenceInstructions(selectedImages)].join("\n")
-            : text,
+          prompt: [
+            text,
+            selectedImages.some((im) => "role" in im && im.role) && referenceInstructions(selectedImages),
+            refs?.evidence,
+          ].filter(Boolean).join("\n"),
           skill: activeSkill,
-          referenceImages,
+          referenceImages: refs?.referenceImages,
           referenceName: requestedReferences[0]?.data.label ?? savedExample?.name,
           preference: useStudioStore.getState().designPreference,
           brandKit: activeBrandKit,
@@ -1710,6 +1726,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
             <div className="h-4 w-px bg-white/[0.08]" />
             <button
               onClick={async () => {
+                if(hasPlan){openPlan();return}
                 if (project.nodes.length && project.nodes.every(n=>n.data.remake)) {
                   await runRemake(projectId);
                   return;
@@ -1735,10 +1752,10 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
               className="lf-run flex h-7 items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 text-xs font-medium text-[var(--on-accent)] hover:bg-white"
             >
               <Play className="h-3 w-3" strokeWidth={1.75} />
-              <span>全流运行</span>
+              <span>{hasPlan?"制作计划":"全流运行"}</span>
             </button>
             {!project.nodes.some(n => n.data.remake) && (
-              <button className="lf-run studio-secondary shrink-0" aria-label="运行受影响节点" title="运行受影响节点" onClick={() => reviewAffected(false)}>
+              <button className="lf-run studio-secondary shrink-0" aria-label="运行受影响节点" title="运行受影响节点" onClick={() => hasPlan?openPlan():reviewAffected(false)}>
                 <span className="lf-run-long">运行受影响节点</span>
                 <span className="lf-run-short">运行变更</span>
               </button>
@@ -1922,7 +1939,8 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
               </div>
             </div>
 
-            {aiTab === "sessions" ? (
+            {hasPlan&&aiTab!=="director"&&<button type="button" className="mx-3 mt-2 shrink-0 rounded-md border border-[var(--border-strong)] py-2 text-xs text-[var(--accent)]" onClick={openPlan}>返回制作计划</button>}
+            {aiTab === "director" && project.director ? <DirectorPanel project={project}/> : aiTab === "sessions" ? (
               <div className="flex-1 space-y-2 overflow-y-auto p-3.5">
                 <button
                   onClick={() => {

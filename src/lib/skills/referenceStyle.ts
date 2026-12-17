@@ -98,6 +98,11 @@ async function sample(reference: Reference) {
   const { data } = canvas
     .getContext("2d")!
     .getImageData(0, 0, canvas.width, canvas.height);
+  return { reference, ...measurePixels(data, canvas.width), aspect: closestAspect(width, height), width, height };
+}
+
+// Both style extraction and design review use the same pixel statistics.
+function measurePixels(data: Uint8ClampedArray, sampleWidth: number) {
   const bins = new Map<number, Color>();
   const brightness: number[] = [];
   const edgeBands = [0, 0, 0];
@@ -118,11 +123,11 @@ async function sample(reference: Reference) {
     brightness.push(0.2126 * r + 0.7152 * g + 0.0722 * b);
     const max = Math.max(r, g, b);
     saturation += max ? (max - Math.min(r, g, b)) / max : 0;
-    const x = (pixel / 4) % canvas.width;
-    const band = Math.floor((3 * x) / canvas.width);
+    const x = (pixel / 4) % sampleWidth;
+    const band = Math.floor((3 * x) / sampleWidth);
     const neighbors = [];
     if (x > 0) neighbors.push(pixel - 4);
-    if (pixel >= 4 * canvas.width) neighbors.push(pixel - 4 * canvas.width);
+    if (pixel >= 4 * sampleWidth) neighbors.push(pixel - 4 * sampleWidth);
     for (const neighbor of neighbors) {
       if (data[neighbor + 3] < 128) continue;
       edgeBands[band] += Math.max(
@@ -163,15 +168,11 @@ async function sample(reference: Reference) {
       ? ["左侧细节较密", "中部细节较密", "右侧细节较密"][density.indexOf(peak)]
       : "横向细节分布接近";
   return {
-    reference,
     colors,
     tone,
     contrast,
     chroma,
     emphasis,
-    aspect: closestAspect(width, height),
-    width,
-    height,
   };
 }
 
@@ -212,6 +213,10 @@ export type ReferenceAnalysis = Awaited<ReturnType<typeof analyzeReferences>>;
 
 export async function visionThumbnail(reference: Pick<Reference, "url">) {
   const image = await loadImage(reference.url);
+  return thumbnail(image);
+}
+
+function thumbnail(image: HTMLImageElement) {
   const canvas = scaledCanvas(
     image,
     image.naturalWidth,
@@ -223,6 +228,30 @@ export async function visionThumbnail(reference: Pick<Reference, "url">) {
   ctx.fillStyle = "#fff";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   return canvas.toDataURL("image/jpeg", 0.78);
+}
+
+export function reviewEvidence(data: Uint8ClampedArray, width: number, index: number) {
+  const { colors, tone, contrast, emphasis } = measurePixels(data, width);
+  const swatches = palette(colors).slice(0, 3).map(c => c.hex + " 约" + c.percent + "%");
+  return `图${index+1}抽样（近似值，仅描述全图）：${tone}，${contrast}，${emphasis}，${swatches.join("、")}`;
+}
+
+export async function reviewImages(images: Pick<Reference, "url">[], withEvidence: boolean) {
+  const entries = await Promise.all(images.map(async (ref, i) => {
+    const source = await loadImage(ref.url);
+    const url = thumbnail(source);
+    if (!withEvidence) return { url };
+    const canvas = scaledCanvas(source, source.naturalWidth, source.naturalHeight, 256, false);
+    const {data} = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
+    // Transparent artwork has no reliable background to describe.
+    const evidence = data.some((alpha, j) => j % 4 === 3 && alpha >= 128)
+      ? reviewEvidence(data, canvas.width, i) : "";
+    return { url, evidence };
+  }));
+  return {
+    referenceImages: entries.map(item => item.url),
+    evidence: entries.map(item => item.evidence).filter(Boolean).join("\n"),
+  };
 }
 
 export function createReferenceSkill(

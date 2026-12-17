@@ -272,6 +272,12 @@ export const xml = (text: string) =>
         "'": "&apos;",
       })[c]!,
   );
+export function svgText(text: string, x: number, y: number, height: number, fill: string) {
+  return text.split("\n").map((line, i) =>
+    `<text x="${x}" y="${y+i*height*1.2}" dominant-baseline="text-before-edge" font-family="sans-serif" font-weight="600" font-size="${height}" fill="${xml(fill)}">${xml(line)}</text>`
+  ).join("");
+}
+
 export function toSvg(base: HTMLCanvasElement, layers: ArtLayer[]) {
   const w = base.width,
     h = base.height;
@@ -328,23 +334,7 @@ export function toSvg(base: HTMLCanvasElement, layers: ArtLayer[]) {
           height +
           '" stroke-linecap="round" stroke-linejoin="round"/>'
         );
-      return l.text
-        .split("\n")
-        .map(
-          (line, i) =>
-            '<text x="' +
-            x +
-            '" y="' +
-            (y + i * height * 1.2) +
-            '" dominant-baseline="text-before-edge" font-family="sans-serif" font-weight="600" font-size="' +
-            height +
-            '" fill="' +
-            fill +
-            '">' +
-            xml(line) +
-            "</text>",
-        )
-        .join("");
+      return svgText(l.text, x, y, height, l.color);
     });
   return (
     '<svg xmlns="http://www.w3.org/2000/svg" width="' +

@@ -1,3 +1,4 @@
+import { verifyPlan } from "@/lib/director/plan";
 import { validateCanvasGraph } from "@/lib/canvasGraph";
 import { flushStudioStorage } from "./studioStorage";
 import { selectWorkspaceData, useStudioStore } from "./useStudioStore";
@@ -45,6 +46,7 @@ async function parseBackup(raw: string) {
       throw new Error("备份中的画布结构无效");
     }
     validateCanvasGraph(project.nodes, project.edges);
+    if(project.director) verifyPlan(project);
   }
   state.savedWorkflows = state.savedWorkflows.map(workflow => {
     const edges = workflow.edges ?? [];

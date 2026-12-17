@@ -1,5 +1,6 @@
+import { isDesignReview } from "@/data/designReviewSkills";
 import { referenceInstructions, type InputImage } from "./references";
-import { SKILL_CATEGORIES } from "@/data/skills";
+import { OFFICIAL_SKILLS, SKILL_CATEGORIES } from "@/data/skills";
 import { formatStyleProfile, readStyleProfile } from "./styleProfile";
 import type {
   AssetItem,
@@ -144,7 +145,8 @@ export function planSkill(
   ];
   let keyframe = 0;
   for (const output of workflow.deliverables) {
-    const directions = [
+    // The server supplies the built-in review instructions. Only show the editable brief.
+    const directions = isDesignReview(skill) ? context : [
       context,
       ...(skill.source === "custom" || skill.id === "live-graphics" ? [skillInstructions(skill)] : []),
       output.instruction,
@@ -430,4 +432,22 @@ export function skillFile(skill: CustomSkillInput) {
     null,
     2,
   );
+}
+
+// A handoff opens an editable brief. It never runs the receiving skill or sends
+// project text in a URL. Only a completed source in that same project is eligible.
+const designHandoffs = new Map([
+  ["critique-composition", "poster-single-edit"],
+  ["cjk-typesetting", "editable-type-layout"],
+  ["layout-grid", "channel-relayout"],
+  ["aesthetic-direction", "visual-prompt-studio"],
+  ["approved-guide", "brand-check"],
+  ["interface-states", "mobile-empty"],
+]);
+
+export function nextDesignSkill(node: StudioNode) {
+  const { textSkillId, status, content } = node.data;
+  if (status !== "done" || !textSkillId || !content?.trim()) return;
+  const id = designHandoffs.get(textSkillId);
+  if (id) return OFFICIAL_SKILLS.find(skill => skill.id === id);
 }

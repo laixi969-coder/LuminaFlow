@@ -1,3 +1,4 @@
+import { approvedGuide } from "./designReviewSkills";
 import competitive from "../../docs/lovart-review/01-competitive-brief.json";
 import revisions from "../../docs/lovart-review/02-revision-plan.json";
 import live from "../../docs/lovart-review/03-live-graphics.json";
@@ -57,14 +58,7 @@ export const productionSkills: SkillDefinition[] = [
     "品牌复核单",
     "每条列出依据与修改建议。没有字体元数据或像素取样时不声称精确识别字体与色号。",
   ),
-  inspection(
-    "approved-guide",
-    "定稿反推制作规范",
-    "上传已批准的成图，注明品牌、下次会更换的商品和获批理由。",
-    ["按构图、光向、产品尺度、字体、留白提取可重复的规律", "分离特定商品细节和跨商品规则"],
-    "定稿制作规范",
-    "交付锁定项、可替换变量、下一款商品的提示词模板与首张验收清单。",
-  ),
+  approvedGuide,
   recipe(
     "reference-director",
     "多参考图融合导演",

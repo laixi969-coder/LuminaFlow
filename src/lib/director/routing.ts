@@ -1,0 +1,107 @@
+import { OFFICIAL_SKILLS } from "@/data/skills";
+import { getWorkflow } from "@/lib/skills/workflow";
+
+export const skills = new Map(OFFICIAL_SKILLS.map((s) => [s.id, s]));
+export const production = ["poster-production", "shop-gallery", "rednote-series", "short-video-storyboard"];
+export const directorExamples = [
+  ["商业海报", "给春山乌龙做一张小红书新品海报，售价28元，交付 PNG 和可编辑 SVG"],
+  ["电商套图", "为一款便携咖啡杯做电商套图，突出防漏和轻量"],
+  ["小红书图文", "写一篇雨天通勤的小红书图文，带一张封面"],
+  ["广告短片", "拍一条 10 秒的竖屏耳机广告短片，从地铁喧闹切换到安静"],
+  ["新品上市", "给桂花乌龙做新品上市推广，需要小红书图文、电商主图和 15 秒抖音广告"],
+];
+export const isReviewOnly = (t: string) =>
+  /只(?:需|做|要|帮我)?(?:评审|审稿|检查|分析|点评|诊断)|不(?:用|要)?(?:改图|生图|出图)|^(?:请|帮我)?(?:评审|审稿|点评|检查|诊断)/.test(
+    t.trim(),
+  );
+const exact = (t: string) =>
+  OFFICIAL_SKILLS.filter((s) => t.includes(s.name)).sort((a, b) => b.name.length - a.name.length);
+
+// Keep user exclusions authoritative even when the model suggests extra work.
+export function allowed(t: string, id: string) {
+  const flow = getWorkflow(skills.get(id)!);
+  if (isReviewOnly(t) || /只(?:写|做|要)(?:脚本|文字|文案|分镜)/.test(t))
+    return !flow.deliverables.some((d) => d.nodeType === "image" || d.nodeType === "video");
+  if (
+    /不(?:做|用|要|生成|需要)视频|不含视频|仅做图/.test(t) &&
+    flow.deliverables.some((d) => d.nodeType === "video")
+  )
+    return false;
+  return true;
+}
+
+export function routeSkills(t: string): string[] {
+  const ids = new Set<string>();
+  if (isReviewOnly(t)) {
+    for (const s of exact(t)) if (allowed(t, s.id)) ids.add(s.id);
+    if (/品牌/.test(t)) ids.add("brand-check");
+    if (/商品一致/.test(t)) ids.add("sku-check");
+    if (!ids.size || /构图|海报/.test(t)) ids.add("critique-composition");
+    return [...ids].slice(0, 5);
+  }
+  if (/只(?:写|做|要)(?:脚本|文字|文案|分镜)/.test(t)) return ["commerce-video-structure"];
+  const [poster, shop, note, film] = production;
+  const launch = /新品上市|上市推广|全案|全渠道|整套推广/.test(t);
+  const red = /小红书|种草笔记|图文笔记/.test(t);
+  const wantsPoster = /海报|主视觉|\bposter\b/i.test(t);
+  const specific = exact(t).filter((s) => allowed(t, s.id));
+  if (specific.length && !launch && !/[、，和及+]/.test(t)) return [specific[0].id];
+  if (wantsPoster && !(/小红书.{0,4}海报/.test(t) && /图文/.test(t))) ids.add(poster);
+  if (/电商|套图|商品组图|主图|白底图/.test(t)) ids.add(shop);
+  if (red && (!wantsPoster || /图文|笔记|文案/.test(t))) ids.add(note);
+  if (/短片|视频|广告片|分镜|抖音广告|运镜|\d+\s*秒.{0,12}广告|\bvideo\b/i.test(t) && allowed(t, film))
+    ids.add(film);
+  if (launch && !ids.size) for (const id of production) if (allowed(t, id)) ids.add(id);
+  if (!ids.size && specific.length) for (const s of specific) ids.add(s.id);
+  if (!ids.size) {
+    // Rank catalog phrases, not the entire sentence. Favor specific names over boilerplate.
+    const terms = t.toLowerCase().match(/[a-z0-9]{3,}/g) ?? [];
+    const pairs = Array.from(t.toLowerCase(), (_, i) => t.slice(i, i + 2).toLowerCase()).filter((x) =>
+      /^[\u4e00-\u9fff]{2}$/.test(x),
+    );
+    const tokens = [...new Set([...pairs, ...terms])];
+    const best = OFFICIAL_SKILLS.filter((s) => allowed(t, s.id))
+      .map((s) => ({
+        id: s.id,
+        score: tokens.reduce(
+          (sum, w) =>
+            sum +
+            (s.name.toLowerCase().includes(w)
+              ? 5
+              : (s.description + s.positiveTrigger).toLowerCase().includes(w)
+                ? 1
+                : 0),
+          0,
+        ),
+      }))
+      .sort((a, b) => b.score - a.score)[0];
+    if (best?.score >= 5) ids.add(best.id);
+  }
+  return [...ids].slice(0, 5);
+}
+
+export function readSelection(value: unknown, request: string) {
+  if (
+    !Array.isArray(value) ||
+    value.length < 1 ||
+    value.length > 5 ||
+    value.some((id) => typeof id !== "string" || !skills.has(id) || !allowed(request, id))
+  )
+    throw Error("规划结果缺少有效技能，或与需求冲突。请调整需求或使用本地规划。");
+  return [...new Set<string>(value)];
+}
+
+export function routerInstructions() {
+  return [
+    "你是创意总监。只选用户要求的最终制作技能。系统另行添加审美、提示词和质检。不要增加未要求的媒介。仅返回 JSON 字符串数组，1 至 5 个有效 ID，不写说明。单幅海报用 poster-production，电商套图用 shop-gallery，小红书图文用 rednote-series，竖屏广告片用 short-video-storyboard。组合需求选多项，明确只审稿时仅选文字技能。",
+    ...OFFICIAL_SKILLS.map((s) =>
+      [
+        s.id,
+        s.name,
+        getWorkflow(s)
+          .deliverables.map((d) => d.nodeType)
+          .join("/"),
+      ].join(" "),
+    ),
+  ].join("\n");
+}

@@ -1,0 +1,324 @@
+"use client";
+import React, { useState } from "react";
+import { Check, ChevronDown, Download, LoaderCircle, LocateFixed, Play, Square } from "lucide-react";
+import { useReactFlow } from "@xyflow/react";
+import type { CanvasProject } from "@/types/studio";
+import { skills } from "@/lib/director/routing";
+import { completed, verifyPlan, cost, type DirectorPlan } from "@/lib/director/plan";
+import { editPlan, invalidate } from "@/lib/director/run";
+import { deliveryArchive } from "@/lib/director/files";
+import { saveBlob } from "@/lib/download";
+import { activity } from "@/lib/operations/activity";
+import { useStudioStore } from "@/store/useStudioStore";
+
+import {
+  useDirectorSessions,
+  startDirector,
+  pauseDirector,
+  showDirectorMessage,
+} from "@/store/directorSessions";
+
+const field =
+  "min-h-9 min-w-0 rounded-md border border-[var(--border-strong)] bg-[var(--panel-2)] px-2 text-xs text-[var(--ink-1)]";
+export function DirectorPanel({ project: p }: { project: CanvasProject }) {
+  const run = useDirectorSessions((s) => s[p.id]);
+  const setMessage = (message: string) => showDirectorMessage(p.id, message);
+  const { fitView } = useReactFlow();
+  const [packing, setPacking] = useState(false);
+  const [opened, setOpened] = useState("");
+  let plan: DirectorPlan;
+  try {
+    plan = verifyPlan(p);
+  } catch (e) {
+    return (
+      <p role="alert" className="p-5 text-sm">
+        {e instanceof Error ? e.message : "计划无效"}
+      </p>
+    );
+  }
+  const { steps, mode, strategy } = plan;
+  const preview = mode === "preview",
+    busy = Boolean(run?.controller) || packing;
+  const get = (id: string) => p.nodes.find((n) => n.id === id)!;
+  const results = steps.filter((s) => s.deliver);
+  const done = steps.filter((s) => completed(p, s));
+  const pending = steps.find((s) => !done.includes(s));
+  const layout = steps.find((s) => s.action === "layout");
+  const next = pending && get(pending.id);
+  const localOnly = steps.every((s) => s.action === "layout");
+  const error = (e: unknown) => setMessage(e instanceof Error ? e.message : "操作失败");
+  const set = (patch: Partial<DirectorPlan>) => {
+    editPlan(p.id, patch);
+    setMessage("");
+  };
+  async function pack() {
+    setPacking(true);
+    try {
+      const blob = await deliveryArchive(p);
+      saveBlob(blob, (preview ? "预演样稿-" : "交付-") + p.name.replace(/[\\/:*?"<>|]/g, "-") + ".zip");
+      if (!preview) activity("export", "zip", p.id, p.teamId);
+      setMessage("文件包已生成，含制作计划与验收记录。");
+    } catch (e) {
+      error(e);
+    } finally {
+      setPacking(false);
+    }
+  }
+  return (
+    <section className="flex min-h-0 flex-1 flex-col text-sm" aria-label="创意总监">
+      <div className="min-h-0 flex-1 overflow-y-auto p-4">
+        <header className="flex items-center justify-between">
+          <h2 className="font-semibold">创意总监</h2>
+          <span className="text-xs text-[var(--accent)]">
+            {preview ? "本地预演" : localOnly ? "本地改价" : "真实通道"} ·{" "}
+            {new Set(steps.map((s) => s.skill)).size} 项技能
+          </span>
+        </header>
+        <p className="my-3 break-words text-sm leading-relaxed">{plan.request}</p>
+        <p className="text-xs leading-relaxed text-[var(--ink-2)]">
+          交付 · {results.map((s) => get(s.id).data.label).join("、")}
+        </p>
+        <div className="mt-4 flex items-center justify-between text-xs">
+          <b>制作进度</b>
+          <span className="tabular-nums">
+            {done.length} / {steps.length}
+          </span>
+        </div>
+        <div className="my-2 h-1 overflow-hidden rounded bg-[var(--panel-3)]">
+          <div
+            className="h-full bg-[var(--accent)]"
+            style={{ width: (done.length / steps.length) * 100 + "%" }}
+          />
+        </div>
+        <div className="divide-y divide-[var(--border)]">
+          {steps.map((s, i) => {
+            const n = get(s.id),
+              v = n.data,
+              passed = done.includes(s),
+              current = pending === s,
+              open = opened === s.id;
+            return (
+              <div key={s.id}>
+                <button
+                  className="flex w-full items-center gap-3 py-3 text-left"
+                  aria-expanded={open}
+                  onClick={() => setOpened(open ? "" : s.id)}
+                >
+                  <span
+                    className={
+                      "w-5 text-xs tabular-nums " +
+                      (passed
+                        ? "text-[var(--auto)]"
+                        : current
+                          ? "text-[var(--accent)]"
+                          : "text-[var(--ink-3)]")
+                    }
+                  >
+                    {passed ? (
+                      <Check size={16} />
+                    ) : v.status === "running" ? (
+                      <LoaderCircle className="animate-spin" size={15} />
+                    ) : (
+                      String(i + 1).padStart(2, "0")
+                    )}
+                  </span>
+                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <span className="break-words">{v.label}</span>
+                    <small className="text-[var(--ink-3)]">
+                      {skills.get(s.skill)?.name}
+                      {v.aspectRatio && " · " + v.aspectRatio}
+                      {v.duration && " · " + v.duration}
+                    </small>
+                  </span>
+                  {s.action !== "video" && v.outputUrl ? (
+                    <img className="h-10 w-10 rounded object-contain" src={v.outputUrl} alt={v.label} />
+                  ) : current ? (
+                    <small className="text-[var(--accent)]">
+                      {v.status === "error" ? "待处理" : v.status === "running" ? "运行中" : "下一步"}
+                    </small>
+                  ) : null}
+                  <ChevronDown size={14} className={open ? "rotate-180" : ""} />
+                </button>
+                {open && (
+                  <div className="space-y-2 pb-3 pl-8 text-xs leading-relaxed text-[var(--ink-2)]">
+                    <p>输入 · {s.inputs.map((i) => get(i).data.label).join("、")}</p>
+                    <p className="whitespace-pre-wrap break-words">
+                      {v.prompt || v.content || s.instruction}
+                    </p>
+                    {v.outputUrl &&
+                      (v.outputMediaType === "video" ? (
+                        <video controls src={v.outputUrl} className="max-h-60 w-full" />
+                      ) : (
+                        <img src={v.outputUrl} alt="步骤预览" className="max-h-60 w-full object-contain" />
+                      ))}
+                    {v.outputNote && <p>{v.outputNote}</p>}
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        className="studio-secondary"
+                        onClick={() => fitView({ nodes: [{ id: s.id }], duration: 250, maxZoom: 1 })}
+                      >
+                        <LocateFixed size={14} />
+                        定位
+                      </button>
+                      {s.action === "check" &&
+                        v.status === "error" &&
+                        v.outputNote?.startsWith("请人工复核") && (
+                          <button
+                            disabled={busy}
+                            className="studio-secondary"
+                            onClick={() => {
+                              useStudioStore
+                                .getState()
+                                .updateNodeData(p.id, s.id, {
+                                  status: "done",
+                                  content: "人工复核通过。原意见 · " + v.content,
+                                  outputNote: "人工确认",
+                                });
+                              setMessage("已记录人工确认");
+                            }}
+                          >
+                            我已复核，接受当前稿
+                          </button>
+                        )}
+                      {(passed || v.status === "error") && (
+                        <button
+                          className="studio-secondary"
+                          disabled={busy}
+                          onClick={() => {
+                            try {
+                              editPlan(p.id, { checkpoint: undefined }, invalidate(p, s.id));
+                              setMessage("已重置本步骤与依赖它的步骤，继续后重新执行。");
+                            } catch (e) {
+                              error(e);
+                            }
+                          }}
+                        >
+                          重置此分支
+                        </button>
+                      )}
+                      {v.status === "running" &&
+                        !busy &&
+                        v.generationTaskId &&
+                        !useStudioStore.getState().tasks.some((t) => t.id === v.generationTaskId) && (
+                          <button
+                            className="studio-secondary"
+                            onClick={() =>
+                              useStudioStore
+                                .getState()
+                                .updateNodeData(p.id, s.id, { status: "idle", generationTaskId: undefined })
+                            }
+                          >
+                            已核实未受理，允许重试
+                          </button>
+                        )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      <div className="max-h-[52%] space-y-3 overflow-y-auto border-t border-[var(--border)] bg-[var(--panel-1)] p-4 text-xs">
+        {layout && (
+          <div className="grid grid-cols-[1fr_90px] gap-2">
+            <label>
+              海报标题
+              <input
+                disabled={busy}
+                className={field + " mt-1 w-full"}
+                maxLength={60}
+                value={plan.title}
+                onChange={(e) => set({ title: e.target.value })}
+              />
+            </label>
+            <label>
+              价签（元）
+              <input
+                disabled={busy}
+                inputMode="decimal"
+                className={field + " mt-1 w-full"}
+                value={plan.price}
+                onChange={(e) => set({ price: e.target.value })}
+              />
+            </label>
+          </div>
+        )}
+        <div className="flex items-center justify-between gap-1">
+          <select
+            className={field}
+            disabled={busy}
+            aria-label="执行方式"
+            value={strategy}
+            onChange={(e) => set({ strategy: e.target.value as DirectorPlan["strategy"] })}
+          >
+            <option value="auto">全自动</option>
+            <option value="confirm">关键节点确认</option>
+            <option value="step">逐步执行</option>
+          </select>
+          {localOnly ? (
+            <span>本地排样 · 0 积分</span>
+          ) : preview ? (
+            <span>真实制作预计 {cost(steps)} 媒体积分</span>
+          ) : (
+            <label>
+              媒体上限{" "}
+              <input
+                type="number"
+                disabled={busy}
+                min={0}
+                className={field + " w-20"}
+                value={plan.budget}
+                onChange={(e) => {
+                  const budget = Number(e.target.value);
+                  if (Number.isSafeInteger(budget) && budget >= 0) set({ budget });
+                }}
+              />
+            </label>
+          )}
+        </div>
+        <p className="leading-relaxed text-[var(--ink-2)]">
+          {localOnly
+            ? "单独保存，原稿不变。"
+            : preview
+              ? "无模型调用 · 图片与文字为示意，视频为静帧。"
+              : `预计 ${cost(steps)} 媒体积分，已预留 ${plan.spent}。对话与实际费用另计，自动返修最多两轮。`}
+        </p>
+        {(run?.message || next?.data.status === "error") && (
+          <p role="status" className="break-words text-[var(--accent)]">
+            {run?.message || next?.data.outputNote}
+          </p>
+        )}
+        {run?.controller ? (
+          <button className="studio-secondary w-full" onClick={() => pauseDirector(p.id)}>
+            <Square size={14} />
+            暂停制作
+          </button>
+        ) : pending ? (
+          <button
+            onClick={() => startDirector(p.id)}
+            className="lf-btn-primary flex min-h-10 w-full items-center justify-center gap-2 rounded-lg text-sm"
+          >
+            <Play size={15} />
+            {done.length
+              ? plan.checkpoint === pending.id
+                ? "确认并继续"
+                : "继续制作"
+              : preview
+                ? "运行预演"
+                : "确认开始制作"}
+          </button>
+        ) : (
+          <button
+            className="lf-btn-primary flex min-h-10 w-full items-center justify-center gap-2 rounded-lg text-sm"
+            disabled={packing}
+            onClick={pack}
+          >
+            <Download size={16} />
+            {packing ? "校验文件中…" : preview ? "下载预演包 ZIP" : "下载交付包 ZIP"}
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}

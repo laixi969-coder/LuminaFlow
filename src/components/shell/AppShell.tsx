@@ -26,6 +26,7 @@ import {
   X,
 } from "lucide-react";
 import { hasStudioStorageError } from "@/store/studioStorage";
+import { useDirectorSessions, pauseDirector } from "@/store/directorSessions";
 import { useStudioStore } from "@/store/useStudioStore";
 import { ApiConfigModal } from "@/components/modals/ApiConfigModal";
 import { SkillMarketplaceModal } from "@/components/modals/SkillMarketplaceModal";
@@ -64,6 +65,7 @@ function BrandMark() {
 
 export function AppShell({ children, hideSidebar = false, fullBleed = false }: AppShellProps) {
   const pathname = usePathname();
+  const sessions = useDirectorSessions();
   const router = useRouter();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const menuButton = React.useRef<HTMLButtonElement>(null);
@@ -474,6 +476,16 @@ export function AppShell({ children, hideSidebar = false, fullBleed = false }: A
       <TasksDrawer />
       <DashboardModal />
       <NotificationsPopover />
+      <div className="fixed bottom-4 right-4 z-40 space-y-2">
+        {Object.entries(sessions).map(([id,session])=>{
+          if(!session.controller||pathname==="/canvas/"+id)return null;
+          const p=useStudioStore.getState().projects.find(p=>p.id===id);
+          return <div key={id} className="flex max-w-[90vw] items-center gap-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] px-4 py-2 text-xs shadow-xl">
+            <Link href={"/canvas/"+id} className="truncate text-[var(--accent)]">制作中 · {p?.name}</Link>
+            <button className="studio-secondary shrink-0" onClick={()=>pauseDirector(id)}>暂停</button>
+          </div>;
+        })}
+      </div>
       <AccountModal />
       <CommandPalette />
       <CommissionClock />

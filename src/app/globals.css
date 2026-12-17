@@ -218,7 +218,8 @@ select:focus-visible {
   border-color: var(--accent);
 }
 
-.lf-composer-shell > textarea:focus-visible {
+.lf-composer-shell textarea:focus-visible {
+  outline: none;
   box-shadow: none;
 }
 

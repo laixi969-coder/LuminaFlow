@@ -181,6 +181,7 @@ export interface CanvasSnapshot {
 }
 
 export interface CanvasProject {
+  director?: import("@/lib/director/plan").DirectorPlan;
   id: string;
   name: string;
   description?: string;

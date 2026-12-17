@@ -19,6 +19,7 @@ import {
 import { SKILL_CATEGORIES } from "@/data/skills";
 import {
   getWorkflow,
+  nextDesignSkill,
   readSkillFile,
   searchSkills,
   skillExample,
@@ -274,8 +275,10 @@ function RunBrief({
     pushToast,
   } = useStudioStore();
   const existing = projects.find((p) => p.id === projectId && !p.deleted);
-  const [subject, setSubject] = useState("");
-  const [details, setDetails] = useState("");
+  const inputId = useSearchParams().get("input");
+  const input = existing?.nodes.find(n => n.id === inputId && nextDesignSkill(n)?.id === skill.id);
+  const [subject, setSubject] = useState(input && existing ? existing.name.slice(0,160) : "");
+  const [details, setDetails] = useState(input?.data.content || "");
   const [brandId, setBrandId] = useState(
     existing?.brandKitId || activeBrandKitId || "",
   );
@@ -292,7 +295,7 @@ function RunBrief({
       : workflow.deliverables.some((d) => d.nodeType === "image")
         ? referenceLimit(api.imageProtocol, api.imageModel)
         : 1;
-  const busy = references.length > limit;
+  const busy = references.length > limit || details.length > 3500;
   return (
     <form
       className="skill-author space-y-3 border-t border-[var(--border-strong)] pt-5"
@@ -320,6 +323,12 @@ function RunBrief({
       }}
     >
       <h3 className="text-lg font-semibold">制作简报</h3>
+      {input && (
+        <p className="text-sm text-[var(--ink-2)]">
+          已带入「{input.data.label}」的文字。请核对后补充本次要求，图片需另选。
+          {details.length > 3500 && "请精简至 3500 字以内。"}
+        </p>
+      )}
       {examples.length > 0 && (
         <div>
           <p className="mb-2 text-xs text-[var(--ink-2)]">
@@ -561,6 +570,9 @@ export function SkillWorkbench() {
               </button>
             </div>
           </div>
+          {selectedSkill.responseMode === "visual-text" && (
+            <p className="text-sm text-[var(--ink-2)]">{selectedSkill.description}</p>
+          )}
           <SkillPreview skill={selectedSkill} projects={state.projects} />
           <div>
             <h3 className="mb-2 text-base font-semibold">
@@ -608,7 +620,7 @@ export function SkillWorkbench() {
             </details>
           )}
           <RunBrief
-            key={selectedSkill.id + (projectId || "")}
+            key={[selectedSkill.id, projectId, params.get("input")].join(":")}
             skill={selectedSkill}
             projectId={projectId}
           />

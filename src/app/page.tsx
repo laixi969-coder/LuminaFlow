@@ -1,5 +1,8 @@
 "use client";
 
+import { startDirector } from "@/store/directorSessions";
+import { makePlan, pricePlan, revisedPrice } from "@/lib/director/plan";
+import { directorExamples, routeSkills, skills as directorSkills } from "@/lib/director/routing";
 import { submissionNotice } from "@/lib/api/taskProgress";
 import { operationHeaders } from "@/lib/operations/activity";
 import React, { useMemo, useRef, useState } from "react";
@@ -83,7 +86,12 @@ export default function HomePage() {
     pushToast,
   } = useStudioStore();
 
-  const [heroTab, setHeroTab] = useState<"generate" | "canvas">("generate");
+  const [heroTab, setHeroTab] = useState<"generate" | "canvas" | "director">(selectedSkillId ? "generate" : "director");
+  const directing = heroTab === "director";
+  const [planMode,setPlanMode] = useState("preview");
+  const livePlan=planMode!=="preview";
+  const [autoBudget,setAutoBudget] = useState(0);
+  const [memoryId,setMemoryId] = useState("");
   const [creationMode, setCreationMode] = useState<CreationMode>("agent");
   const [refMenuOpen, setRefMenuOpen] = useState(false);
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
@@ -152,7 +160,7 @@ export default function HomePage() {
   const images = refImage ? [{ ...refImage, role: mainRole }, ...roleImages] : [];
   const planning = heroTab === "canvas" || creationMode === "agent";
   const limit =
-    planning && selectedSkill?.responseMode === "visual-text"
+    directing ? 4 : planning && selectedSkill?.responseMode === "visual-text"
       ? 4
       : !planning && creationMode === "video"
         ? 1
@@ -171,8 +179,13 @@ export default function HomePage() {
     setPrompt((value) => (!value.trim() || value.trim() === previous ? suggested : value));
     lastSuggestion.current = suggested.trim();
     setCreationMode("agent");
+    setHeroTab(t=>t==="director"?"generate":t);
   }, [selectedSkill]);
   const activeBrandKit = brandKits.find((b) => b.id === activeBrandKitId) || null;
+  const newPrice=directing&&revisedPrice(prompt);
+  const routed=useMemo(()=>directing&&prompt.trim()?routeSkills(prompt):[],[directing,prompt]);
+  const memories=projects.filter(p=>!p.deleted && p.director?.steps.some(s=>
+    (s.skill==="aesthetic-direction"||s.action==="layout")&&p.nodes.some(n=>n.id===s.id&&n.data.status==="done")));
   const featuredApps = AI_APPS.filter((a) => a.featured);
   const spotlightApps = featuredApps.slice(0, 2);
   const gridApps = featuredApps.slice(2);
@@ -268,6 +281,41 @@ export default function HomePage() {
     setQuickResult(null);
 
     try {
+      if(directing){
+        if(newPrice){
+          const {nodes,edges,director}=pricePlan(prompt.trim(),projects,memoryId);
+          const p=createProject(director.title+" · 改价 ¥"+director.price,nodes,edges,director);
+          void startDirector(p.id);
+          router.push("/canvas/"+p.id);
+          return;
+        }
+        if(prompt.trim().length>2000)throw Error("请将项目需求控制在 2000 字以内");
+        let selection=routed;
+        if(livePlan){
+          const res=await fetch("/api/agent",{
+            method:"POST",headers:operationHeaders(useStudioStore.getState().activeTeamId),signal:controller.signal,
+            body:JSON.stringify({director:"plan",prompt,apiConfig})
+          });
+          const result=await res.json();
+          if(!res.ok)throw Error(result.error||"无法规划");
+          selection=result.selection;
+        }
+        if(!selection.length)throw Error("请说明需要的成品，例如海报、商品套图、图文或广告短片");
+        if(controller.signal.aborted)return;
+        const memory=memories.find(p=>p.id===memoryId);
+        const prior=memory?.nodes.find(n=>n.id===memory.director?.steps.find(s=>s.skill==="aesthetic-direction")?.id);
+        const {nodes,edges,director}=makePlan({
+          request:prompt.trim(),references:images,selection,brand:activeBrandKit,preference:designPreference,
+          product:productInfo&&[productInfo.name,productInfo.sku,productInfo.sellingPoints].join(" · "),
+          memory:prior?.data.content,mode:livePlan?"live":"preview",strategy:planMode==="live"?"confirm":"auto",
+        });
+        if(planMode==="auto")director.budget=autoBudget;
+        const p=createProject(prompt.trim().slice(0,24),nodes,edges,director);
+        if(planMode==="auto"||planMode==="preview")void startDirector(p.id);
+        for(const id of new Set(director.steps.map(s=>s.skill)))incrementSkillUsage(id);
+        router.push("/canvas/"+p.id);
+        return;
+      }
       if (
         planning &&
         selectedSkill &&
@@ -485,7 +533,7 @@ export default function HomePage() {
       setQuickResult({
         note: err instanceof Error ? err.message : "执行失败，请检查 API 配置",
       });
-      pushToast("执行出错，请检查 API 配置或重试", "error");
+      pushToast(directing && err instanceof Error ? err.message : "执行出错，请检查 API 配置或重试", "error");
     } finally {
       abortRef.current = null;
       setSubmitting(false);
@@ -513,7 +561,11 @@ export default function HomePage() {
               </p>
             </div>
 
-            <div role="group" aria-label="创作方式" className="grid grid-cols-2 rounded-xl bg-[var(--bg)] p-1 max-sm:w-full">
+            <div role="group" aria-label="创作方式" className="grid grid-cols-3 rounded-xl bg-[var(--bg)] p-1 max-sm:w-full">
+              <button aria-pressed={directing} onClick={()=>{setSelectedSkill(null);setCreationMode("agent");setHeroTab("director")}}
+                className={`min-h-10 whitespace-nowrap rounded-lg px-2 text-sm font-medium ${directing?"bg-[var(--panel-3)] text-[var(--ink-1)]":"text-[var(--ink-3)] hover:text-[var(--ink-1)]"}`}>
+                一句话创作
+              </button>
               <button
                 aria-pressed={heroTab === "generate"}
                 onClick={() => setHeroTab("generate")}
@@ -624,7 +676,7 @@ export default function HomePage() {
                     handleSubmit();
                   }
                 }}
-                placeholder="描述你的想法，或添加一张商品图开始创作…"
+                placeholder={directing?"例如，给春山乌龙做新品上市推广，需要小红书图文、电商主图和 15 秒抖音广告…":"描述你的想法，或添加一张商品图开始创作…"}
                 className="block min-h-24 w-full resize-y bg-transparent px-1 text-base leading-relaxed sm:text-lg text-[var(--ink-1)] placeholder-[var(--ink-3)] outline-none"
               />
 
@@ -698,6 +750,15 @@ export default function HomePage() {
               )}
 
             </div>
+            {directing&&<div className="space-y-3 px-1">
+              <div className="flex flex-wrap gap-2">
+                {directorExamples.map(([name,example])=><button key={name} className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs text-[var(--ink-2)] hover:border-[var(--accent)]" onClick={()=>{handlePromptChange(example);composer.current?.focus()}}>{name}</button>)}
+              </div>
+              <p className="text-xs leading-relaxed text-[var(--ink-2)]" aria-live="polite">
+                {newPrice?"沿用原海报，另存价签 ¥"+newPrice+"。":routed.length>0?"本地推荐 · "+routed.map(id=>directorSkills.get(id)?.name).join(" / ")+"。 ":""}
+                {newPrice?"仅本地排样，不调用模型。":planMode==="auto"?"立即调用已配置的模型，按媒体积分上限执行。文字调用另计，实际费用由供应商结算。":livePlan?"创建计划会调用一次对话模型，进入画布后再确认制作。":"预演不调用模型，视频以静帧示意。"}
+              </p>
+            </div>}
             {/* Action Toolbar */}
             <div className="lf-composer-tools mt-3 flex flex-wrap items-end gap-3 border-t border-[var(--border)] pt-3">
               <div className="grid w-full grid-cols-2 items-center gap-2 sm:flex sm:w-auto sm:flex-wrap">
@@ -760,6 +821,14 @@ export default function HomePage() {
                   )}
                 </div>
 
+                {directing?<><select aria-label="规划方式" disabled={submitting} value={planMode} onChange={e=>setPlanMode(e.target.value)} className="min-h-10 rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-2 text-xs">
+                  <option value="preview">本地预演</option><option value="live">AI 规划与制作</option><option value="auto">AI 全自动</option>
+                </select>
+                {planMode==="auto"&&<label className="text-xs">媒体积分上限 <input type="number" min={0} disabled={submitting} className="min-h-10 w-20 rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-2" value={autoBudget} onChange={e=>{const b=Number(e.target.value);if(Number.isSafeInteger(b)&&b>=0)setAutoBudget(b)}}/></label>}
+                {memories.length>0&&<select aria-label="沿用创意方向" className="min-h-10 max-w-40 rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-2 text-xs" value={memoryId} onChange={e=>setMemoryId(e.target.value)}>
+                  <option value="">新创意方向</option>
+                  {memories.map(p=><option key={p.id} value={p.id}>沿用 · {p.name}</option>)}
+                </select>}</>:<>
                 <button
                   onClick={handleUseDemoProduct}
                   className="min-h-10 whitespace-nowrap rounded-lg px-2.5 text-xs text-[var(--ink-2)] transition-colors hover:bg-[var(--panel-2)] hover:text-[var(--ink-1)]"
@@ -848,6 +917,7 @@ export default function HomePage() {
                   <span>手动确认</span>
                 </button>
 
+                </>}
                 {/* Brand Kit */}
                 <div className="sm:relative">
                   <button
@@ -921,7 +991,7 @@ export default function HomePage() {
                     onClick={handleSubmit}
                     className="lf-btn-primary flex min-h-10 items-center justify-center gap-2 whitespace-nowrap rounded-lg px-5 text-sm max-sm:w-full"
                   >
-                    {planning ? "进入画布编排" : "立即生成"}
+                    {directing ? newPrice?"另存改价稿":planMode==="auto"?"开始自动制作":livePlan?"AI 规划":"开始预演" : planning ? "进入画布编排" : "立即生成"}
                     <ArrowRight size={17} />
                   </button>
                 )}

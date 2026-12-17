@@ -2,6 +2,7 @@
 
 import React, { useRef } from "react";
 import Link from "next/link";
+import { TypeProof } from "./TypeProof";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import {
   Clapperboard,
@@ -51,6 +52,7 @@ interface StudioNodeCardProps extends NodeProps<StudioNode> {
     onDelete?: () => void;
     onDuplicate?: () => void;
     onRun?: () => void;
+    nextSkill?: { href: string; name: string };
     onQuery?: () => void;
     onArtEdit?: () => void;
     onPreview?: (url: string) => void;
@@ -224,6 +226,14 @@ export function StudioNodeCard({ data, selected }: StudioNodeCardProps) {
               onChange={(e) => data.onUpdate?.({ content: e.target.value })}
               className="w-full resize-none rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5 text-base leading-relaxed text-[var(--ink-1)] outline-none focus:border-[var(--accent)]"
             />
+            {data.status === "done" && data.textSkillId === "editable-type-layout" && (
+              <TypeProof content={data.content || ""} />
+            )}
+            {data.nextSkill && (
+              <Link className="nodrag block text-sm text-[var(--accent)]" href={data.nextSkill.href}>
+                带入{data.nextSkill.name} →
+              </Link>
+            )}
           </div>
         )}
 
