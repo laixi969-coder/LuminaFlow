@@ -74,7 +74,7 @@ export default function Operations() {
     [rev, refresh] = useState(0);
   const [data, setData] = useState<Report | null>(null),
     [loginNeeded, setLogin] = useState(false),
-    [password, setPassword] = useState("");
+    [needsSetup, setNeedsSetup] = useState(false);
   const [error, setError] = useState(""),
     [message, setMessage] = useState(""),
     [busy, setBusy] = useState(false);
@@ -93,6 +93,7 @@ export default function Operations() {
         if (!current) return;
         if (r.status === 401) {
           setData(null);
+          setNeedsSetup(v.needsSetup === true);
           setLogin(true);
           return;
         }
@@ -118,14 +119,26 @@ export default function Operations() {
       ac.abort();
     };
   }, [days, rev]);
-  async function login(e: FormEvent) {
+  async function login(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setBusy(true);
     setError("");
     try {
-      const r = await send("/api/admin/session", { password });
-      if (!r.ok) throw new Error((await r.json()).error);
-      setPassword("");
+      const fields = new FormData(e.currentTarget);
+      const password = fields.get("password");
+      if (needsSetup && password !== fields.get("confirmPassword"))
+        throw new Error("两次输入的密码不一致。");
+      const r = await send("/api/admin/session", {
+        email: fields.get("email"),
+        password,
+        setupKey: needsSetup ? fields.get("setupKey") : undefined,
+      });
+      if (!r.ok) {
+        const v = await r.json();
+        if (typeof v.needsSetup === "boolean") setNeedsSetup(v.needsSetup);
+        throw new Error(v.error || "登录失败");
+      }
+      setNeedsSetup(false);
       setLogin(false);
       refresh((v) => v + 1);
     } catch (e) {
@@ -178,18 +191,36 @@ export default function Operations() {
           <p className="ops-eyebrow">LuminaFlow / 超级管理员</p>
           <h1>运营看板</h1>
           {loginNeeded ? (
-            <form onSubmit={login}>
+            <form key={needsSetup ? "setup" : "login"} method="post" onSubmit={login}>
+              {needsSetup && <p>首次登录，请用账本服务的管理员密钥验证身份，再设置登录密码。</p>}
               <label>
-                管理员密钥
+                管理员邮箱
+                <input type="email" name="email" autoComplete="username" required />
+              </label>
+              {needsSetup && (
+                <label>
+                  初始化密钥
+                  <input type="password" name="setupKey" autoComplete="off" required />
+                </label>
+              )}
+              <label>
+                {needsSetup ? "新密码（至少 12 个字符）" : "登录密码"}
                 <input
                   type="password"
-                  autoComplete="current-password"
+                  name="password"
+                  autoComplete={needsSetup ? "new-password" : "current-password"}
+                  minLength={needsSetup ? 12 : undefined}
+                  maxLength={256}
                   required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
                 />
               </label>
-              <button disabled={busy}>登录</button>
+              {needsSetup && (
+                <label>
+                  确认新密码
+                  <input type="password" name="confirmPassword" autoComplete="new-password" required />
+                </label>
+              )}
+              <button disabled={busy}>{needsSetup ? "设置密码并登录" : "登录"}</button>
             </form>
           ) : (
             <p>{error ? "暂时无法打开看板。" : "正在读取服务器账本…"}</p>

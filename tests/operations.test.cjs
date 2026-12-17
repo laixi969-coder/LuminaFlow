@@ -14,6 +14,7 @@ const { publicConnection, localConnection } = load("@/lib/providers/addresses");
 const route = (path) =>
   load((path.startsWith("admin/") ? "../apps/ledger/src/handlers/" : "@/app/api/") + path + "/route");
 const report = () => operationsReport(7);
+const email = "66445039@qq.com";
 const host = "http://localhost:3000",
   user = randomUUID(),
   today = new Date().toISOString().slice(0, 10);
@@ -55,6 +56,35 @@ afterEach(async () => {
   await Promise.all([pub.close(), local.close()]);
   rmSync(tmp, { recursive: true, force: true });
 });
+test("only the designated email can set a password once, with the server key", async () => {
+  const sessions = route("admin/session");
+  const setupKey = process.env.LUMINAFLOW_ADMIN_SECRET = randomBytes(32).toString("hex");
+  const password = randomUUID();
+  const post = (body) => sessions.POST(req("admin/session", body));
+  const needsSetup = async () => (await sessions.GET(req("admin/session")).json()).needsSetup;
+  assert.equal(await needsSetup(), true);
+  for (const body of [
+    { password: setupKey },
+    { email, password },
+    { email, password, setupKey: "wrong" },
+    { email: "other@example.com", password, setupKey },
+  ]) assert.equal((await post(body)).status, 401);
+  assert.equal((await post({ email, password: "short", setupKey })).status, 400);
+  assert.equal((await post({ email, password: setupKey, setupKey })).status, 400);
+  assert.equal(await needsSetup(), true);
+  const attempts = await Promise.all([post({ email, password, setupKey }), post({ email, password, setupKey })]);
+  assert.deepEqual(attempts.map((r) => r.status).sort(), [200, 409]);
+  assert.equal(await needsSetup(), false);
+  const account = database().prepare("SELECT * FROM admin_account").get();
+  assert.equal(account.email, email);
+  assert.equal(account.salt.length, 16);
+  assert.equal(account.password_hash.length, 32);
+  assert.equal((await post({ email, password: randomUUID(), setupKey })).status, 409);
+  assert.equal((await post({ email: "other@example.com", password })).status, 401);
+  assert.equal((await post({ password })).status, 401);
+  assert.equal((await post({ email, password: setupKey })).status, 401);
+  assert.equal((await post({ email: " 66445039@QQ.COM ", password })).status, 200);
+});
 test("admin report and imports require same-origin revocable sessions, expiry and secret rotation", async () => {
   const sessions = route("admin/session"),
     reports = route("admin/report"),
@@ -65,8 +95,8 @@ test("admin report and imports require same-origin revocable sessions, expiry an
   process.env.LUMINAFLOW_ADMIN_SECRET = key;
   assert.equal(reports.GET(get()).status, 401);
   assert.equal((await billing.POST(req("admin/billing", { action: "rate" }))).status, 401);
-  assert.equal((await sessions.POST(req("admin/session", { password: "wrong" }))).status, 401);
-  const logged = await sessions.POST(req("admin/session", { password: key }));
+  const password = randomBytes(24).toString("hex");
+  const logged = await sessions.POST(req("admin/session", { email, setupKey: key, password }));
   assert.equal(logged.status, 200);
   const header = logged.headers.get("set-cookie");
   assert.match(header, /HttpOnly/);
@@ -87,7 +117,7 @@ test("admin report and imports require same-origin revocable sessions, expiry an
   process.env.LUMINAFLOW_ADMIN_SECRET = key;
   sessions.DELETE(get(cookie));
   assert.equal(reports.GET(get(cookie)).status, 401);
-  const next = await sessions.POST(req("admin/session", { password: key }));
+  const next = await sessions.POST(req("admin/session", { email, password }));
   database().prepare("UPDATE admin_sessions SET expires=0").run();
   assert.equal(reports.GET(get(next.headers.get("set-cookie").split(";")[0])).status, 401);
 });
@@ -408,7 +438,7 @@ test("workspace codes disclose only the caller's code and management requires a 
   const bind = { action: "bind", ref, customer: "studio-1", revision: 0 };
   assert.equal((await manage.POST(req("admin/management", bind))).status, 401);
   const session = await sessions.POST(
-    req("admin/session", { password: process.env.LUMINAFLOW_ADMIN_SECRET }),
+    req("admin/session", { email, setupKey: process.env.LUMINAFLOW_ADMIN_SECRET, password: randomUUID() }),
   );
   const cookie = session.headers.get("set-cookie").split(";")[0];
   assert.equal(

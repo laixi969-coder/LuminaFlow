@@ -174,7 +174,12 @@ test(
         401,
       );
       assert.equal((await post("ledger", "/v1/usage", {}, { "x-lf-service-key": opsKey })).status, 401);
-      const login = await post("operations", "/api/admin/session", { password: secret });
+      const credentials = { email: "66445039@qq.com", password: key() };
+      const sessionPath = "/api/admin/session";
+      const setup = await post("operations", sessionPath, { ...credentials, setupKey: secret });
+      assert.equal(setup.status, 200);
+      assert.equal((await post("operations", sessionPath, { password: secret })).status, 401);
+      const login = await post("operations", sessionPath, credentials);
       assert.equal(login.status, 200);
       const cookie = login.headers.get("set-cookie").split(";")[0];
       assert.equal(

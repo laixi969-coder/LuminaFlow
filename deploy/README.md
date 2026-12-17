@@ -24,6 +24,12 @@ npm run release -- operations v1
 
 本地开发仍可用 `npm run dev` 启动产品。需要完整联调时，为各进程分别载入其配置，运行 `npm run build:ledger && npm run start:ledger`、`npm run dev`、`npm run dev:operations`。发送队列本地开发默认在仓库的 `.luminaflow` 目录。
 
+## 首次设置超级管理员密码
+
+在账本服务配置 `LUMINAFLOW_ADMIN_SECRET`（至少 32 个字符，新部署用 `openssl rand -hex 32` 生成）。从仅使用密钥的版本升级时，先发布账本，随后发布配套的运营后台。旧会话失效，两项服务都升级后即可设密。若原密钥曾由多人共用，请在升级前更换，并仅交由指定管理员保管。
+
+通过 HTTPS 打开后台的 `/admin/operations`，输入 [账本鉴权代码](../apps/ledger/src/auth.ts) 中指定的邮箱及上述初始化密钥，输入两次自选密码，点击「设置密码并登录」。密码长度为 12 至 256 个字符，不能与密钥相同。账本仅保存邮箱、随机盐和 scrypt 密码哈希。之后使用邮箱和密码登录。保留服务器密钥用于会话验证，轮换它会使已有会话失效，已设置的密码保持不变。
+
 ## 独立上线和回滚
 
 仓库提供 Linux/systemd 的启动模板与切换脚本。首次安装时创建 `luminaflow-product`、`luminaflow-operations`、`luminaflow-ledger` 三个服务账户和对应组。为产品及账本分别建立归其账户所有的持久目录，权限设为 0700。将三个环境文件放在 `/etc/luminaflow/<服务>.env`，权限设为 0600 并由 root 持有。将 [服务模板](luminaflow@.service) 安装到 `/etc/systemd/system/`，确保 systemd 的 PATH 能找到所需版本的 node，执行 `systemctl daemon-reload`。

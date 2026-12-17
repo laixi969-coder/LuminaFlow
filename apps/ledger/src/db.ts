@@ -81,6 +81,9 @@ export function database() {
       CREATE INDEX IF NOT EXISTS commerce_currency_day ON commerce_events(currency,day DESC);
       CREATE INDEX IF NOT EXISTS commerce_refunds ON commerce_events(source,payment_id) WHERE type='refund';
       CREATE INDEX IF NOT EXISTS commerce_subscription ON commerce_events(source,subscription_id,day) WHERE subscription_id!='';
+      CREATE TABLE IF NOT EXISTS admin_account (
+        id INTEGER PRIMARY KEY CHECK(id=1), email TEXT NOT NULL, salt BLOB NOT NULL, password_hash BLOB NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS admin_sessions (digest TEXT PRIMARY KEY, expires INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS login_attempts (at INTEGER NOT NULL);
     `);

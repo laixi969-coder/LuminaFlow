@@ -55,7 +55,7 @@ test("manual entry, CSV and service sync share one idempotent ledger and separat
   assert.equal(admin.GET(req("admin/commerce?currency=CNY", null, { authorization: auth })).status, 401);
   assert.equal((await push(auth, [p], { origin: "https://other.example" })).status, 403);
   assert.deepEqual(await (await push(auth)).json(), { inserted: 1, duplicates: 0 });
-  const logged = await session.POST(req("admin/session", { password: key })),
+  const logged = await session.POST(req("admin/session", { email: "66445039@qq.com", setupKey: key, password: randomUUID() })),
     cookie = logged.headers.get("set-cookie").split(";")[0];
   const submit = (body) => admin.POST(req("admin/commerce", body, { cookie }));
   assert.deepEqual(await (await submit({ event: p })).json(), { inserted: 0, duplicates: 1 });
