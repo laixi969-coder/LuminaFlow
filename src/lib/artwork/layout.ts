@@ -126,7 +126,7 @@ export function renderBase(
   const w = canvas.width,
     h = canvas.height;
   const ctx = canvas.getContext("2d", {
-    willReadFrequently: state.removeCorner,
+    willReadFrequently: true,
   })!;
   const scale = Math.max(w / iw, h / ih) * state.zoom;
   ctx.save();

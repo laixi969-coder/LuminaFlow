@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { resolveProviders } from "@/lib/providers";
 import { ProviderPolicyError, providerUrlOptions, fetchModel } from "@/lib/providers/mediaAdapters";
 import { IMAGE_REWRITE_SYSTEM_PROMPT, VIDEO_REWRITE_SYSTEM_PROMPT } from "@/data/directorAndAestheticSkills";
+import { formatVisualCraftHint, matchVisualTerms } from "@/data/visualCraft";
 import type { ApiProviderConfig } from "@/types/studio";
 
 const VIDEO_REWRITE_SLUGS = new Set(["video-generate", "director", "video-edit", "video-remake"]);
@@ -43,10 +44,24 @@ async function handlePOST(req: Request) {
     const context = (body.context || "").slice(0, 800);
 
     const isVideoRewrite = Boolean(body.appSlug && VIDEO_REWRITE_SLUGS.has(body.appSlug));
+    const craftQuery = `${rawPrompt}\n${context}`.trim();
 
     if (providers.llm.isLive) {
       const options = providerUrlOptions("llm", providers.llm.baseUrl);
-      const sys = `目标应用：「${appName}」。\n${isVideoRewrite ? VIDEO_REWRITE_SYSTEM_PROMPT : IMAGE_REWRITE_SYSTEM_PROMPT}`;
+      const craftHint =
+        body.appSlug === "lipsync"
+          ? ""
+          : formatVisualCraftHint(craftQuery, {
+              isVideo: isVideoRewrite,
+              includeMethods: !isVideoRewrite && body.appSlug !== "region",
+            });
+      const sys = [
+        `目标应用：「${appName}」。`,
+        isVideoRewrite ? VIDEO_REWRITE_SYSTEM_PROMPT : IMAGE_REWRITE_SYSTEM_PROMPT,
+        craftHint,
+      ]
+        .filter(Boolean)
+        .join("\n");
 
       describeModel("text", providers.llm.baseUrl, providers.llm.model, body.apiConfig?.llmApiKey, body.appSlug);
       const res = await fetchModel(
@@ -87,7 +102,9 @@ async function handlePOST(req: Request) {
     if (body.appSlug === "lipsync") {
       rewritten = `每天都在被细节打动！${seed}，三秒上手真实体验，质感与实用一次到位，评论区告诉我你最心动的配色。`;
     } else if (body.appSlug === "poster-remake") {
-      rewritten = `${seed} · 焕新登场｜大透视主体前景跃出，真实接触阴影与清晰文字留白安全区，核心卖点一眼可读`;
+      const terms = matchVisualTerms(craftQuery, { limit: 2 }).map((t) => t.zh);
+      const craftClause = terms.length ? `，结合${terms.join("与")}材质光影层次` : "";
+      rewritten = `${seed} · 焕新登场｜大透视主体前景跃出${craftClause}，真实接触阴影与清晰文字留白安全区，核心卖点一眼可读`;
     } else if (isVideoRewrite) {
       const ratioPrefix = isVertical ? "9:16 竖屏实拍，原生居中纵深构图" : "16:9 实拍";
       const motionLine = context.includes("固定")
@@ -97,7 +114,9 @@ async function handlePOST(req: Request) {
     } else if (body.appSlug === "region") {
       rewritten = `自然替换为${seed}，严格保持原画面光照方向、色温与台面接触阴影一致，无痕融合边缘透视`;
     } else {
-      rewritten = `商业实拍，中近景，平视四分之三侧，85mm，f/2.8；${seed}，主体占画面重心并留出清晰视觉呼吸区，左侧 45° 5200K 柔光箱主光叠加右侧冷白轮廓光，真实材质肌理与台面接触阴影清晰可辨${context ? `；${context}` : ""}。`;
+      const terms = matchVisualTerms(craftQuery, { limit: 2 }).map((t) => t.zh);
+      const craftClause = terms.length ? `，重点刻画${terms.join("与")}光学质感` : "";
+      rewritten = `商业实拍，中近景，平视四分之三侧，85mm，f/2.8；${seed}，主体占画面重心并留出清晰视觉呼吸区，左侧 45° 5200K 柔光箱主光叠加右侧冷白轮廓光${craftClause}，真实材质肌理与台面接触阴影清晰可辨${context ? `；${context}` : ""}。`;
     }
 
     return NextResponse.json({ rewritten, providerMode: "demo" });

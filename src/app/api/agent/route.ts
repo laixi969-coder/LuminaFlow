@@ -1,4 +1,5 @@
 import { readGuides, routerInstructions, readSelection } from "@/lib/director/routing";
+import { formatVisualCraftHint } from "@/data/visualCraft";
 import { graphicBrief, layoutRules, wantsLayoutReview } from "@/data/visualLayout";
 import { isDesignReview, visualLayout } from "@/data/designReviewSkills";
 import { designMeasurements, layoutMeasurements } from "@/lib/skills/designMeasurements";
@@ -150,9 +151,18 @@ async function handlePOST(req: Request) {
       ].join("\n");
       const integratesLayout = skill?.id === visualLayout.id || skill?.id === "visual-prompt-studio" ||
         (graphic && skill?.id === "aesthetic-direction");
+      const craftAugmented =
+        skill?.id === "visual-prompt-studio" ||
+        skill?.id === "aesthetic-direction" ||
+        skill?.id === "poster-3d-breakout" ||
+        skill?.id === "brand-key-visual";
+      const craftHint = craftAugmented
+        ? formatVisualCraftHint(prompt, { isVideo: false, includeMethods: true, termLimit: 4, methodLimit: 2 })
+        : "";
       const instructions = [
         skill && skillInstructions(skill),
         skill?.id === "visual-prompt-studio" && layoutGuidance,
+        craftHint,
         graphic && skill?.id === "aesthetic-direction" &&
           "给排版和出图保留明确的第一眼落点、对齐轴、文字净空与不可覆盖区。点缀从主题或品牌已有元素提取，避免套用固定线条。",
       ].filter(Boolean).join("\n");

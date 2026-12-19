@@ -32,6 +32,7 @@ import {
 } from "@/lib/artwork/layout";
 import { ProductVersions } from "./ProductVersions";
 import { exportArtwork } from "@/lib/artwork/export";
+import { measureCanvasRegion, measureTextLayerReadability } from "@/lib/artwork/spaceMeasure";
 
 export function artSource(project: CanvasProject, node: StudioNode) {
   const stored = node.data.artwork,
@@ -89,6 +90,7 @@ export function ArtworkEditor({
   const [im, setIm] = useState<HTMLImageElement | null>(null);
   const [err, setErr] = useState("");
   const [versions, setVersions] = useState(false);
+  const [viewMode, setViewMode] = useState<"color" | "gray" | "thumb">("color");
   const [exporting, setExporting] = useState(false);
   const [format, setFormat] = useState("png");
   const [undo, setUndo] = useState<Artwork[]>([]),
@@ -137,6 +139,10 @@ export function ArtworkEditor({
     view.height = base.height;
     view.getContext("2d")!.drawImage(composite(base, layout.layers), 0, 0);
   }, [base, layout.layers]);
+  const textAudit = useMemo(() => {
+    if (!base || !selectedLayer || selectedLayer.kind !== "text" || selectedLayer.hidden) return null;
+    return measureTextLayerReadability(base, layout.layers, selectedLayer.id);
+  }, [base, layout.layers, selectedLayer]);
   useEffect(() => {
     setDetections([]);
   }, [base]);
@@ -242,17 +248,15 @@ export function ArtworkEditor({
   function endSelection(e: React.PointerEvent<HTMLCanvasElement>) {
     if (anchor.current && base && tool === "type") {
       const r = box(anchor.current, getPoint(e));
-      const x = bound(Math.floor((r.x + r.width / 2) * base.width), 0, base.width - 1);
-      const y = bound(Math.floor(r.y * base.height) - 1, 0, base.height - 1);
-      const [red, green, blue] = base.getContext("2d")!.getImageData(x, y, 1, 1).data;
-      const color = red * 0.2126 + green * 0.7152 + blue * 0.0722 < 120 ? "#ffffff" : "#111111";
+      const sampled = measureCanvasRegion(base, r);
+      const color = sampled?.recommendedInk ?? "#111111";
       setDetections((items) => items.map((item) => ({ ...item, ...r, color })));
     }
     anchor.current = null;
     drawing.current = null;
   }
   function start(e: React.PointerEvent<HTMLCanvasElement>) {
-    if(scan)return;
+    if (scan || viewMode === "thumb") return;
     const p = getPoint(e);
     if (tool === "type" || tool === "split") {
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -473,8 +477,15 @@ export function ArtworkEditor({
                 <canvas
                   ref={display}
                   aria-label="编辑预览"
-                  className="block max-h-[58vh] max-w-full touch-none"
-                  style={{ cursor: tool === "move" ? "move" : "crosshair" }}
+                  className={
+                    viewMode === "thumb"
+                      ? "block max-h-[260px] w-[168px] max-w-full rounded border border-[var(--border)] object-contain shadow-sm"
+                      : "block max-h-[58vh] max-w-full touch-none"
+                  }
+                  style={{
+                    cursor: viewMode === "thumb" ? "default" : tool === "move" ? "move" : "crosshair",
+                    filter: viewMode === "gray" ? "grayscale(1)" : undefined,
+                  }}
                   onPointerDown={start}
                   onPointerMove={move}
                   onPointerUp={endSelection}
@@ -542,12 +553,30 @@ export function ArtworkEditor({
                   key={m}
                   className="studio-secondary"
                   aria-pressed={tool === m}
-                  onClick={() => {setTool(m);setDetections([]);setErr("")}}
+                  onClick={() => {setTool(m);setDetections([]);setErr("");if(viewMode==="thumb")setViewMode("color")}}
                 >
                   {["移动图层", "画笔", "标记修改","改文字","拆分图层"][i]}
                 </button>
               ))}
+              <span className="mx-1 self-center text-xs text-[var(--ink-3)]">|</span>
+              {(["color", "gray", "thumb"] as const).map((mode, i) => (
+                <button
+                  key={mode}
+                  className="studio-secondary"
+                  aria-pressed={viewMode === mode}
+                  onClick={() => setViewMode(mode)}
+                >
+                  {["彩色原图", "灰度检视", "缩略图"][i]}
+                </button>
+              ))}
             </div>
+            {viewMode !== "color" && (
+              <p className="text-xs text-[var(--ink-2)]">
+                {viewMode === "gray"
+                  ? "灰度验收：核对视觉最重区域是否落在核心重点，导出仍保持原色。"
+                  : "信息流缩略验收（168px）：核对一眼识别度与标题清晰度，切换回原图继续编辑。"}
+              </p>
+            )}
           </div>
           <aside className="skill-author space-y-3 p-4">
             {(tool === "type" || tool === "split" || tool === "mark") && (
@@ -742,17 +771,91 @@ export function ArtworkEditor({
             {selectedLayer && (
               <div className="space-y-2">
                 {selectedLayer.kind === "text" && (
-                  <label>
-                    文字内容
-                    <textarea
-                      className="studio-field"
-                      maxLength={500}
-                      value={selectedLayer.text}
-                      onChange={(e) =>
-                        editLayer(selectedLayer.id, { text: e.target.value })
-                      }
-                    />
-                  </label>
+                  <>
+                    <label>
+                      文字内容
+                      <textarea
+                        className="studio-field"
+                        maxLength={500}
+                        value={selectedLayer.text}
+                        onChange={(e) =>
+                          editLayer(selectedLayer.id, { text: e.target.value })
+                        }
+                      />
+                    </label>
+                    {textAudit && base && (
+                      <div className="space-y-1 rounded border border-[var(--border)] bg-[var(--page)] p-2 text-xs">
+                        {textAudit.outOfBounds ? (
+                          <p className="text-[var(--down)]">文字层已移出画布，请调回画面内。</p>
+                        ) : (
+                          <>
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[var(--ink-2)]">实图字区 P10 对比度</span>
+                              <span
+                                className={
+                                  textAudit.readable === false
+                                    ? "font-medium text-[var(--down)]"
+                                    : "font-medium text-[var(--ink)]"
+                                }
+                              >
+                                {textAudit.p10Contrast?.ink !== undefined
+                                  ? `${textAudit.p10Contrast.ink.toFixed(2)}∶1`
+                                  : "待复核"}
+                              </span>
+                            </div>
+                            {textAudit.p10Contrast && (
+                              <p className="text-[var(--ink-3)]">
+                                白字 {textAudit.p10Contrast.white.toFixed(2)}∶1 · 黑字{" "}
+                                {textAudit.p10Contrast.black.toFixed(2)}∶1
+                              </p>
+                            )}
+                            {textAudit.recommendedInk &&
+                              selectedLayer.color.toLowerCase() !== textAudit.recommendedInk &&
+                              (textAudit.readable === false ||
+                                (textAudit.p10Contrast?.ink ?? 0) <
+                                  Math.max(
+                                    textAudit.p10Contrast?.white ?? 0,
+                                    textAudit.p10Contrast?.black ?? 0,
+                                  ) -
+                                    1.2) && (
+                                <button
+                                  type="button"
+                                  className="studio-secondary !py-1 !text-xs"
+                                  onClick={() =>
+                                    editLayer(selectedLayer.id, {
+                                      color: textAudit.recommendedInk!,
+                                    })
+                                  }
+                                >
+                                  改用推荐字色（
+                                  {textAudit.recommendedInk === "#ffffff" ? "白字" : "黑字"}）
+                                </button>
+                              )}
+                            {textAudit.hasTransparency && (
+                              <p className="text-[var(--accent)]">
+                                字区含透明像素（{Math.round(textAudit.transparentRatio * 100)}%），请在最终落底上复核对比。
+                              </p>
+                            )}
+                            {textAudit.blockedBy.length > 0 && (
+                              <p className="text-[var(--down)]">与其他可见文字层存在重叠，请拉开间距。</p>
+                            )}
+                            {textAudit.clamped && (
+                              <p className="text-[var(--accent)]">文字框部分超出画布边线。</p>
+                            )}
+                            {textAudit.maxFontSize &&
+                              Math.round(selectedLayer.height * base.height) >
+                                textAudit.maxFontSize.horizontal && (
+                                <p className="text-[var(--accent)]">
+                                  当前字号（约 {Math.round(selectedLayer.height * base.height)}px）高于字框估算上限（
+                                  {textAudit.maxFontSize.horizontal}px），建议换行或加宽字框
+                                  {textAudit.maxFontSize.hasNonFullWidth ? "（含混排字符，按实际字体复核）" : ""}。
+                                </p>
+                              )}
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </>
                 )}
                 <div className="flex flex-wrap items-center gap-2">
                   <input
