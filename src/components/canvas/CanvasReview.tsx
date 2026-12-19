@@ -1,4 +1,5 @@
 "use client";
+import { projectTitle } from "@/lib/director/delivery";
 
 import { useState, type FormEvent } from "react";
 import { useStudioStore } from "@/store/useStudioStore";
@@ -184,7 +185,7 @@ export function CanvasReview({
       >
         <header className="flex items-center justify-between gap-4">
           <div>
-            <p className="text-xs text-[var(--ink-3)]">{project.name}</p>
+            <p className="text-xs text-[var(--ink-3)]">{projectTitle(project)}</p>
             <h2 className="mt-1 text-xl font-semibold">画布检查</h2>
           </div>
           <button

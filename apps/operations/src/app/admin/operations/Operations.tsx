@@ -8,6 +8,7 @@ import type { CommerceReport } from "../../../../../../shared/commerce-types";
 type Report = {
   commerce: CommerceReport;
   weeklyDeliveries?: Row[];
+  journey?: {modes:Row[];real:Row;entry:Row};
   first: string;
   last: string;
   days: number;
@@ -704,16 +705,87 @@ export default function Operations() {
   else if (page === "作品交付" || page === "企业咨询")
     view = (
       <>
+        {page === "作品交付" && data.journey && (
+          <Card title="从创作到交付">
+            <p>
+              访问 {fmt(data.journey.entry.visits)} 个浏览器，试做案例 {fmt(data.journey.entry.examples)}{" "}
+              个，创建制作计划 {fmt(data.journey.entry.creators)} 个。各自去重，用户可跳过案例。
+            </p>
+            <p>
+              期间有成功真实调用的项目 {fmt(data.journey.real.created)} 个，随后导出{" "}
+              {fmt(data.journey.real.exported)} 个，导出率{" "}
+              {ratio(data.journey.real.exported, data.journey.real.created)}
+              。排除连接测试和缺少项目归属、成功时间的记录。
+            </p>
+            <Table
+              head={["首次创作", "新建", "看见成品", "首次可见中位数", "改稿或定稿"]}
+              rows={data.journey.modes.map((r) => [
+                r.mode === "preview" ? "本地预演" : "正式项目",
+                r.firstStarted,
+                r.firstViewed,
+                r.medianMs === null ? "—" : fmt(Number(r.medianMs) / 1000) + " 秒",
+                ratio(r.firstEngaged, r.firstViewed),
+              ])}
+            />
+            <Table
+              head={["制作计划", "新建", "看见成品", "改稿或定稿", "核对清单", "下载成品包"]}
+              rows={data.journey.modes.map((r) => [
+                r.mode === "preview" ? "本地预演" : "正式项目",
+                r.started,
+                r.viewed,
+                ratio(r.engaged, r.viewed),
+                r.checked,
+                r.downloaded,
+              ])}
+            />
+            <Table
+              head={[
+                "制作计划",
+                "看过的版本",
+                "恢复待办",
+                "当次下载",
+                "使用品牌数",
+                "再次创作的品牌",
+                "复用率",
+              ]}
+              rows={data.journey.modes.map((r) => [
+                r.mode === "preview" ? "本地预演" : "正式项目",
+                r.viewedEditions,
+                r.resumed,
+                ratio(r.afterResume, r.resumed),
+                r.brands,
+                r.repeatBrands,
+                ratio(r.repeatBrands, r.brands),
+              ])}
+            />
+            <p>
+              首次创作按每个浏览器在各模式下首次记录的新建计划统计。制作计划按本期新建项目从创建到首次显示、核对、发起客户包下载统计。改稿或定稿比例按已看成品的项目计算。另统计本期查看过的不同版本，以及从项目列表重开待办后在同一标签页会话下载客户包的比例。按浏览器、团队、项目去重，品牌复用要求同一浏览器和团队内该品牌新建至少两个计划。零分母显示为
+              —。本地预演单列，正式项目可包含本地改价，真实调用以账本为准。
+            </p>
+          </Card>
+        )}
         {page === "作品交付" && data.weeklyDeliveries && (
           <Card title="每周真实创作后导出的项目">
             <Table
-              head={["周一开始 · UTC", "符合条件的项目", "缺成功时间的项目", "缺标识的导出事件", "无先前成功记录的项目"]}
-              rows={data.weeklyDeliveries.map(r => [
-                r.week, r.delivered, r.unknownTime, r.missingIds, r.noPriorSuccess,
+              head={[
+                "周一开始 · UTC",
+                "符合条件的项目",
+                "缺成功时间的项目",
+                "缺标识的导出事件",
+                "无先前成功记录的项目",
+              ]}
+              rows={data.weeklyDeliveries.map((r) => [
+                r.week,
+                r.delivered,
+                r.unknownTime,
+                r.missingIds,
+                r.noPriorSuccess,
               ])}
             />
-            <p>按导出周、浏览器、团队及画布去重。首次成功可早于本周，连接测试和 Demo 不计入。
-              首周从周一算起，本周截至当前。旧记录不能确定先后时单列。导出事件无法证明已收件。</p>
+            <p>
+              按导出周、浏览器、团队及画布去重。首次成功可早于本周，连接测试和 Demo 不计入。
+              首周从周一算起，本周截至当前。旧记录不能确定先后时单列。导出事件无法证明已收件。
+            </p>
           </Card>
         )}
         <Card title={page === "作品交付" ? "按导出格式查看" : "按咨询入口查看"}>
@@ -728,7 +800,7 @@ export default function Operations() {
           />
           <p>
             {page === "作品交付"
-              ? "统计编辑台及项目文件的导出事件。"
+              ? "统计编辑台及项目文件的导出事件。client-zip 为客户成品，studio-zip 为团队档案。"
               : "仅采集咨询提交事件。联系方式和需求正文保留在本地工作区。"}
           </p>
         </Card>

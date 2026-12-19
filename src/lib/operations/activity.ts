@@ -1,5 +1,9 @@
+import type { CanvasProject } from "@/types/studio";
+import type { JourneyStage } from "../../../shared/journey";
+import { sourceStamp } from "@/lib/artwork/layout";
+
 export function activity(
-  name: "visit" | "project" | "template" | "export" | "inquiry",
+  name: "visit" | "project" | "template" | "export" | "inquiry" | "journey" | "example",
   feature: string,
   project?: string,
   team?: string,
@@ -22,4 +26,29 @@ export function workspaceHeaders(team?: string, project?: string): Record<string
 
 export function operationHeaders(team?: string, project?: string): Record<string, string> {
   return { "Content-Type": "application/json", ...workspaceHeaders(team, project) };
+}
+
+// A tab session can survive reloads. If storage is blocked, omit attribution.
+function sessionId() {
+  try {
+    const key = "lf-journey";
+    const session = sessionStorage.getItem(key) ?? crypto.randomUUID().replaceAll("-", "");
+    sessionStorage.setItem(key, session);
+    return session;
+  } catch {
+    return undefined;
+  }
+}
+
+// Only stable IDs and categorical metadata. Never send a brief, title, price or file.
+export function journey(p: CanvasProject, stage: JourneyStage) {
+  if (!p.director || !p.teamId) return;
+  const brand = p.brandKitId ? sourceStamp(p.brandKitId) : "none";
+  const session = stage === "resume" || stage === "download" ? sessionId() : undefined;
+  activity(
+    "journey",
+    [p.director.mode, stage, p.director.edition ?? 1, brand, session].filter(Boolean).join("."),
+    p.id,
+    p.teamId,
+  );
 }

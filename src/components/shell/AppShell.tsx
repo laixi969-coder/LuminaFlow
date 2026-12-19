@@ -1,4 +1,5 @@
 "use client";
+import { projectTitle } from "@/lib/director/delivery";
 
 import { activity, workspaceHeaders } from "@/lib/operations/activity";
 import React, { useEffect, useState } from "react";
@@ -89,6 +90,7 @@ export function AppShell({ children, hideSidebar = false, fullBleed = false }: A
     setSidebarCollapsed,
     credits,
     projects,
+    activeTeamId,
     tasks,
     notifications,
     apiConfig,
@@ -123,7 +125,7 @@ export function AppShell({ children, hideSidebar = false, fullBleed = false }: A
     }).catch(()=>{});
     return ()=>controller.abort();
   },[ready]);
-  const activeProjects = projects.filter((p) => !p.deleted).slice(0, 8);
+  const activeProjects = projects.filter((p) => !p.deleted && (p.teamId ?? "team-personal") === activeTeamId).slice(0, 8);
   const runningTasks = tasks.filter((t) => t.status === "running" || t.status === "queued").length;
   const unreadNotifs = notifications.filter((n) => !n.read).length;
   const hasLiveApi = Boolean(
@@ -151,6 +153,7 @@ export function AppShell({ children, hideSidebar = false, fullBleed = false }: A
     { href: "/templates", label: "爆款模板", icon: Compass },
     { href: "/apps", label: "应用市场", icon: LayoutGrid },
     { href: "/learn", label: "学习中心", icon: BookOpen },
+    { href: "/about", label: "了解 LuminaFlow", icon: Building2 },
   ];
 
   const renderNavLinks = (collapsed: boolean) => {
@@ -199,7 +202,7 @@ export function AppShell({ children, hideSidebar = false, fullBleed = false }: A
             </button>
           </div>
           {activeProjects.map((project) =>
-            link({ href: "/canvas/" + project.id, label: project.name, icon: Workflow })
+            link({ href: "/canvas/" + project.id, label: projectTitle(project), icon: Workflow })
           )}
         </div>
       </>
@@ -452,7 +455,7 @@ export function AppShell({ children, hideSidebar = false, fullBleed = false }: A
               <button
                 onClick={handleNewCanvas}
                 aria-label="新建画布"
-                className="lf-btn-primary ml-1 flex h-10 min-w-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-sm sm:px-3.5"
+                className="studio-secondary ml-1 flex h-10 min-w-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-sm sm:px-3.5"
               >
                 <Plus className="size-[18px]" strokeWidth={2} />
                 <span className="hidden sm:inline">新建画布</span>

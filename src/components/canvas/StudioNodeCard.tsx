@@ -462,7 +462,7 @@ export function StudioNodeCard({ data, selected }: StudioNodeCardProps) {
                 <img
                   src={data.outputUrl}
                   alt={data.label}
-                  className="max-h-44 w-full cursor-zoom-in object-cover"
+                  className="max-h-44 w-full cursor-zoom-in object-contain"
                   onClick={() => data.onPreview?.(data.outputUrl!)}
                 />
                 <div className="absolute right-2 top-2 flex gap-1 opacity-0 transition-opacity group-hover:opacity-100">

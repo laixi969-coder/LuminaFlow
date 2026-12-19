@@ -870,3 +870,100 @@ test("graphic prompt receives original specialist advice and computed geometry w
   assert.match(prompt, /456 px/);
   assert.match(prompt, /712 px/);
 });
+
+test("poster edits keep the original brief and base, advance once, and restore an independent version", () => {
+  const { reviseStep } = load("@/store/directorSessions");
+  const { productionState, deliveryItems, packageName, projectTitle } = load("@/lib/director/delivery");
+  const work = finished(plan(directorExamples[0][1]));
+  const original = work.director.request;
+  const id = store.getState().createProject(original.slice(0, 24), work.nodes, work.edges, work.director).id;
+  const { step } = deliveryItems(get(id))[0];
+  const base = work.nodes.find((n) => n.id === step.inputs[0]);
+  const change = { kind: "poster", title: "春山乌龙", price: "25" };
+  assert.equal(productionState(get(id)).ready, true);
+  assert.equal(projectTitle(get(id)), "春山乌龙 · 上新海报");
+  assert.throws(() => reviseStep(id, step.id, { ...change, price: "-25" }), /价签/);
+  store.getState().updateNodeData(id, step.id, { approved: true });
+  assert.throws(() => reviseStep(id, step.id, change), /定稿/);
+  assert.equal(get(id).historySnapshots.length, 0);
+  store.getState().updateNodeData(id, step.id, { approved: false });
+  reviseStep(id, step.id, change);
+  const revised = get(id);
+  assert.equal(revised.director.request, original);
+  assert.equal(revised.nodes.find((n) => n.id === base.id).data.outputUrl, base.data.outputUrl);
+  assert.equal(productionState(revised).next.id, step.id);
+  assert.equal(revised.historySnapshots[0].director.price, "28");
+  assert.throws(() => reviseStep(id, step.id, change), /未修改/);
+  assert.equal(packageName(revised, false), "预演样稿_春山乌龙 · 上新海报_¥25_V02_客户成品.zip");
+  assert.equal(packageName(revised, true), "预演样稿_春山乌龙 · 上新海报_¥25_V02_团队档案.zip");
+  store.getState().restoreCanvasSnapshot(id, revised.historySnapshots[0].id);
+  assert.equal(productionState(get(id)).ready, true);
+  assert.equal(get(id).historySnapshots[0].director.price, "25");
+  assert.match(packageName(get(id), false), /¥28_V03/);
+});
+
+test("a manual film revision checks funds and unlocks only the chosen clip and downstream cut for rerun", () => {
+  const { reviseStep } = load("@/store/directorSessions");
+  const { productionState, revisionScope } = load("@/lib/director/delivery");
+  const { planRepair } = load("@/lib/director/run");
+  const work = finished(
+    plan("拍一条 15 秒香水广告，3 个镜头，每个 5 秒，配旁白、字幕和音乐", { mode: "live", budget: 117 }),
+  );
+  work.director.spent = 117;
+  const id = open(work);
+  const clip = work.director.steps.find((s) => s.action === "video" && s.shot === 1);
+  assert.equal(productionState(get(id)).main.data.nodeType, "video-compose");
+  const scope = revisionScope(get(id), clip.id);
+  assert.deepEqual([scope.credits, scope.required], [28, 145]);
+  const change = { kind: "clip", reason: "放慢推镜", budget: 145 };
+  assert.throws(() => reviseStep(id, clip.id, { ...change, budget: 144 }), /上限/);
+  assert.equal(get(id).historySnapshots.length, 0);
+  reviseStep(id, clip.id, change);
+  const after = get(id);
+  assert.deepEqual([after.director.budget, after.director.spent, after.director.edition], [145, 117, 2]);
+  assert.equal(productionState(after).remaining, 28);
+  assert.deepEqual(
+    after.nodes.filter((n) => n.data.status === "idle").map((n) => n.data.label),
+    ["镜头 2 · 片段", "广告成片", "成片验收"],
+  );
+  assert.match(after.nodes.find((n) => n.id === clip.id).data.prompt, /放慢推镜/);
+  for (const s of work.director.steps.filter((s) => s.shot !== undefined && s.id !== clip.id))
+    assert.ok(completed(after, s));
+  const check = after.director.steps.find((s) => s.purpose === "film");
+  assert.equal(
+    planRepair(after, check, { decision: "repair", reason: "重拍", fix: "clip", shot: 1 }),
+    undefined,
+  );
+});
+
+test("a text-only client archive has just the agreed work and the internal variant keeps the plan", async () => {
+  const { deliveryArchive } = load("@/lib/director/files");
+  const { deliveryItems } = load("@/lib/director/delivery");
+  const zip = require("jszip");
+  const p = get(open(finished(plan("只评审海报", { references: [{ name: "待审稿", url: "/draft.jpg" }] }))));
+  const openArchive = async (internal) =>
+    zip.loadAsync(await (await deliveryArchive(p, internal)).arrayBuffer());
+  const item = deliveryItems(p)[0].stem + ".txt";
+  const client = await openArchive(false);
+  assert.deepEqual(Object.keys(client.files), [item]);
+  const team = await openArchive(true);
+  assert.equal(await team.file(item).async("string"), await client.file(item).async("string"));
+  assert.equal(JSON.parse(await team.file("制作计划.json").async("string")).request, p.director.request);
+  assert.ok(team.file("制作与验收记录.txt"));
+  assert.deepEqual(Object.keys((await openArchive(false)).files), [item]);
+});
+
+test("zero media budget can still plan using a text-only channel and cannot submit media", async (t) => {
+  const { productionState } = load("@/lib/director/delivery");
+  const id = open(plan("给春山乌龙做一张海报", { mode: "live", budget: 0 }));
+  const calls = [];
+  t.mock.method(global, "fetch", async (url) => {
+    calls.push(url);
+    return Response.json({ llm: true, image: false, video: false, content: "文字成稿", providerMode: "live" });
+  });
+  await assert.rejects(start(id), /积分上限/);
+  assert.ok(calls.includes("/api/agent"));
+  assert.ok(!calls.includes("/api/generate"));
+  assert.equal(productionState(get(id)).next.data.nodeType, "image");
+  assert.equal(get(id).director.spent, 0);
+});

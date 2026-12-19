@@ -87,7 +87,7 @@ export function readReview(raw: string) {
 // The reviewer describes a defect. Only the verified graph can select an executable target.
 export function planRepair(p: CanvasProject, check: DirectorStep, verdict: ReturnType<typeof readReview>) {
   const d = verifyPlan(p);
-  if (check.action !== "check" || verdict.decision !== "repair" || d.mode !== "live" || d.strategy === "step")
+  if (d.manualRevision || check.action !== "check" || verdict.decision !== "repair" || d.mode !== "live" || d.strategy === "step")
     return;
   const subject = d.steps.find((s) => s.id === check.inputs[0]);
   if (!subject) return;
@@ -365,8 +365,8 @@ export async function runDirector(id: string, signal: AbortSignal) {
       const channels = await post("env-status", {}, initial);
       const missing = [
         !channels.llm && "对话",
-        !channels.image && d.steps.some((s) => s.action === "image") && "图片",
-        !channels.video && d.steps.some((s) => s.action === "video") && "视频",
+        d.budget>0 && !channels.image && d.steps.some((s) => s.action === "image" && !completed(initial,s)) && "图片",
+        d.budget>0 && !channels.video && d.steps.some((s) => s.action === "video" && !completed(initial,s)) && "视频",
       ].filter(Boolean);
       if (missing.length) throw Error("请先在 API 配置中设置" + missing.join("、") + "通道");
     }
@@ -501,7 +501,8 @@ export async function runDirector(id: string, signal: AbortSignal) {
         } else if (media) {
           if (plan.mode === "preview")
             patch = {
-              outputUrl: await sample(plan, n, inputImages(inputs)[0]?.url),
+              // A preview clip is the already framed still for that shot.
+              outputUrl: s.action==="video" && s.shot!==undefined ? inputs[0].data.outputUrl : await sample(plan, n, inputImages(inputs)[0]?.url),
               outputMediaType: "image",
               outputNote: "本地预演",
             };
@@ -553,7 +554,7 @@ export async function runDirector(id: string, signal: AbortSignal) {
                 target.action === "image";
               const scope = verdict.decision === "replan" ? verdict.scope : exhausted ? "visual" : undefined;
               const revised =
-                scope && !repair
+                scope && !repair && !d.manualRevision
                   ? revise(current, s, { scope, reason: verdict.reason, seconds: verdict.seconds })
                   : undefined;
               if (revised) {

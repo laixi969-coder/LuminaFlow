@@ -1,4 +1,6 @@
 "use client";
+import { projectTitle } from "@/lib/director/delivery";
+import {Delivery} from "./Delivery";
 import { activity } from "@/lib/operations/activity";
 import { useStudioStore } from "@/store/useStudioStore";
 import { useState } from "react";
@@ -68,7 +70,12 @@ function textPages(n: StudioNode): ArtPage[] {
   }
   return pages;
 }
-export function ProjectFiles({
+export function ProjectFiles(props:{project:CanvasProject;onClose:()=>void}){
+  const [custom,setCustom]=useState(false);
+  if(props.project.director&&!custom)return <Delivery {...props} choose={()=>setCustom(true)}/>;
+  return <ProjectPages {...props} />;
+}
+function ProjectPages({
   project,
   onClose,
 }: {
@@ -86,7 +93,7 @@ export function ProjectFiles({
   );
   const pages = files.filter((n) => n.data.outputMediaType !== "video");
   const [ids, setIds] = useState<string[]>(() =>
-    pages.slice(0, 24).map((n) => n.id),
+    pages.filter(n=>!project.director || project.director.steps.some(s=>s.id===n.id && s.deliver)).slice(0,24).map(n=>n.id),
   );
   const [format, setFormat] = useState("pptx"),
     [busy, setBusy] = useState(false),
@@ -129,7 +136,7 @@ export function ProjectFiles({
           );
         }
       }
-      await exportArtwork(format, project.name, output);
+      await exportArtwork(format, projectTitle(project), output);
       activity("export", format, project.id, team);
     } catch (e) {
       setError(e instanceof Error ? e.message : "交付文件生成失败");
@@ -237,7 +244,7 @@ export function ProjectFiles({
           <button
             className="studio-secondary"
             onClick={() =>
-              setIds(ids.length ? [] : pages.slice(0, 24).map((n) => n.id))
+              setIds(ids.length ? [] : pages.filter(n=>!project.director || project.director.steps.some(s=>s.id===n.id && s.deliver)).slice(0,24).map(n=>n.id))
             }
           >
             {ids.length ? "清空选择" : "选择前 24 项"}

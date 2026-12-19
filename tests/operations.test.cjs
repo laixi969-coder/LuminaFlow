@@ -612,3 +612,63 @@ test("monthly budget forecasts use seven complete days and suppress unreliable e
   assert.deepEqual([row("CNY").missing, row("USD").missing, row("CNY").forecast], [1, 1, null]);
   assert.deepEqual(operationsReport(30, Date.parse("2026-11-01T00:00Z")).decisions.budgets, []);
 });
+
+test("journey attribution separates modes, brands, first projects, versions and resumed sessions", async (t) => {
+  let now = Date.now() - 30000;
+  t.mock.method(Date, "now", () => now);
+  const emit = async (feature, project = "p", team = "a", name = "journey") => {
+    const response = await route("activity").POST(
+      req("activity", { id: randomUUID(), name, feature, team, project }),
+    );
+    return response.status;
+  };
+  for (const feature of [
+    "preview.view.0.none",
+    "live.view.1.private",
+    "preview.spoof.1.none",
+    "live.download.1.none.secret",
+  ])
+    assert.equal(await emit(feature), 400);
+  assert.equal(await emit("live.start.1.none", null), 400);
+  assert.equal(await emit("other", "p", "a", "example"), 400);
+  assert.equal(await emit("poster", "p", "a", "example"), 204);
+  const stage = async (...args) => assert.equal(await emit(...args), 204);
+  const a = "a".repeat(32),
+    b = "b".repeat(32);
+  await stage("preview.start.1.7-56");
+  now += 1250;
+  await stage("preview.view.1.7-56");
+  now += 100;
+  await stage("preview.view.1.7-56");
+  await stage("preview.edit.2.7-56");
+  await stage("preview.view.2.7-56");
+  await stage("preview.check.2.7-56");
+  await stage("preview.resume.2.7-56." + a);
+  await stage("preview.download.2.7-56." + b);
+  await stage("preview.start.1.7-56", "q");
+  await stage("preview.start.1.7-56", "p", "another");
+  await stage("live.start.1.none");
+  now += 9000;
+  await stage("preview.view.1.7-56", "q");
+  await stage("live.view.1.none");
+  const { modes, entry, real } = report().journey;
+  const [preview, live] = modes;
+  assert.deepEqual([preview.started, preview.viewed, preview.viewedEditions, preview.engaged], [3, 2, 3, 1]);
+  assert.deepEqual(
+    [preview.firstStarted, preview.firstViewed, preview.firstEngaged, preview.medianMs],
+    [1, 1, 1, 1250],
+  );
+  assert.deepEqual(
+    [preview.brands, preview.repeatBrands, preview.resumed, preview.afterResume],
+    [2, 1, 1, 0],
+  );
+  assert.deepEqual([live.started, live.viewed, live.medianMs, live.brands], [1, 1, 9000, 0]);
+  assert.deepEqual([entry.examples, entry.creators, real.created], [1, 1, 0]);
+  await stage("preview.download.2.7-56." + a);
+  const combined = report().journey.modes[0];
+  assert.deepEqual([combined.checked, combined.downloaded, combined.afterResume], [1, 1, 1]);
+  now += 9 * dayMs;
+  await stage("preview.start.1.none", "later");
+  const later = report().journey.modes[0];
+  assert.deepEqual([later.started, later.firstStarted, later.medianMs], [1, 0, null]);
+});

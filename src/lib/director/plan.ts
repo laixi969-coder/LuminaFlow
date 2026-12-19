@@ -29,6 +29,8 @@ export type Revision = {
   seconds?: number[];
 };
 export type DirectorPlan = {
+  edition?: number;
+  manualRevision?: boolean;
   request: string;
   mode: "preview" | "live";
   strategy: "auto" | "confirm" | "step";
@@ -98,7 +100,7 @@ export function planSummary(request: string, selection: string[], live: boolean,
   if (onlyText(request)) return "";
   const orders = imageOrders(request);
   const parts = orders.map((x) => x.count + " 张 " + x.ratio + " " + x.name);
-  if (!parts.length && !planFilm(request) && !compareIdeas(request)) return "";
+  if (!parts.length && !planFilm(request) && !compareIdeas(request) && !(live && selection.some(id=>production.includes(id)))) return "";
   const d = makePlan({
     request,
     selection,
@@ -120,7 +122,10 @@ export function planSummary(request: string, selection: string[], live: boolean,
     );
   if (compareIdeas(request)) parts.push("三案择优");
   const credits = cost(d.steps);
-  if (live && credits) parts.push("本地预计 " + credits + " 媒体积分");
+  if (live && credits) {
+    const images=d.steps.filter(s=>s.action==="image"), videos=d.steps.filter(s=>s.action==="video");
+    parts.push("本地预计 " + credits + " 媒体积分（"+[images.length&&images.length+" 张图 "+cost(images)+" 分",videos.length&&videos.length+" 段视频 "+cost(videos)+" 分"].filter(Boolean).join("，")+"）");
+  }
   return parts.join(" / ");
 }
 export function deliveryList(steps: DirectorStep[], nodes: StudioNode[]) {
@@ -670,6 +675,8 @@ export function verifyPlan(p: CanvasProject) {
   const d = p.director;
   if (
     !d ||
+    (d.manualRevision !== undefined && typeof d.manualRevision !== "boolean") ||
+    (d.edition !== undefined && (!Number.isSafeInteger(d.edition) || d.edition < 1)) ||
     !Array.isArray(d.steps) ||
     !d.steps.length ||
     d.steps.length > 80 ||
@@ -984,6 +991,7 @@ export function pricePlan(request: string, projects: CanvasProject[], memoryId: 
   const director: DirectorPlan = {
     request,
     mode: old.mode,
+    edition: (old.edition ?? 1) + 1,
     strategy: "auto",
     title: old.title,
     price,
@@ -996,5 +1004,5 @@ export function pricePlan(request: string, projects: CanvasProject[], memoryId: 
     retries: {},
     steps: [{ id, skill: "editable-type-layout", action: "layout", instruction, deliver: true, inputs }],
   };
-  return { nodes, edges, director };
+  return { nodes, edges, director, brandKitId: p.brandKitId ?? null };
 }

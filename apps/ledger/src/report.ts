@@ -1,3 +1,4 @@
+import { journeyReport } from "./journey";
 import { weeklyDeliveries } from "./weekly-deliveries";
 import { applicable, date, rated } from "./pricing";
 import { decisionReport } from "./decisions";
@@ -108,7 +109,7 @@ function readReport(days: number, now: number) {
     .all(start, end, start, end, last, last);
   const events =
     period(`SELECT name,feature,COUNT(*) events,COUNT(DISTINCT visitor) people,COUNT(DISTINCT visitor||':'||COALESCE(team,'')||':'||project) projects
-    FROM events WHERE at>=? AND at<? GROUP BY name,feature ORDER BY events DESC`);
+    FROM events WHERE at>=? AND at<? AND name!='journey' GROUP BY name,feature ORDER BY events DESC`);
   const teams =
     period(`SELECT visitor||'/'||team workspace,COUNT(DISTINCT CASE WHEN name='project' THEN project END) projects,
     COUNT(DISTINCT CASE WHEN name='export' THEN project END) exports,COUNT(*) events FROM events
@@ -139,6 +140,7 @@ function readReport(days: number, now: number) {
     teams,
     features,
     attribution,
+    journey: journeyReport(db,start,now),
     weeklyDeliveries: weeklyDeliveries(db, start, now),
     models,
     previousModels,

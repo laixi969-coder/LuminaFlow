@@ -1,3 +1,4 @@
+import { validActivity } from "../../../shared/journey";
 import type { DatabaseSync } from "node:sqlite";
 import { atomic } from "./db";
 import type { UsageBatch, UsageEvent, ModelPatch } from "../../../shared/usage";
@@ -44,7 +45,7 @@ function valid(e: UsageEvent) {
         uuid(e.id) &&
         uuid(e.visitor) &&
         time(e.at) &&
-        ["visit", "project", "template", "export", "inquiry"].includes(e.name) &&
+        validActivity(e.name,e.feature,e.team,e.project) &&
         tag(e.feature) &&
         (e.team === null || tag(e.team)) &&
         (e.project === null || tag(e.project))

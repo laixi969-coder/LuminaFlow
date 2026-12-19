@@ -1,8 +1,10 @@
 import { create } from "zustand";
 import { useStudioStore } from "./useStudioStore";
-import { completed } from "@/lib/director/plan";
+import { journey } from "@/lib/operations/activity";
+import { editionLabel, revisionScope } from "@/lib/director/delivery";
+import { completed, verifyPlan, type DirectorPlan } from "@/lib/director/plan";
 import { deliveryArchive, preparedDelivery } from "@/lib/director/files";
-import { runDirector } from "@/lib/director/run";
+import { runDirector, editPlan, invalidate } from "@/lib/director/run";
 
 // Tab-local, deliberately excluded from workspace snapshots. Navigation is safe,
 // but restoring a backup or reloading never authorizes another paid submission.
@@ -49,4 +51,78 @@ export async function startDirector(id: string) {
   } finally {
     useDirectorSessions.setState({ [id]: { message } });
   }
+}
+
+// Commit the draft once. Typing, cancelling and re-downloading never advance the edition.
+type Change =
+  | { kind: "poster"; title: string; price: string }
+  | { kind: "clip"; reason: string; budget: number }
+  | { kind: "reset" };
+
+export function reviseStep(id: string, stepId: string, change: Change) {
+  const store = useStudioStore.getState();
+  const p = store.projects.find((item) => item.id === id && !item.deleted);
+  if (!p || !p.director) throw Error("项目已关闭");
+  if (useDirectorSessions.getState()[id]?.controller) throw Error("请先等待本次制作结束");
+  const plan = verifyPlan(p);
+  const target = plan.steps.find((s) => s.id === stepId);
+  if (!target) throw Error("找不到修改对象");
+  const ready = plan.steps.every((s) => completed(p, s));
+  const patch: Partial<DirectorPlan> = { checkpoint: undefined, manualRevision: change.kind !== "reset" };
+  if (change.kind === "poster") {
+    const title = change.title.trim(),
+      price = change.price.trim();
+    if (
+      target.action !== "layout" ||
+      !title ||
+      title.length > 60 ||
+      (price && !/^\d{1,10}(?:\.\d{1,2})?$/.test(price))
+    )
+      throw Error("请填写标题，价签可留空或输入最多两位小数的金额");
+    if (title === plan.title && price === plan.price) throw Error("标题和价签未修改");
+    if (!ready) throw Error("请等待当前海报完成后再改稿");
+    Object.assign(patch, { title, price });
+  }
+  if (change.kind === "clip") {
+    if (
+      !ready ||
+      target.action !== "video" ||
+      target.shot === undefined ||
+      !change.reason.trim() ||
+      change.reason.length > 500
+    )
+      throw Error("请在完成后填写该镜头的修改意见");
+    const { required, credits } = revisionScope(p, stepId);
+    if (plan.mode === "live") {
+      if (!Number.isSafeInteger(change.budget) || change.budget < required)
+        throw Error("请先确认返修所需的媒体上限");
+      patch.budget = change.budget;
+    }
+    patch.repairs = [
+      ...(plan.repairs ?? []),
+      { target: stepId, reason: change.reason.trim(), credits: plan.mode === "live" ? credits : 0 },
+    ];
+  }
+  let nodes = invalidate(p, stepId, change.kind === "clip" ? change.reason.trim() : undefined);
+  if (change.kind === "poster") {
+    for (const other of plan.steps)
+      if (other.action === "layout" && other.id !== stepId) nodes = invalidate({ ...p, nodes }, other.id);
+  }
+  if (ready) patch.edition = (plan.edition ?? 1) + 1;
+  verifyPlan({ ...p, nodes, director: { ...plan, ...patch } });
+  if (ready) {
+    store.saveCanvasSnapshot(
+      id,
+      editionLabel(plan) +
+        " · " +
+        (change.kind === "poster" ? "修改海报前" : change.kind === "clip" ? "返修片段前" : "重置分支前"),
+    );
+  }
+  editPlan(id, patch, nodes);
+  if (ready)
+    journey(
+      useStudioStore.getState().projects.find((item) => item.id === id)!,
+      "edit",
+    );
+  showDirectorMessage(id, "已保留其他分支，继续后执行修改。");
 }

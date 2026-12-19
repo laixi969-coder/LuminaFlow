@@ -13,6 +13,7 @@ import { parseProof } from "@/lib/artwork/typeProof";
 import type { CanvasProject, StudioNode } from "@/types/studio";
 import { completed, verifyPlan, type DirectorPlan } from "./plan";
 import { shots, subtitles, scriptText } from "./film";
+import { deliveryItems, projectTitle, editionLabel } from "./delivery";
 import { skills } from "./routing";
 
 function ratioMatches(width: number, height: number, ratio: string) {
@@ -56,14 +57,45 @@ export async function sample(d: DirectorPlan, node: StudioNode, reference?: stri
   ctx.fillRect(0, 0, w, h);
   if (reference) {
     const img = await loadImage(reference);
-    const k = Math.min(w / img.naturalWidth, (h * 0.68) / img.naturalHeight);
-    ctx.drawImage(
-      img,
-      (w - img.naturalWidth * k) / 2,
-      h * 0.55 - (img.naturalHeight * k) / 2,
-      img.naturalWidth * k,
-      img.naturalHeight * k,
-    );
+    // The supplied catalogue examples have known focal points. Keep the entire
+    // frame of user uploads, whose product position we cannot assume.
+    const perfume = reference === "/images/studio/lighting-set.webp";
+    const example =
+      perfume ||
+      reference === "/images/studio/tea-gift.webp" ||
+      reference === "/images/studio/green-cleanser.webp";
+    if (example) {
+      const top = node.data.label.endsWith("底图") ? 0.2 : 0.19;
+      const height = h * (0.9 - top);
+      const scale =
+        Math.max(w / img.naturalWidth, height / img.naturalHeight) *
+        (perfume ? [1, 1.43, 1.12][version % 3] : 1);
+      const focal = perfume ? [0.59, 0.665, 0.65][version % 3] : 0.53;
+      const left = Math.max(
+        0,
+        Math.min(img.naturalWidth - w / scale, img.naturalWidth * focal - w / scale / 2),
+      );
+      ctx.drawImage(
+        img,
+        left,
+        (img.naturalHeight - height / scale) / 2,
+        w / scale,
+        height / scale,
+        0,
+        h * top,
+        w,
+        height,
+      );
+    } else {
+      const k = Math.min(w / img.naturalWidth, (h * 0.68) / img.naturalHeight);
+      ctx.drawImage(
+        img,
+        (w - img.naturalWidth * k) / 2,
+        h * 0.55 - (img.naturalHeight * k) / 2,
+        img.naturalWidth * k,
+        img.naturalHeight * k,
+      );
+    }
   } else {
     ctx.fillStyle = sun;
     ctx.beginPath();
@@ -163,15 +195,15 @@ export function preparedDelivery(p?: CanvasProject) {
   verifyPlan(p);
   return ready.file;
 }
-export async function deliveryArchive(p: CanvasProject) {
+export async function deliveryArchive(p: CanvasProject, internal = false) {
   const ready = preparedDelivery(p);
-  if (ready) return ready;
+  if (ready && !internal) return ready;
   const d = verifyPlan(p),
     preview = d.mode === "preview";
   const { default: Zip } = await import("jszip");
   const zip = new Zip(),
     report = [
-      p.name,
+      projectTitle(p) + " · " + editionLabel(d),
       preview ? "本地预演 · 非真实模型成品，视频为示意静帧" : "真实通道 · 请核对成品与授权范围",
       d.request,
       d.planningNote,
@@ -200,7 +232,8 @@ export async function deliveryArchive(p: CanvasProject) {
         : []),
       "",
     ];
-  let i = 0;
+  const items = deliveryItems(p);
+  const byStep = new Map(items.map((item) => [item.step.id, item]));
   for (const s of d.steps) {
     const n = p.nodes.find((n) => n.id === s.id)!;
     if (!completed(p, s)) throw Error("尚有未完成或未通过验收的步骤");
@@ -210,14 +243,14 @@ export async function deliveryArchive(p: CanvasProject) {
         .filter(Boolean)
         .join(" · "),
     );
-    if (!s.deliver) continue;
-    const name =
-      String(++i).padStart(2, "0") + "-" + item.label.replace(/[^\p{L}\p{N}_ -]/gu, "").slice(0, 65);
+    const entry = byStep.get(s.id);
+    if (!entry) continue;
+    const name = entry.stem;
     if (item.nodeType === "text") {
       if (s.purpose === "script" && d.cut) {
         const script = shots(item.content!, d.cut);
         zip.file(name + ".txt", scriptText(script, d.cut));
-        if (d.cut.captions) zip.file("字幕.srt", subtitles(script, d.cut));
+        if (entry.subtitles) zip.file("字幕.srt", subtitles(script, d.cut));
       } else zip.file(name + ".txt", item.content!);
       continue;
     }
@@ -234,7 +267,7 @@ export async function deliveryArchive(p: CanvasProject) {
     if (s.expectedRatio && !ratioMatches(image.naturalWidth, image.naturalHeight, s.expectedRatio))
       throw Error(item.label + " 与计划画幅不符，请重新校验");
     const raster = renderBase(image, newArtwork(), Math.max(image.naturalWidth, image.naturalHeight));
-    zip.file(name + (item.nodeType === "video" ? "-预演静帧" : "") + ".png", await toBlob(raster));
+    zip.file(name + ".png", await toBlob(raster));
     if (item.artwork) {
       const art = item.artwork,
         src = p.nodes.find((n) => n.id === art.sourceId)?.data.outputUrl;
@@ -242,28 +275,31 @@ export async function deliveryArchive(p: CanvasProject) {
       zip.file(name + ".svg", toSvg(renderBase(await loadImage(src), art.layout, 4096), art.layout.layers));
     }
   }
-  if (!i) throw Error("没有可交付的文件");
-  zip.file("制作与验收记录.txt", report.join("\n\n"));
-  zip.file(
-    "制作计划.json",
-    JSON.stringify(
-      {
-        request: d.request,
-        steps: d.steps,
-        title: d.title,
-        price: d.price,
-        manifest: d.manifest,
-        repairs: d.repairs,
-        revisions: d.revisions,
-        planningNote: d.planningNote,
-        cut: d.cut,
-      },
-      null,
-      2,
-    ),
-  );
+  if (!items.length) throw Error("没有可交付的文件");
+  if (internal) {
+    zip.file("制作与验收记录.txt", report.join("\n\n"));
+    zip.file(
+      "制作计划.json",
+      JSON.stringify(
+        {
+          edition: d.edition ?? 1,
+          request: d.request,
+          steps: d.steps,
+          title: d.title,
+          price: d.price,
+          manifest: d.manifest,
+          repairs: d.repairs,
+          revisions: d.revisions,
+          planningNote: d.planningNote,
+          cut: d.cut,
+        },
+        null,
+        2,
+      ),
+    );
+  }
   const file = await zip.generateAsync({ type: "blob" });
-  deliveries.set(d, { name: p.name, data: new Map(p.nodes.map((n) => [n.id, n.data])), file });
+  if (!internal) deliveries.set(d, { name: p.name, data: new Map(p.nodes.map((n) => [n.id, n.data])), file });
   return file;
 }
 

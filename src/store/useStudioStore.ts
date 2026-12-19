@@ -2,7 +2,7 @@
 
 import {commissionPlan} from "@/lib/production";
 import { patchTasks, retainTasks } from "./generationTasks";
-import { activity } from "@/lib/operations/activity";
+import { journey, activity } from "@/lib/operations/activity";
 import { create } from "zustand";
 import { validMemory, type BrandMemory } from "@/lib/director/memory";
 import { createJSONStorage, persist } from "zustand/middleware";
@@ -302,7 +302,7 @@ export interface StudioState {
   addInquiry: (inq: Omit<EnterpriseInquiry, "id" | "createdAt">) => void;
 
   // Projects & Canvas
-  createProject: (name?: string, initialNodes?: StudioNode[], initialEdges?: StudioEdge[], director?: CanvasProject["director"]) => CanvasProject;
+  createProject: (name?: string, initialNodes?: StudioNode[], initialEdges?: StudioEdge[], director?: CanvasProject["director"], brandKitId?: string | null) => CanvasProject;
   createProjectFromTemplate: (template: WorkflowTemplate) => CanvasProject;
   duplicateProject: (projectId: string) => CanvasProject | null;
   importProjectJson: (raw: { name?: string; nodes?: StudioNode[]; edges?: StudioEdge[] }) => CanvasProject;
@@ -642,7 +642,7 @@ export const useStudioStore = create<StudioState>()(
           ],
         })),
 
-      createProject: (name, initialNodes = [], initialEdges = [], director) => {
+      createProject: (name, initialNodes = [], initialEdges = [], director, brandKitId = get().activeBrandKitId) => {
         const proj: CanvasProject = {
           id: uid("proj"),
           name: name || `未命名画布 ${get().projects.length + 1}`,
@@ -654,10 +654,11 @@ export const useStudioStore = create<StudioState>()(
           messages: [],
           chatSessions: [],
           historySnapshots: [],
-          brandKitId: get().activeBrandKitId,
+          brandKitId,
         };
         set((s) => ({ projects: [proj, ...s.projects] }));
         activity("project", "canvas", proj.id, proj.teamId);
+        if (director) journey(proj, "start");
         return proj;
       },
 
@@ -740,7 +741,7 @@ export const useStudioStore = create<StudioState>()(
             if (snap.director && director) {
               // Plain undo only knows about nodes and edges. Keep the full
               // outgoing version when switching between different plans.
-              if (snap.director.revisions?.at(-1)?.id !== director.revisions?.at(-1)?.id) {
+              if ((snap.director.edition ?? 1) !== (director.edition ?? 1) || snap.director.revisions?.at(-1)?.id !== director.revisions?.at(-1)?.id) {
                 historySnapshots = [canvasSnapshot(p, "切换计划前"), ...(historySnapshots ?? [])].slice(0, 20);
               }
               const retries = { ...director.retries };
@@ -749,6 +750,7 @@ export const useStudioStore = create<StudioState>()(
               }
               director = {
                 ...snap.director,
+                edition: (director.edition ?? 1) + 1,
                 spent: Math.max(director.spent, snap.director.spent),
                 budget: director.budget,
                 strategy: director.strategy,

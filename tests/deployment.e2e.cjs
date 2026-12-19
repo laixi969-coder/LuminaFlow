@@ -5,7 +5,7 @@ const path = require("node:path"),
   os = require("node:os"),
   http = require("node:http");
 const { spawn, execFileSync } = require("node:child_process");
-const { randomBytes } = require("node:crypto");
+const { randomBytes, randomUUID } = require("node:crypto");
 const { DatabaseSync } = require("node:sqlite");
 const { once } = require("node:events");
 const { setTimeout: delay } = require("node:timers/promises");
@@ -157,6 +157,9 @@ test(
       legacy.close();
       await start("ledger");
       const productPid = await start("product");
+      const about = await fetch(url("product") + "/about");
+      assert.equal(about.status, 200);
+      assert.match(await about.text(), /上新素材/);
       await start("operations");
       for (const path of [
         "/admin/operations",
@@ -253,15 +256,32 @@ test(
       assert.equal(children.get("ledger").pid, ledgerPid);
       assert.equal(children.get("product").pid, productPid);
 
+      // An interrupted preview must retain its funnel, without becoming a real provider export.
+      const stage = async (action) => {
+        const activity = await post("product", "/api/activity", {
+          id: randomUUID(), name: "journey", project: "poster", team: "team",
+          feature: "preview." + action + ".1.none",
+        }, { cookie: visitor });
+        assert.equal(activity.status, 204);
+      };
+      await stage("start");
+      await stage("view");
+
       // A lost ledger connection (and a product restart before reconnect) must not lose paid receipts.
       await stop("ledger");
+      await stage("check");
+      await stage("download");
       await create();
       await stop("product");
       await start("product");
       await create();
       await start("ledger");
       await ready(6);
+      await waitFor(async () => (await read()).journey.modes[0].downloaded === 1, "未恢复预演交付步骤");
       const restored = await read();
+      assert.equal(restored.journey.modes[0].firstViewed, 1);
+      assert.equal(restored.journey.modes[1].downloaded, 0);
+      assert.equal(restored.journey.real.exported, 0);
       assert.equal(restored.models[0].calls, 6);
       assert.ok(Math.abs(restored.models[0].cost - 0.024) < 1e-10);
       assert.equal(restored.rates.find((r) => r.provider === provider).output_price, 4);

@@ -97,7 +97,8 @@ test("weekly deliveries require a timed prior success, deduplicate by scope and 
   const batch = { source: randomUUID(), first: 1, events };
   ingest(batch);
   ingest(batch);
-  const rows = operationsReport(7, monday + 4000).weeklyDeliveries;
+  const { weeklyDeliveries: rows, journey } = operationsReport(7, monday + 4000);
+  assert.deepEqual([journey.real.created, journey.real.exported], [3, 2]);
   assert.deepEqual(rows, [
     { week: "2026-03-02", delivered: 2, unknownTime: 1, missingIds: 1, noPriorSuccess: 3 },
     { week: "2026-02-23", delivered: 1, unknownTime: 0, missingIds: 0, noPriorSuccess: 0 },

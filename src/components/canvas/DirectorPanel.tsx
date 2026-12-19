@@ -5,18 +5,24 @@ import { useReactFlow } from "@xyflow/react";
 import type { CanvasProject } from "@/types/studio";
 import { skills } from "@/lib/director/routing";
 import { memoryFor, remember } from "@/lib/director/memory";
-import { chosenDirection, completed, verifyPlan, cost, type DirectorPlan } from "@/lib/director/plan";
-import { editPlan, invalidate } from "@/lib/director/run";
+import {
+  chosenDirection,
+  completed,
+  verifyPlan,
+  cost,
+  mediaCost,
+  type DirectorPlan,
+} from "@/lib/director/plan";
+import { editPlan } from "@/lib/director/run";
 import { scriptText, shots } from "@/lib/director/film";
-import { deliveryArchive } from "@/lib/director/files";
-import { saveBlob } from "@/lib/download";
-import { activity } from "@/lib/operations/activity";
+import { productionState, revisionScope, editionLabel } from "@/lib/director/delivery";
 import { useStudioStore } from "@/store/useStudioStore";
 
 import {
   useDirectorSessions,
   startDirector,
   pauseDirector,
+  reviseStep,
   showDirectorMessage,
 } from "@/store/directorSessions";
 
@@ -82,11 +88,19 @@ function RememberBrand({ project: p }: { project: CanvasProject }) {
   );
 }
 
-export function DirectorPanel({ project: p }: { project: CanvasProject }) {
+export function DirectorPanel({
+  project: p,
+  onDeliver,
+  onReview,
+}: {
+  project: CanvasProject;
+  onDeliver: () => void;
+  onReview: () => void;
+}) {
   const run = useDirectorSessions((s) => s[p.id]);
   const setMessage = (message: string) => showDirectorMessage(p.id, message);
   const { fitView } = useReactFlow();
-  const [packing, setPacking] = useState(false);
+  const tasks = useStudioStore((s) => s.tasks);
   const [opened, setOpened] = useState("");
   let plan: DirectorPlan;
   try {
@@ -100,7 +114,7 @@ export function DirectorPanel({ project: p }: { project: CanvasProject }) {
   }
   const { steps, mode, strategy } = plan;
   const preview = mode === "preview",
-    busy = Boolean(run?.controller) || packing;
+    busy = Boolean(run?.controller);
   const get = (id: string) => p.nodes.find((n) => n.id === id)!;
   const results = steps.filter((s) => s.deliver);
   const done = steps.filter((s) => completed(p, s));
@@ -113,19 +127,16 @@ export function DirectorPanel({ project: p }: { project: CanvasProject }) {
     editPlan(p.id, patch);
     setMessage("");
   };
-  async function pack() {
-    setPacking(true);
-    try {
-      const blob = await deliveryArchive(p);
-      saveBlob(blob, (preview ? "预演样稿-" : "交付-") + p.name.replace(/[\\/:*?"<>|]/g, "-") + ".zip");
-      if (!preview) activity("export", "zip", p.id, p.teamId);
-      setMessage("文件包已生成，含制作计划与验收记录。");
-    } catch (e) {
-      error(e);
-    } finally {
-      setPacking(false);
-    }
-  }
+  const progress = productionState(p)!;
+  const receipt = tasks.find((t) => t.id === next?.data.generationTaskId);
+  const polling = receipt?.status === "running" && !!receipt.externalPoll;
+  const unknown = next?.data.status === "running" && !!next.data.generationTaskId && !receipt && !busy;
+  const stopped = !!pending && !preview && !localOnly && !polling && plan.budget === 0;
+  const charge = pending && !preview && next?.data.status !== "running" ? mediaCost(pending.action) : 0;
+  const needed = charge && plan.cut && !plan.spent ? progress.remaining : plan.spent + charge;
+  const insufficient = !!charge && needed > plan.budget;
+  const images = steps.filter((s) => s.action === "image"),
+    videos = steps.filter((s) => s.action === "video");
   return (
     <section className="flex min-h-0 flex-1 flex-col text-sm" aria-label="创意总监">
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
@@ -198,7 +209,8 @@ export function DirectorPanel({ project: p }: { project: CanvasProject }) {
             </summary>
             {plan.repairs.map((r, i) => (
               <p key={i} className="py-1">
-                {get(r.target).data.label} · {r.credits ? "预计 " + r.credits + " 媒体积分" : "本地排版"}
+                {get(r.target).data.label} ·{" "}
+                {r.credits ? "预计 " + r.credits + " 媒体积分" : preview ? "本地预演" : "本地排版"}
                 <br />
                 {r.reason}
               </p>
@@ -306,7 +318,23 @@ export function DirectorPanel({ project: p }: { project: CanvasProject }) {
                           disabled={busy}
                           onClick={() => {
                             try {
-                              editPlan(p.id, { checkpoint: undefined }, invalidate(p, s.id));
+                              const scope = revisionScope(p, s.id);
+                              if (
+                                !window.confirm(
+                                  "将重置「" +
+                                    v.label +
+                                    "」及相关步骤（共 " +
+                                    scope.steps.length +
+                                    " 步）。" +
+                                    (preview
+                                      ? "本地预演不调用模型。"
+                                      : "重新执行这些步骤预计 " +
+                                        scope.credits +
+                                        " 媒体积分，文字与评审另计。"),
+                                )
+                              )
+                                return;
+                              reviseStep(p.id, s.id, { kind: "reset" });
                               setMessage("已重置本步骤与依赖它的步骤，继续后重新执行。");
                             } catch (e) {
                               error(e);
@@ -340,7 +368,7 @@ export function DirectorPanel({ project: p }: { project: CanvasProject }) {
         </div>
       </div>
       <div className="max-h-[52%] space-y-3 overflow-y-auto border-t border-[var(--border)] bg-[var(--panel-1)] p-4 text-xs">
-        {layout && (
+        {layout && pending && !done.includes(layout) && !get(layout.id).data.approved && (
           <div className="grid grid-cols-[1fr_90px] gap-2">
             <label>
               海报标题
@@ -407,6 +435,39 @@ export function DirectorPanel({ project: p }: { project: CanvasProject }) {
         {!preview && !pending && p.brandKitId && chosenDirection(p) && (
           <RememberBrand key={p.id + "-" + p.brandKitId} project={p} />
         )}
+        {!localOnly && images.length + videos.length > 0 && (
+          <details>
+            <summary className="cursor-pointer text-[var(--ink-2)]">
+              费用明细 · {editionLabel(plan)} ·{" "}
+              {preview ? "本次 0 积分" : "剩余步骤预计 " + progress.remaining + " 分"}
+            </summary>
+            <p className="my-2 leading-relaxed">
+              首轮图片 {images.length} 张 / {cost(images)} 分，视频 {videos.length} 段 / {cost(videos)} 分。
+              {preview
+                ? "预演不产生消费。"
+                : "已预留 " +
+                  plan.spent +
+                  " 分，预留与供应商实收不同。实际费用请核对供应商账单。暂停不会取消已受理任务。"}
+            </p>
+          </details>
+        )}
+        {next && (
+          <p className="break-words">
+            当前 · {next.data.label}　{done.length} 步已完成
+            {polling
+              ? " · 已受理，续查不重复提交"
+              : unknown
+                ? " · 回执待核实，请展开当前步骤核实通道记录"
+                : ""}
+          </p>
+        )}
+        {insufficient ? (
+          <p className="text-[var(--accent)]">媒体提交前已暂停，请将上限调整至至少 {needed} 分后继续。</p>
+        ) : (
+          stopped && (
+            <p className="text-[var(--accent)]">媒体上限为 0，文字和评审仍可能计费，媒体提交前暂停。</p>
+          )
+        )}
         {(run?.message || next?.data.status === "error") && (
           <p role="status" className="break-words text-[var(--accent)]">
             {run?.message || next?.data.outputNote}
@@ -419,27 +480,40 @@ export function DirectorPanel({ project: p }: { project: CanvasProject }) {
           </button>
         ) : pending ? (
           <button
+            disabled={unknown || insufficient}
             onClick={() => startDirector(p.id)}
             className="lf-btn-primary flex min-h-10 w-full items-center justify-center gap-2 rounded-lg text-sm"
           >
             <Play size={15} />
-            {done.length
-              ? plan.checkpoint === pending.id
-                ? "确认并继续"
-                : "继续制作"
-              : preview
-                ? "运行预演"
-                : "确认开始制作"}
+            {insufficient
+              ? "等待调整媒体上限"
+              : unknown
+                ? "先核对受理状态"
+                : polling
+                  ? "续查原任务并继续"
+                  : stopped
+                    ? "只运行文字步骤 · 可能计费"
+                    : done.length
+                      ? plan.checkpoint === pending.id
+                        ? "确认并继续"
+                        : "继续制作"
+                      : preview
+                        ? "运行预演"
+                        : "确认开始制作"}
           </button>
         ) : (
-          <button
-            className="lf-btn-primary flex min-h-10 w-full items-center justify-center gap-2 rounded-lg text-sm"
-            disabled={packing}
-            onClick={pack}
-          >
-            <Download size={16} />
-            {packing ? "校验文件中…" : preview ? "下载预演包 ZIP" : "下载交付包 ZIP"}
-          </button>
+          <div className="flex gap-2">
+            <button className="studio-secondary" onClick={onReview}>
+              查看成品
+            </button>
+            <button
+              className="lf-btn-primary flex min-h-10 flex-1 items-center justify-center gap-2 rounded-lg text-sm"
+              onClick={onDeliver}
+            >
+              <Download size={16} />
+              核对交付清单
+            </button>
+          </div>
         )}
       </div>
     </section>

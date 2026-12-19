@@ -1,4 +1,5 @@
 "use client";
+import { projectTitle } from "@/lib/director/delivery";
 import { useState } from "react";
 import Link from "next/link";
 import {
@@ -24,6 +25,7 @@ export function Works({
   edit,
   review,
   exportFiles,
+  reviewResults,
   locate,
   clone,
   preview,
@@ -33,6 +35,7 @@ export function Works({
   edit: (id: string, action: EditAction) => void;
   review: (id: string) => void;
   exportFiles: () => void;
+  reviewResults?: () => void;
   locate: (id: string) => void;
   clone: (n: StudioNode) => void;
   preview: (url: string) => void;
@@ -61,7 +64,8 @@ export function Works({
           <ArrowLeft size={15} />
           工作流
         </button>
-        <h2 className="min-w-0 max-w-64 truncate text-base font-semibold" title={project.name}>{project.name}</h2>
+        {reviewResults&&<button className="studio-secondary" onClick={reviewResults}>返回成品</button>}
+        <h2 className="min-w-0 max-w-64 truncate text-base font-semibold" title={projectTitle(project)}>{projectTitle(project)}</h2>
         <span className="text-xs text-[var(--ink-3)]">
           {all.length} 件作品 · {openNotes.length} 条待处理
         </span>

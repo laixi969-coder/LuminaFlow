@@ -1,4 +1,5 @@
 "use client";
+import {ProjectList} from "@/components/ProjectList";
 
 import { BrandMemory } from "@/components/skills/BrandMemory";
 import React, { Suspense, useEffect, useRef, useState } from "react";
@@ -6,7 +7,6 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   Check,
-  Copy,
   Download,
   Edit3,
   Image as ImageIcon,
@@ -40,8 +40,8 @@ type WorkspaceTab =
 
 const TABS: Array<{ id: WorkspaceTab; label: string }> = [
   { id: "products", label: "商品" },
-  { id: "projects", label: "画布" },
-  { id: "tasks", label: "任务" },
+  { id: "projects", label: "项目" },
+  { id: "tasks", label: "渲染任务" },
   { id: "workflows", label: "工作流" },
   { id: "assets", label: "素材" },
   { id: "brand-kits", label: "品牌套件" },
@@ -75,8 +75,6 @@ function WorkspaceContent() {
     restoreProduct,
     permanentlyDeleteProduct,
     createProject,
-    duplicateProject,
-    deleteProject,
     restoreProject,
     permanentlyDeleteProject,
     createProjectFromTemplate,
@@ -92,7 +90,7 @@ function WorkspaceContent() {
     importWorkflow,
   } = useStudioStore();
 
-  const initialTab = (searchParams.get("tab") as WorkspaceTab) || "products";
+  const initialTab = (searchParams.get("tab") as WorkspaceTab) || "projects";
   const [tab, setTab] = useState<WorkspaceTab>(
     TABS.some((t) => t.id === initialTab) ? initialTab : "products"
   );
@@ -146,7 +144,7 @@ function WorkspaceContent() {
         p.spu.toLowerCase().includes(search.toLowerCase()) ||
         p.sku.toLowerCase().includes(search.toLowerCase()))
   );
-  const activeProjects = projects.filter((p) => !p.deleted);
+  const activeProjects = projects.filter((p) => !p.deleted && (p.teamId ?? "team-personal") === activeTeamId);
   const activeAssets = assets.filter(
     (a) => !a.deleted && (assetFilter === "all" || a.type === assetFilter)
   );
@@ -158,7 +156,7 @@ function WorkspaceContent() {
       (brandScopeTab === "all" || bk.scope === brandScopeTab) &&
       (!search.trim() || bk.name.toLowerCase().includes(search.toLowerCase()))
   );
-  const deletedProjects = projects.filter((p) => p.deleted);
+  const deletedProjects = projects.filter((p) => p.deleted && (p.teamId ?? "team-personal") === activeTeamId);
   const deletedProducts = products.filter((p) => p.deleted);
   const deletedAssets = assets.filter((a) => a.deleted);
   const totalDeleted = deletedProjects.length + deletedProducts.length + deletedAssets.length;
@@ -167,7 +165,7 @@ function WorkspaceContent() {
     products: { count: products.length - deletedProducts.length, detail: "SPU / SKU 卖点库" },
     projects: {
       count: activeProjects.length,
-      detail: activeProjects.reduce((sum, p) => sum + p.nodes.length, 0) + " 个工作流节点",
+      detail: activeProjects.filter(p=>p.director).length + " 个制作计划",
     },
     assets: { count: assets.length - deletedAssets.length, detail: "成图 / 视频 / 专属模特" },
     "brand-kits": { count: brandKits.length, detail: activeBrandKitId ? "当前已启用规范" : "未锁定默认规范" },
@@ -587,53 +585,11 @@ function WorkspaceContent() {
                 <Plus className="h-4 w-4" /> 新建画布
               </button>
             </div>
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] gap-5">
-              {activeProjects.map((proj) => (
-                <div
-                  key={proj.id}
-                  className="flex flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--panel-2)] p-5 transition-colors hover:border-[var(--border-strong)]"
-                >
-                  <div>
-                    <div className="flex items-start justify-between">
-                      <Link
-                        href={`/canvas/${proj.id}`}
-                        className="flex items-center gap-2 text-sm font-medium text-[var(--ink-1)] hover:text-white"
-                      >
-                        <Workflow className="h-4 w-4 text-[var(--ink-3)]" strokeWidth={1.5} />
-                        <span>{proj.name}</span>
-                      </Link>
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          onClick={() => duplicateProject(proj.id)}
-                          title="复制画布"
-                          className="text-[var(--ink-3)] hover:text-[var(--ink-1)]"
-                        >
-                          <Copy className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          onClick={() => deleteProject(proj.id)}
-                          title="移入回收站"
-                          className="text-[var(--ink-3)] hover:text-[var(--down)]"
-                        >
-                          <Trash2 className="h-4 w-4" strokeWidth={1.5} />
-                        </button>
-                      </div>
-                    </div>
-                    <div className="mt-2 font-mono text-xs text-[var(--ink-3)] tabular-nums">
-                      {proj.nodes.length} 节点 · {proj.edges.length} 连线
-                    </div>
-                  </div>
-                  <div className="mt-4 flex items-center justify-between border-t border-[var(--border)] pt-3 text-xs text-[var(--ink-3)]">
-                    <span className="font-mono tabular-nums">
-                      {new Date(proj.updatedAt).toLocaleDateString()}
-                    </span>
-                    <Link href={`/canvas/${proj.id}`} className="text-[var(--ink-1)] hover:underline">
-                      打开画布
-                    </Link>
-                  </div>
-                </div>
-              ))}
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--ink-2)]">
+              <p>项目保存在本机当前浏览器，清理数据或更换设备前请备份。</p>
+              <button className="studio-secondary" onClick={()=>useStudioStore.getState().setDashboardModalOpen(true)}>存储与备份</button>
             </div>
+            {activeProjects.length?<ProjectList items={activeProjects}/>:<Link href="/" className="studio-secondary">从一句话开始创作 →</Link>}
           </div>
         )}
 
@@ -669,7 +625,7 @@ function WorkspaceContent() {
                 </div>
                 <div className="mt-3 text-sm font-medium text-[var(--ink-1)]">暂无生成任务记录</div>
                 <p className="mt-1 max-w-sm text-xs leading-relaxed text-[var(--ink-3)]">
-                  从首页对话、单应用工作台或无限画布提交渲染后，进度与成片会自动归档在此。
+                  这里记录提交给生成通道的任务。本地预演不占用渲染任务，请在「项目」中查看。
                 </p>
                 <Link
                   href="/apps"

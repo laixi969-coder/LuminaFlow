@@ -1,3 +1,4 @@
+import { validActivity } from "../../../../shared/journey";
 import { readJsonRequest } from "@/lib/api/request";
 import { usage } from "@/lib/operations/outbox";
 import { visitorOf } from "@/lib/operations/meter";
@@ -13,7 +14,7 @@ export async function POST(req: Request) {
     typeof id !== "string" ||
     !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(id) ||
     typeof name !== "string" ||
-    !["visit", "project", "template", "export", "inquiry"].includes(name) ||
+    !validActivity(name,feature,tag(team),tag(project)) ||
     !tag(feature)
   )
     return Response.json({ error: "无效的运营事件" }, { status: 400 });

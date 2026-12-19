@@ -1,5 +1,8 @@
 "use client";
 
+import { ProductionExamples } from "@/components/ProductionExamples";
+import { ProjectList } from "@/components/ProjectList";
+import { productionName, projectTitle } from "@/lib/director/delivery";
 import { visualLayout } from "@/data/designReviewSkills";
 import { wantsLayoutReview } from "@/data/visualLayout";
 import { memoryFor } from "@/lib/director/memory";
@@ -15,19 +18,16 @@ import {
   ArrowRight,
   Check,
   ChevronDown,
-  Clapperboard,
   FolderOpen,
   Image as ImageIcon,
   Layers,
   Package,
   Paperclip,
   Puzzle,
-  Search,
   ShieldCheck,
   SlidersHorizontal,
   Square,
   Upload,
-  UserCheck,
   Video,
   Workflow,
   X,
@@ -42,13 +42,9 @@ import {
   skillInstructions,
   slashQuery,
 } from "@/lib/skills/workflow";
-import { StudioImage } from "@/components/StudioImage";
 import { studioImageUrl } from "@/data/studioImages";
 import { AppShell } from "@/components/shell/AppShell";
 import { MediaPickerModal } from "@/components/modals/MediaPickerModal";
-import { TemplateRemakeModal } from "@/components/modals/TemplateRemakeModal";
-import { AI_APPS } from "@/data/apps";
-import { TEMPLATES, type CatalogTemplate } from "@/data/templates";
 import { useStudioStore } from "@/store/useStudioStore";
 import type {
   CreationMode,
@@ -93,7 +89,8 @@ export default function HomePage() {
 
   const [heroTab, setHeroTab] = useState<"generate" | "canvas" | "director">(selectedSkillId ? "generate" : "director");
   const directing = heroTab === "director";
-  const [planMode,setPlanMode] = useState("preview");
+  const [planMode,setPlanMode] = useState<"preview"|"live"|"auto">("preview");
+  const [more,setMore]=useState(false);
   const livePlan=planMode!=="preview";
   const [autoBudget,setAutoBudget] = useState(0);
   const [memoryId,setMemoryId] = useState("");
@@ -149,10 +146,6 @@ export default function HomePage() {
     ...quick, url: currentTask.outputUrl, mediaType: currentTask.outputMediaType,
     note: currentTask.error || currentTask.outputText || quick?.note,
   } : quick;
-  const [tplFilter, setTplFilter] = useState<string>("精选");
-  const [tplQuery, setTplQuery] = useState("");
-  const [remakeTemplate, setRemakeTemplate] = useState<CatalogTemplate | null>(null);
-
   const allSkills = getAllSkills();
   const selectedSkill = allSkills.find((s) => s.id === selectedSkillId) || null;
   const refImage = chosenRef === undefined ? skillExample(selectedSkill, assets) : chosenRef;
@@ -203,23 +196,10 @@ export default function HomePage() {
     ? p.director?.steps.some(s=>s.action==="layout"&&p.nodes.some(n=>n.id===s.id&&n.data.status==="done"))
     : chosenDirection(p)));
   const memory=memories.find(p=>p.id===memoryId);
-  const featuredApps = AI_APPS.filter((a) => a.featured);
-  const spotlightApps = featuredApps.slice(0, 2);
-  const gridApps = featuredApps.slice(2);
   const activeProducts = products.filter((p) => !p.deleted);
   const activeAssets = assets.filter((a) => !a.deleted);
-  const recentCanvases = projects.filter((p) => !p.deleted).slice(0, 4);
-
-  const filteredTemplates = useMemo(() => {
-    return TEMPLATES.filter((t) => {
-      const matchTab = tplFilter === "精选" || t.format === tplFilter;
-      const matchQ =
-        !tplQuery.trim() ||
-        t.name.toLowerCase().includes(tplQuery.toLowerCase()) ||
-        t.industry.toLowerCase().includes(tplQuery.toLowerCase());
-      return matchTab && matchQ;
-    });
-  }, [tplFilter, tplQuery]);
+  const recentWork=projects.filter(p=>!p.deleted&&p.id!=="proj-starter"&&(p.teamId??"team-personal")===activeTeamId);
+  const recentCanvases = projects.filter((p) => !p.deleted && (p.teamId ?? "team-personal") === activeTeamId).slice(0, 4);
 
   const handlePromptChange = (val: string) => {
     setPrompt(val);
@@ -300,8 +280,8 @@ export default function HomePage() {
     try {
       if(directing){
         if(newPrice){
-          const {nodes,edges,director}=pricePlan(prompt.trim(),scopedProjects,memory?.id??"");
-          const p=createProject(director.title+" · 改价 ¥"+director.price,nodes,edges,director);
+          const {nodes,edges,director,brandKitId}=pricePlan(prompt.trim(),scopedProjects,memory?.id??"");
+          const p=createProject(productionName(director),nodes,edges,director,brandKitId);
           void startDirector(p.id);
           router.push("/canvas/"+p.id);
           return;
@@ -310,6 +290,10 @@ export default function HomePage() {
         if(spec.error)throw Error(spec.error);
         let selection=routed, shotCount:number|undefined, guides:string[]|undefined;
         if(livePlan){
+          const notice = planMode==="live" ? "本次只调用对话模型制定计划，产生的文字费用由供应商结算。确认计划后才开始制作。" :
+            autoBudget===0 ? "媒体上限为 0。仍会调用规划和文字模型，可能产生费用。遇到媒体生成将暂停。" :
+            "媒体上限 "+autoBudget+" 积分。将直接开始制作，可能自动返修。文字和视觉评审另计，积分不等同于账单。";
+          if(!window.confirm([spec.summary,notice,"确认调用已配置的模型？"].filter(Boolean).join("\n")))return;
           const res=await fetch("/api/agent",{
             method:"POST",headers:operationHeaders(useStudioStore.getState().activeTeamId),signal:controller.signal,
             body:JSON.stringify({director:"plan",prompt,apiConfig})
@@ -332,7 +316,7 @@ export default function HomePage() {
           brandMemory:skipBrandMemory||memory?undefined:brandMemory?.text,
           memory:memory&&chosenDirection(memory),mode:livePlan?"live":"preview",strategy:planMode==="live"?"confirm":"auto",
         });
-        const p=createProject(prompt.trim().slice(0,24),nodes,edges,director);
+        const p=createProject(productionName(director),nodes,edges,director);
         if(planMode==="auto"||planMode==="preview")void startDirector(p.id);
         for(const id of new Set(director.steps.map(s=>s.skill)))incrementSkillUsage(id);
         router.push("/canvas/"+p.id);
@@ -576,16 +560,28 @@ export default function HomePage() {
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div className="min-w-0">
               <h1 className="text-2xl font-semibold leading-tight tracking-tight sm:text-[2rem]">
-                今天想做什么设计？
+                今天想交付什么作品？
               </h1>
               <p className="mt-2 text-sm text-[var(--ink-2)] sm:text-base">
-                输入 <span className="lf-kbd">/</span> 调用技能，<span className="lf-kbd">@</span> 引用商品或素材
+                上传商品图或描述需求。用 <span className="lf-kbd">/</span> 选技能，
+                <span className="lf-kbd">@</span> 引用素材
               </p>
             </div>
 
-            <div role="group" aria-label="创作方式" className="grid grid-cols-3 rounded-xl bg-[var(--bg)] p-1 max-sm:w-full">
-              <button aria-pressed={directing} onClick={()=>{setSelectedSkill(null);setCreationMode("agent");setHeroTab("director")}}
-                className={`min-h-10 whitespace-nowrap rounded-lg px-2 text-sm font-medium ${directing?"bg-[var(--panel-3)] text-[var(--ink-1)]":"text-[var(--ink-3)] hover:text-[var(--ink-1)]"}`}>
+            <div
+              role="group"
+              aria-label="创作方式"
+              className="grid grid-cols-3 rounded-xl bg-[var(--bg)] p-1 max-sm:w-full"
+            >
+              <button
+                aria-pressed={directing}
+                onClick={() => {
+                  setSelectedSkill(null);
+                  setCreationMode("agent");
+                  setHeroTab("director");
+                }}
+                className={`min-h-10 whitespace-nowrap rounded-lg px-2 text-sm font-medium ${directing ? "bg-[var(--panel-3)] text-[var(--ink-1)]" : "text-[var(--ink-3)] hover:text-[var(--ink-1)]"}`}
+              >
                 一句话创作
               </button>
               <button
@@ -601,7 +597,10 @@ export default function HomePage() {
               </button>
               <button
                 aria-pressed={heroTab === "canvas"}
-                onClick={() => { setCreationMode("agent"); setHeroTab("canvas"); }}
+                onClick={() => {
+                  setCreationMode("agent");
+                  setHeroTab("canvas");
+                }}
                 className={`min-h-10 whitespace-nowrap rounded-lg px-4 text-sm font-medium transition-colors ${
                   heroTab === "canvas"
                     ? "bg-[var(--panel-3)] text-[var(--ink-1)]"
@@ -623,7 +622,9 @@ export default function HomePage() {
                   className="flex min-h-9 max-w-full items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs text-[var(--ink-1)] transition-colors hover:border-[var(--accent)]/50"
                 >
                   <Workflow className="h-3.5 w-3.5 text-[var(--accent)]" />
-                  <span className="truncate" title={p.name}>{p.name}</span>
+                  <span className="truncate" title={projectTitle(p)}>
+                    {projectTitle(p)}
+                  </span>
                 </Link>
               ))}
               <button
@@ -689,7 +690,11 @@ export default function HomePage() {
               <textarea
                 ref={composer}
                 aria-label="创作需求"
-                onFocus={() => { setRefMenuOpen(false); setModeMenuOpen(false); setBrandMenuOpen(false); }}
+                onFocus={() => {
+                  setRefMenuOpen(false);
+                  setModeMenuOpen(false);
+                  setBrandMenuOpen(false);
+                }}
                 rows={3}
                 value={prompt}
                 onChange={(e) => handlePromptChange(e.target.value)}
@@ -698,7 +703,11 @@ export default function HomePage() {
                     handleSubmit();
                   }
                 }}
-                placeholder={directing?"例如，给春山乌龙做新品上市推广，需要小红书图文、电商主图和 15 秒抖音广告…":"描述你的想法，或添加一张商品图开始创作…"}
+                placeholder={
+                  directing
+                    ? "例如，给春山乌龙做新品上市推广，需要小红书图文、电商主图和 15 秒抖音广告…"
+                    : "描述你的想法，或添加一张商品图开始创作…"
+                }
                 className="block min-h-24 w-full resize-y bg-transparent px-1 text-base leading-relaxed sm:text-lg text-[var(--ink-1)] placeholder-[var(--ink-3)] outline-none"
               />
 
@@ -709,20 +718,20 @@ export default function HomePage() {
                     选择技能 (/ 快捷唤起)
                   </div>
                   <div className="max-h-56 space-y-0.5 overflow-y-auto">
-                    {searchSkills(allSkills, slashQuery(prompt) || "").slice(0, 18).map((sk) => (
-                      <button
-                        key={sk.id}
-                        onClick={() => handlePickSkill(sk)}
-                        className="flex w-full flex-col rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-[var(--panel-2)]"
-                      >
-                        <span className="text-xs font-medium text-[var(--ink-1)]">
-                          <span className="text-[var(--accent)]">/</span> {sk.name}
-                        </span>
-                        <span className="line-clamp-1 text-meta text-[var(--ink-3)]">
-                          {sk.description}
-                        </span>
-                      </button>
-                    ))}
+                    {searchSkills(allSkills, slashQuery(prompt) || "")
+                      .slice(0, 18)
+                      .map((sk) => (
+                        <button
+                          key={sk.id}
+                          onClick={() => handlePickSkill(sk)}
+                          className="flex w-full flex-col rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-[var(--panel-2)]"
+                        >
+                          <span className="text-xs font-medium text-[var(--ink-1)]">
+                            <span className="text-[var(--accent)]">/</span> {sk.name}
+                          </span>
+                          <span className="line-clamp-1 text-meta text-[var(--ink-3)]">{sk.description}</span>
+                        </button>
+                      ))}
                   </div>
                 </div>
               )}
@@ -737,7 +746,7 @@ export default function HomePage() {
                     {activeProducts.map((p) => (
                       <button
                         key={p.id}
-                        onClick={() => handleMentionPick(p.name, p.imageUrl,p.id)}
+                        onClick={() => handleMentionPick(p.name, p.imageUrl, p.id)}
                         className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs text-[var(--ink-1)] hover:bg-[var(--panel-2)]"
                       >
                         <span className="truncate">@{p.name}</span>
@@ -770,28 +779,91 @@ export default function HomePage() {
                   </div>
                 </div>
               )}
-
             </div>
-            {directing&&<div className="space-y-3 px-1">
-              <div className="flex flex-wrap gap-2">
-                {directorExamples.map(([name,example])=><button key={name} className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs text-[var(--ink-2)] hover:border-[var(--accent)]" onClick={()=>{handlePromptChange(example);composer.current?.focus()}}>{name}</button>)}
+            {directing && (
+              <div className="space-y-3 px-1">
+                <div className="flex flex-wrap gap-2">
+                  {directorExamples
+                    .filter(([name]) => more || ["电商套图", "商业海报", "多镜头广告"].includes(name))
+                    .map(([name, example]) => (
+                      <button
+                        key={name}
+                        className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs text-[var(--ink-2)] hover:border-[var(--accent)]"
+                        onClick={() => {
+                          handlePromptChange(example);
+                          composer.current?.focus();
+                        }}
+                      >
+                        {name === "电商套图"
+                          ? "做一套商品图"
+                          : name === "商业海报"
+                            ? "设计一张海报"
+                            : name === "多镜头广告"
+                              ? "拍一条短片"
+                              : name}
+                      </button>
+                    ))}
+                  <button
+                    type="button"
+                    aria-expanded={more}
+                    onClick={() => setMore(!more)}
+                    className="px-2 text-xs text-[var(--ink-2)] hover:text-white"
+                  >
+                    {more ? "收起示例" : "更多示例"}
+                  </button>
+                </div>
+                {!newPrice && brandMemory && !memory && (
+                  <div className="flex items-start gap-3 text-xs leading-relaxed text-[var(--ink-2)]">
+                    <label className="flex min-w-0 flex-1 items-start gap-2">
+                      <input
+                        type="checkbox"
+                        className="mt-1"
+                        checked={!skipBrandMemory}
+                        disabled={submitting}
+                        onChange={(e) => setSkipBrandMemory(!e.target.checked)}
+                      />
+                      <span className="break-words">沿用品牌记忆 · {brandMemory.text}</span>
+                    </label>
+                    <button
+                      disabled={submitting}
+                      type="button"
+                      className="shrink-0 hover:text-[var(--accent)]"
+                      onClick={() => {
+                        useStudioStore.setState((s) => ({
+                          directorMemories: s.directorMemories.filter((m) => m !== brandMemory),
+                        }));
+                        setSkipBrandMemory(false);
+                      }}
+                    >
+                      忘记此条
+                    </button>
+                  </div>
+                )}
+                <p className="text-xs leading-relaxed text-[var(--ink-2)]" aria-live="polite">
+                  {spec.error ? (
+                    <span role="alert" className="text-[var(--down)]">
+                      {spec.error}。
+                    </span>
+                  ) : spec.summary ? (
+                    <span className="text-[var(--accent)]">{spec.summary}。 </span>
+                  ) : null}
+                  {newPrice
+                    ? "沿用原海报，另存价签 ¥" + newPrice + "。"
+                    : !spec.summary && !spec.error && routed.length > 0
+                      ? "本地推荐 · " + routed.map((id) => directorSkills.get(id)?.name).join(" / ") + "。 "
+                      : ""}
+                  {newPrice
+                    ? "仅本地排样，不调用模型。"
+                    : planMode === "auto"
+                      ? autoBudget === 0
+                        ? "媒体上限为 0，媒体提交前暂停。规划与文字模型仍可能计费。"
+                        : "按媒体上限自动制作。文字与视觉评审另计，实际费用由供应商结算。"
+                      : livePlan
+                        ? "创建计划会调用一次对话模型，进入画布后再确认制作。"
+                        : "免费预演 · 不调用模型，视频仅展示静帧。"}
+                </p>
               </div>
-              {!newPrice&&brandMemory&& !memory && <div className="flex items-start gap-3 text-xs leading-relaxed text-[var(--ink-2)]">
-                <label className="flex min-w-0 flex-1 items-start gap-2">
-                  <input type="checkbox" className="mt-1" checked={!skipBrandMemory} disabled={submitting} onChange={e=>setSkipBrandMemory(!e.target.checked)}/>
-                  <span className="break-words">沿用品牌记忆 · {brandMemory.text}</span>
-                </label>
-                <button disabled={submitting} type="button" className="shrink-0 hover:text-[var(--accent)]" onClick={()=>{
-                  useStudioStore.setState(s=>({directorMemories:s.directorMemories.filter(m=>m!==brandMemory)}))
-                  setSkipBrandMemory(false)
-                }}>忘记此条</button>
-              </div>}
-              <p className="text-xs leading-relaxed text-[var(--ink-2)]" aria-live="polite">
-                {spec.error?<span role="alert" className="text-[var(--down)]">{spec.error}。</span>:spec.summary?<span className="text-[var(--accent)]">{spec.summary}。 </span>:null}
-                {newPrice?"沿用原海报，另存价签 ¥"+newPrice+"。":!spec.summary&&!spec.error&&routed.length>0?"本地推荐 · "+routed.map(id=>directorSkills.get(id)?.name).join(" / ")+"。 ":""}
-                {newPrice?"仅本地排样，不调用模型。":planMode==="auto"?"立即调用已配置的模型，视频会抽帧送审，按媒体积分上限执行。文字调用另计，实际费用由供应商结算。":livePlan?"创建计划会调用一次对话模型，进入画布后再确认制作。":"预演不调用模型，视频以静帧示意。"}
-              </p>
-            </div>}
+            )}
             {/* Action Toolbar */}
             <div className="lf-composer-tools mt-3 flex flex-wrap items-end gap-3 border-t border-[var(--border)] pt-3">
               <div className="grid w-full grid-cols-2 items-center gap-2 sm:flex sm:w-auto sm:flex-wrap">
@@ -854,103 +926,142 @@ export default function HomePage() {
                   )}
                 </div>
 
-                {directing?<><select aria-label="规划方式" disabled={submitting} value={planMode} onChange={e=>setPlanMode(e.target.value)} className="min-h-10 rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-2 text-xs">
-                  <option value="preview">本地预演</option><option value="live">AI 规划与制作</option><option value="auto">AI 全自动</option>
-                </select>
-                {planMode==="auto"&&<label className="text-xs">媒体积分上限 <input type="number" min={0} disabled={submitting} className="min-h-10 w-20 rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-2" value={autoBudget} onChange={e=>{const b=Number(e.target.value);if(Number.isSafeInteger(b)&&b>=0)setAutoBudget(b)}}/></label>}
-                {memories.length>0&&<select aria-label="沿用创意方向" className="min-h-10 max-w-40 rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-2 text-xs" value={memory?.id??""} onChange={e=>setMemoryId(e.target.value)}>
-                  <option value="">新创意方向</option>
-                  {memories.map(p=><option key={p.id} value={p.id}>沿用 · {p.name}</option>)}
-                </select>}</>:<>
-                <button
-                  onClick={handleUseDemoProduct}
-                  className="min-h-10 whitespace-nowrap rounded-lg px-2.5 text-xs text-[var(--ink-2)] transition-colors hover:bg-[var(--panel-2)] hover:text-[var(--ink-1)]"
-                >
-                  使用示例商品
-                </button>
-
-                {/* Creation Mode */}
-                <div className="sm:relative">
-                  <button
-                    aria-expanded={modeMenuOpen}
-                    onClick={() => {
-                      setModeMenuOpen(!modeMenuOpen);
-                      setBrandMenuOpen(false);
-                      setRefMenuOpen(false);
-                    }}
-                    className="flex min-h-10 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-2.5 text-xs font-medium text-[var(--ink-1)] transition-colors hover:border-[var(--border-strong)]"
-                  >
-                    {creationMode === "agent" ? (
-                      <Workflow className="size-4 text-[var(--accent)]" strokeWidth={1.6} />
-                    ) : creationMode === "image" ? (
-                      <ImageIcon className="size-4 text-[var(--accent)]" strokeWidth={1.6} />
-                    ) : (
-                      <Video className="size-4 text-[var(--accent)]" strokeWidth={1.6} />
-                    )}
-                    <span>{modeLabels[creationMode].label}</span>
-                    <ChevronDown className="size-4 text-[var(--ink-3)]" strokeWidth={1.5} />
-                  </button>
-                  {modeMenuOpen && (
-                    <div className="lf-enter absolute left-3 top-full z-30 mt-1 w-64 sm:left-0 rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] p-1.5 shadow-[var(--shadow-lg)]">
-                      {(["agent", "image", "video"] as CreationMode[]).map((m) => (
-                        <button
-                          key={m}
-                          onClick={() => {
-                            if (
-                              m !== "agent" &&
-                              selectedSkill &&
-                              !getWorkflow(selectedSkill).deliverables.some((o) => o.nodeType === m)
-                            ) {
-                              setSelectedSkill(null);
-                              if (prompt.trim() === lastSuggestion.current) setPrompt("");
-                            }
-                            setCreationMode(m);
-                            if (m !== "agent") setHeroTab("generate");
-                            setModeMenuOpen(false);
+                {directing ? (
+                  <>
+                    <select
+                      aria-label="规划方式"
+                      disabled={submitting}
+                      value={planMode}
+                      onChange={(e) => setPlanMode(e.target.value as typeof planMode)}
+                      className="min-h-10 rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-2 text-xs"
+                    >
+                      <option value="preview">本地预演</option>
+                      <option value="live">AI 规划与制作</option>
+                      <option value="auto">AI 全自动</option>
+                    </select>
+                    {planMode === "auto" && (
+                      <label className="text-xs">
+                        媒体积分上限{" "}
+                        <input
+                          type="number"
+                          min={0}
+                          disabled={submitting}
+                          className="min-h-10 w-20 rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-2"
+                          value={autoBudget}
+                          onChange={(e) => {
+                            const b = Number(e.target.value);
+                            if (Number.isSafeInteger(b) && b >= 0) setAutoBudget(b);
                           }}
-                          className="flex w-full items-start justify-between rounded-lg px-3 py-2 text-left transition-colors hover:bg-[var(--panel-2)]"
-                        >
-                          <div>
-                            <div className="text-xs font-medium text-[var(--ink-1)]">
-                              {modeLabels[m].label}
-                            </div>
-                            <div className="mt-0.5 text-meta text-[var(--ink-3)]">
-                              {modeLabels[m].desc}
-                            </div>
-                          </div>
-                          {creationMode === m && (
-                            <Check className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.75} />
-                          )}
-                        </button>
-                      ))}
+                        />
+                      </label>
+                    )}
+                    {memories.length > 0 && (
+                      <select
+                        aria-label="沿用创意方向"
+                        className="min-h-10 max-w-40 rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-2 text-xs"
+                        value={memory?.id ?? ""}
+                        onChange={(e) => setMemoryId(e.target.value)}
+                      >
+                        <option value="">新创意方向</option>
+                        {memories.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            沿用 · {projectTitle(p)}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <button
+                      onClick={handleUseDemoProduct}
+                      className="min-h-10 whitespace-nowrap rounded-lg px-2.5 text-xs text-[var(--ink-2)] transition-colors hover:bg-[var(--panel-2)] hover:text-[var(--ink-1)]"
+                    >
+                      使用示例商品
+                    </button>
+
+                    {/* Creation Mode */}
+                    <div className="sm:relative">
+                      <button
+                        aria-expanded={modeMenuOpen}
+                        onClick={() => {
+                          setModeMenuOpen(!modeMenuOpen);
+                          setBrandMenuOpen(false);
+                          setRefMenuOpen(false);
+                        }}
+                        className="flex min-h-10 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-2.5 text-xs font-medium text-[var(--ink-1)] transition-colors hover:border-[var(--border-strong)]"
+                      >
+                        {creationMode === "agent" ? (
+                          <Workflow className="size-4 text-[var(--accent)]" strokeWidth={1.6} />
+                        ) : creationMode === "image" ? (
+                          <ImageIcon className="size-4 text-[var(--accent)]" strokeWidth={1.6} />
+                        ) : (
+                          <Video className="size-4 text-[var(--accent)]" strokeWidth={1.6} />
+                        )}
+                        <span>{modeLabels[creationMode].label}</span>
+                        <ChevronDown className="size-4 text-[var(--ink-3)]" strokeWidth={1.5} />
+                      </button>
+                      {modeMenuOpen && (
+                        <div className="lf-enter absolute left-3 top-full z-30 mt-1 w-64 sm:left-0 rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] p-1.5 shadow-[var(--shadow-lg)]">
+                          {(["agent", "image", "video"] as CreationMode[]).map((m) => (
+                            <button
+                              key={m}
+                              onClick={() => {
+                                if (
+                                  m !== "agent" &&
+                                  selectedSkill &&
+                                  !getWorkflow(selectedSkill).deliverables.some((o) => o.nodeType === m)
+                                ) {
+                                  setSelectedSkill(null);
+                                  if (prompt.trim() === lastSuggestion.current) setPrompt("");
+                                }
+                                setCreationMode(m);
+                                if (m !== "agent") setHeroTab("generate");
+                                setModeMenuOpen(false);
+                              }}
+                              className="flex w-full items-start justify-between rounded-lg px-3 py-2 text-left transition-colors hover:bg-[var(--panel-2)]"
+                            >
+                              <div>
+                                <div className="text-xs font-medium text-[var(--ink-1)]">
+                                  {modeLabels[m].label}
+                                </div>
+                                <div className="mt-0.5 text-meta text-[var(--ink-3)]">
+                                  {modeLabels[m].desc}
+                                </div>
+                              </div>
+                              {creationMode === m && (
+                                <Check className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.75} />
+                              )}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
 
-                <button
-                  onClick={() => setSkillModalOpen(true)}
-                  className="flex min-h-10 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-2.5 text-xs text-[var(--ink-2)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink-1)]"
-                >
-                  <SlidersHorizontal className="size-4 text-[var(--ink-3)]" strokeWidth={1.5} />
-                  <span>技能</span>
-                </button>
+                    <button
+                      onClick={() => setSkillModalOpen(true)}
+                      className="flex min-h-10 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-2.5 text-xs text-[var(--ink-2)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink-1)]"
+                    >
+                      <SlidersHorizontal className="size-4 text-[var(--ink-3)]" strokeWidth={1.5} />
+                      <span>技能</span>
+                    </button>
 
-                {/* Manual Confirm */}
-                <button
-                  aria-pressed={manualConfirm}
-                  onClick={() => setManualConfirm(!manualConfirm)}
-                  title="结构操作直接执行，消耗算力的生成先询问确认"
-                  className={`flex min-h-10 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-xs transition-colors ${
-                    manualConfirm
-                      ? "border-[var(--auto)]/35 bg-[var(--auto-soft)] text-[var(--auto)]"
-                      : "border-[var(--border)] bg-[var(--panel-2)] text-[var(--ink-3)]"
-                  }`}
-                >
-                  <ShieldCheck className="size-4" strokeWidth={1.6} />
-                  <span>手动确认</span>
-                </button>
-
-                </>}
+                    {/* Manual Confirm */}
+                    <button
+                      aria-pressed={manualConfirm}
+                      onClick={() => setManualConfirm(!manualConfirm)}
+                      title="结构操作直接执行，消耗算力的生成先询问确认"
+                      className={`flex min-h-10 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-xs transition-colors ${
+                        manualConfirm
+                          ? "border-[var(--auto)]/35 bg-[var(--auto-soft)] text-[var(--auto)]"
+                          : "border-[var(--border)] bg-[var(--panel-2)] text-[var(--ink-3)]"
+                      }`}
+                    >
+                      <ShieldCheck className="size-4" strokeWidth={1.6} />
+                      <span>手动确认</span>
+                    </button>
+                  </>
+                )}
                 {/* Brand Kit */}
                 <div className="sm:relative">
                   <button
@@ -1024,7 +1135,19 @@ export default function HomePage() {
                     onClick={handleSubmit}
                     className="lf-btn-primary flex min-h-10 items-center justify-center gap-2 whitespace-nowrap rounded-lg px-5 text-sm max-sm:w-full"
                   >
-                    {directing ? newPrice?"另存改价稿":planMode==="auto"?"开始自动制作":livePlan?"AI 规划":"开始预演" : planning ? "进入画布编排" : "立即生成"}
+                    {directing
+                      ? newPrice
+                        ? "另存改价稿"
+                        : planMode === "auto"
+                          ? autoBudget === 0
+                            ? "仅做文字规划 · 可能计费"
+                            : "开始自动制作"
+                          : livePlan
+                            ? "AI 规划"
+                            : "开始预演"
+                      : planning
+                        ? "进入画布编排"
+                        : "立即生成"}
                     <ArrowRight size={17} />
                   </button>
                 )}
@@ -1032,17 +1155,6 @@ export default function HomePage() {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-3 text-xs text-[var(--ink-2)] sm:gap-x-5 sm:pt-5">
-            <h2 className="mr-auto text-lg font-semibold text-[var(--ink-1)] sm:text-xl">从任务开始</h2>
-            <Link className="flex min-h-9 items-center gap-1.5 hover:text-[var(--accent)]" href="/inspiration">
-              <Puzzle size={16} />
-              灵感采集
-            </Link>
-            <Link className="flex min-h-9 items-center gap-1 hover:text-[var(--accent)]" href="/skills">
-              全部技能 <span className="tabular-nums">({allSkills.length})</span><ArrowRight size={16} />
-            </Link>
-          </div>
-          <TaskStarts active={selectedSkill?.id} skills={allSkills} onSelect={handlePickSkill} />
           {/* Quick Direct Result */}
           {quickResult && (
             <div className="lf-surface lf-enter rounded-2xl p-4">
@@ -1051,7 +1163,9 @@ export default function HomePage() {
                   <span className="h-2 w-2 rounded-full bg-[var(--auto)]" />
                   <span role="status">{quickResult.note}</span>
                   {quickResult.taskId && (
-                    <button className="studio-secondary" onClick={() => setTasksDrawerOpen(true)}>查看生成任务</button>
+                    <button className="studio-secondary" onClick={() => setTasksDrawerOpen(true)}>
+                      查看生成任务
+                    </button>
                   )}
                   {quickResult.durationMs && (
                     <span className="font-mono text-meta text-[var(--ink-3)] tabular-nums">
@@ -1084,212 +1198,51 @@ export default function HomePage() {
           )}
         </section>
 
-        {/* Core Vertical Studio Apps — Asymmetric Bento Layout (product-ui.md §1) */}
-        <section className="space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-xl font-semibold">
-              热门 AI 应用
-            </h2>
-            <Link
-              href="/apps"
-              className="flex items-center gap-1 whitespace-nowrap text-xs text-[var(--ink-3)] transition-colors hover:text-[var(--ink-1)]"
-            >
-              <span>全部应用</span>
-              <span className="font-mono tabular-nums">({AI_APPS.length})</span>
-              <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.5} />
-            </Link>
-          </div>
-
-          {/* Row 1: Two Spotlight Hero Bento Tiles */}
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            {spotlightApps.map((app, idx) => {
-              const Icon = idx === 0 ? UserCheck : Clapperboard;
-              return (
-                <Link
-                  key={app.slug}
-                  href={`/apps/${app.slug}`}
-                  className="lf-surface-interactive group relative flex flex-col justify-between overflow-hidden rounded-2xl p-6"
-                >
-                  <div className="relative -mx-6 -mt-6 mb-5 aspect-[3/1] overflow-hidden bg-[var(--page)]">
-                    <StudioImage
-                      image={app.cover}
-                      className="h-full w-full object-cover object-[center_40%]"
-                      sizes="(min-width: 1024px) 46vw, 100vw"
-                      eager
-                    />
-                  </div>
-                  <div>
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex items-center gap-3">
-                        <span
-                          className={`flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border-strong)] bg-[var(--panel-2)] ${
-                            idx === 0 ? "text-[var(--accent)]" : "text-[var(--auto)]"
-                          }`}
-                        >
-                          <Icon className="h-4 w-4" strokeWidth={1.7} />
-                        </span>
-                        <div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-lg font-semibold text-[var(--ink-1)]">
-                              {app.name}
-                            </span>
-                            {app.badge && (
-                              <span className="rounded-md bg-[var(--accent-soft)] px-1.5 py-0.5 font-mono text-meta font-semibold text-[var(--accent)]">
-                                {app.badge}
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-meta text-[var(--ink-3)]">{app.category}</div>
-                        </div>
-                      </div>
-                      <span className="rounded-md border border-[var(--border)] bg-[var(--panel-2)] px-2 py-1 font-mono text-meta text-[var(--ink-2)] tabular-nums">
-                        {app.estimatedCredits} 额度
-                      </span>
-                    </div>
-                    <p className="mt-3 text-base leading-relaxed text-[var(--ink-2)]">{app.tagline}</p>
-                    <div className="mt-4 space-y-1.5">
-                      {app.guideSteps.map((st, sIdx) => (
-                        <span
-                          key={sIdx}
-                          className="flex items-baseline gap-2 text-xs text-[var(--ink-2)]"
-                        >
-                          <span className="mr-1 font-mono text-[var(--ink-3)]">0{sIdx + 1}</span>
-                          {st}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                  <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] pt-3.5 text-xs">
-                    <span className="text-[var(--ink-3)]">支持商品 / 素材直选与画布联动</span>
-                    <span className="flex items-center gap-1 font-medium text-[var(--accent)] transition-transform group-hover:translate-x-0.5">
-                      进入工作台 <ArrowRight className="h-3.5 w-3.5" />
-                    </span>
-                  </div>
-                </Link>
-              );
-            })}
-          </div>
-
-          {/* Row 2: 6 Precision Utility Tiles */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
-            {gridApps.map((app) => (
-              <Link
-                key={app.slug}
-                href={`/apps/${app.slug}`}
-                className="lf-surface-interactive group flex flex-col rounded-2xl p-5"
-              >
-                <div className="flex items-start gap-3">
-                  <StudioImage image={app.cover} sizes="76px" className="h-16 w-[76px] shrink-0 rounded-lg object-cover" />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-sm font-medium text-[var(--ink-1)]">{app.name}</span>
-                      <span className="shrink-0 font-mono text-meta text-[var(--ink-3)] tabular-nums">
-                        {app.estimatedCredits} 额度
-                      </span>
-                    </div>
-                    <p className="mt-2 text-sm leading-relaxed text-[var(--ink-2)]">
-                      {app.tagline}
-                    </p>
-                  </div>
-                </div>
-                <div className="mt-auto flex items-center justify-between pt-2 text-xs text-[var(--ink-3)]">
-                  <span className="mt-3">{app.category}</span>
-                  <span className="mt-3 flex items-center gap-1 transition-colors group-hover:text-[var(--accent)]">
-                    打开工作台 <ArrowRight className="h-3 w-3" />
-                  </span>
-                </div>
+        {directing && recentWork.length > 0 && (
+          <section>
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <h2 className="text-xl font-semibold">继续上次的作品</h2>
+              <Link className="text-xs text-[var(--ink-2)] hover:text-white" href="/workspace?tab=projects">
+                全部项目 →
               </Link>
-            ))}
-          </div>
-        </section>
-
-        {/* Hot Workflow Templates */}
-        <section className="space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-xl font-semibold">爆款模板</h2>
-            <Link
-              href="/templates"
-              className="flex items-center gap-1 whitespace-nowrap text-xs text-[var(--ink-3)] transition-colors hover:text-[var(--ink-1)]"
-            >
-              <span>全部模板 ({TEMPLATES.length})</span>
-              <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.5} />
-            </Link>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap gap-1.5">
-              {["精选", "电商套图", "产品主图视频", "爆款视频", "创意海报"].map((tab) => (
-                <button
-                  key={tab}
-                  onClick={() => setTplFilter(tab)}
-                  className={`min-h-9 whitespace-nowrap rounded-lg px-3 text-xs transition-colors ${
-                    tplFilter === tab
-                      ? "bg-[var(--panel-2)] font-medium text-[var(--ink-1)] shadow-[inset_0_1px_0_rgba(238,240,246,0.06)]"
-                      : "text-[var(--ink-3)] hover:bg-[var(--bg)] hover:text-[var(--ink-1)]"
-                  }`}
-                >
-                  {tab}
-                </button>
-              ))}
             </div>
-            <div className="relative">
-              <Search
-                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-3)]"
-                strokeWidth={1.5}
-              />
-              <input
-                value={tplQuery}
-                onChange={(e) => setTplQuery(e.target.value)}
-                placeholder="搜索模板或行业"
-                aria-label="搜索模板或行业"
-                className="h-10 w-56 rounded-lg border border-[var(--border)] bg-[var(--bg)] pl-9 pr-3 text-xs text-[var(--ink-1)] placeholder-[var(--ink-3)] outline-none focus:border-[var(--accent)]"
-              />
+            <ProjectList items={recentWork} compact />
+          </section>
+        )}
+        {directing ? (
+          <section>
+            <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
+              <h2 className="text-xl font-semibold">试做一份样稿</h2>
+              <span className="text-xs text-[var(--ink-3)]">使用内置素材 · 点击创建本地项目</span>
             </div>
-          </div>
-
-          <div className="lf-catalog">
-            {filteredTemplates.slice(0, 12).map((tpl) => (
-              <div
-                key={tpl.id}
-                onClick={() => setRemakeTemplate(tpl)}
-                className="lf-surface-interactive group flex cursor-pointer flex-col overflow-hidden rounded-2xl"
+            <ProductionExamples />
+          </section>
+        ) : (
+          <section className="space-y-4">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-3 text-xs text-[var(--ink-2)] sm:gap-x-5 sm:pt-5">
+              <h2 className="mr-auto text-lg font-semibold text-[var(--ink-1)] sm:text-xl">从任务开始</h2>
+              <Link
+                className="flex min-h-9 items-center gap-1.5 hover:text-[var(--accent)]"
+                href="/inspiration"
               >
-                <div
-                  className="lf-image-cover flex aspect-[16/10] flex-col justify-between p-4"
-                  style={{ background: tpl.accentGradient }}
-                >
-                  <StudioImage image={tpl.cover} className="lf-cover-photo" />
-                  <div className="flex items-center justify-between">
-                    <span className="rounded-md bg-black/55 px-2 py-0.5 text-meta text-white backdrop-blur-xs">
-                      {tpl.tag}
-                    </span>
-                    <span className="rounded-md bg-black/70 px-2 py-0.5 font-mono text-meta text-white/90 tabular-nums">
-                      {tpl.nodes.length} 节点
-                    </span>
-                  </div>
-                  <div className="flex items-end justify-between gap-2">
-                    <span className="text-xs font-medium text-white/90">{tpl.industry}</span>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setRemakeTemplate(tpl);
-                      }}
-                      className="lf-btn-primary min-h-9 whitespace-nowrap rounded-lg px-3 text-xs"
-                    >
-                      做同款
-                    </button>
-                  </div>
-                </div>
-                <div className="flex flex-1 flex-col p-4">
-                  <div className="text-base font-medium text-[var(--ink-1)]">{tpl.name}</div>
-                  <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-[var(--ink-3)]">
-                    {tpl.description}
-                  </p>
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
+                <Puzzle size={16} />
+                灵感采集
+              </Link>
+              <Link className="flex min-h-9 items-center gap-1 hover:text-[var(--accent)]" href="/skills">
+                全部技能 <span className="tabular-nums">({allSkills.length})</span>
+                <ArrowRight size={16} />
+              </Link>
+            </div>
+            <TaskStarts active={selectedSkill?.id} skills={allSkills} onSelect={handlePickSkill} />
+          </section>
+        )}
+        <div className="flex flex-wrap items-center gap-5 border-t border-[var(--border)] pt-5 text-sm text-[var(--ink-2)]">
+          <Link href="/about">了解 LuminaFlow ↗</Link>
+          <Link href="/inspiration">灵感采集</Link>
+          <Link href="/skills">全部技能</Link>
+          <Link href="/apps">应用市场</Link>
+          <Link href="/templates">模板库</Link>
+        </div>
       </div>
 
       <MediaPickerModal
@@ -1307,8 +1260,6 @@ export default function HomePage() {
           }
         }}
       />
-
-      <TemplateRemakeModal key={remakeTemplate?.id} template={remakeTemplate} onClose={() => setRemakeTemplate(null)} />
     </AppShell>
   );
 }

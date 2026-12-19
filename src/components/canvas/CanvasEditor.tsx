@@ -69,6 +69,8 @@ import {
   requireSupportedImages,
   referenceInstructions,
 } from "@/lib/skills/references";
+import { ResultView } from "./ResultView";
+import { productionState,projectTitle } from "@/lib/director/delivery";
 import { Works, type EditAction } from "./Works";
 import { ArtworkEditor } from "./ArtworkEditor";
 import { DirectorPanel } from "./DirectorPanel";
@@ -155,7 +157,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
   } = useStudioStore();
 
   const project = projects.find((p) => p.id === projectId);
-  const activeProjects = projects.filter((p) => !p.deleted);
+  const activeProjects = projects.filter((p) => !p.deleted && (p.teamId ?? "team-personal") === activeTeamId);
   const activeTeam = teams.find((t) => t.id === activeTeamId) || teams[0];
   const unreadNotifs = notifications.filter((n) => !n.read).length;
 
@@ -175,16 +177,31 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
   const [zoomPercent, setZoomPercent] = useState(100);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [works, setWorks] = useState(false);
+  const [gallery, setGallery] = useState(false);
+  const resultReady = useMemo(() => !!(project && productionState(project)?.ready), [project]);
   useEffect(() => {
-    setWorks(window.location.hash === "#works");
-  }, [projectId]);
+    setGallery(false);
+    setWorks(window.location.hash === "#works" || (resultReady && window.location.hash !== "#flow"));
+  }, [projectId, resultReady]);
   const [action, setAction] = useState<EditAction>("edit");
   const [reviewTarget, setReviewTarget] = useState("");
-  const [artNodeId,setArtNodeId]=useState<string|null>(null);
+  const [artNodeId, setArtNodeId] = useState<string | null>(null);
   const [affected, setAffected] = useState<AffectedStep[] | null>(null);
   const [updating, setUpdating] = useState(false);
-  const [showFiles,setShowFiles]=useState(false);
+  const [showFiles, setShowFiles] = useState(false);
   const [showReview, setShowReview] = useState(false);
+  const [initialOutput, setInitialOutput] = useState("");
+  useEffect(() => {
+    if (!project || !resultReady || window.location.hash !== "#review") return;
+    const note = project.nodes.find((n) => n.data.reviewState === "open");
+    const target = note && project.edges.find((e) => e.target === note.id)?.source;
+    if (target) {
+      setInitialOutput(target);
+      setReviewTarget(target);
+      setShowReview(true);
+    }
+    window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+  }, [project, resultReady]);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   const [pickingNodeId, setPickingNodeId] = useState<string | null>(null);
 
@@ -201,7 +218,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
     redoStackRef.current = [];
     setCanUndo(false);
     setCanRedo(false);
-  }, [projectId, revisionId]);
+  }, [projectId, revisionId, project?.director?.edition]);
 
   const pushUndoState = useCallback(() => {
     const curr = useStudioStore.getState().projects.find((p) => p.id === projectId);
@@ -250,6 +267,8 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
   const hasPlan=!!project?.director;
   useEffect(()=>{if(hasPlan){setAiTab("director");setAiOpen(true)}},[hasPlan,projectId]);
   const openPlan=()=>{setAiTab("director");setAiOpen(true)};
+  const openWorks=()=>{setGallery(false);setWorks(true)};
+  const closeWorks=()=>{setWorks(false);if(!window.matchMedia("(min-width:64rem)").matches)setAiOpen(false)};
   const [drawerWidth, setDrawerWidth] = useState(372);
   const [chatInput, setChatInput] = useState("");
   const [mentionOpen, setMentionOpen] = useState(false);
@@ -713,7 +732,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
     if (!project) return;
     saveProjectAsWorkflow(
       project.id,
-      `${project.name} · 工作流`,
+      `${projectTitle(project)} · 工作流`,
       `包含 ${project.nodes.length} 个节点的团队可复用工作流`
     );
     flashNotice("已存入工作台工作流");
@@ -722,7 +741,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
   const handleExportProjectJson = () => {
     if (!project) return;
     const payload = {
-      name: project.name,
+      name: projectTitle(project),
       exportedAt: new Date().toISOString(),
       nodes: project.nodes,
       edges: project.edges,
@@ -731,7 +750,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${project.name}.luminaflow.json`;
+    a.download = `${projectTitle(project)}.luminaflow.json`;
     a.click();
     URL.revokeObjectURL(url);
     flashNotice("已导出画布 JSON");
@@ -999,6 +1018,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
 
   return (
     <div className="relative flex h-dvh w-full overflow-hidden bg-[var(--page)] text-[var(--ink-1)]">
+      <div className="contents" inert={works||showReview||showFiles||!!artNodeId} aria-hidden={works||showReview||showFiles||!!artNodeId}>
       {/* Canvas Viewport */}
       <div className="lf-canvas relative flex min-w-0 flex-1 flex-col overflow-hidden">
         <div className="relative flex-1">
@@ -1062,24 +1082,24 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
               ) : (
                 <button
                   onDoubleClick={() => {
-                    setTitleDraft(project.name);
+                    setTitleDraft(projectTitle(project));
                     setEditingTitle(true);
                   }}
-                  title={project.name + " · 双击可编辑项目名称"}
+                  title={projectTitle(project) + " · 双击可编辑项目名称"}
                   onKeyDown={(event) => {
                     if (event.key === "Enter" || event.key === "F2") {
-                      setTitleDraft(project.name);
+                      setTitleDraft(projectTitle(project));
                       setEditingTitle(true);
                     }
                   }}
                   className="min-w-0 max-w-48 flex-1 truncate text-left text-sm font-medium text-[var(--ink-1)] hover:text-white"
                 >
-                  {project.name}
+                  {projectTitle(project)}
                 </button>
               )}
-              <button className="studio-secondary shrink-0 whitespace-nowrap" onClick={() => setWorks(true)}>
+              <button className="studio-secondary shrink-0 whitespace-nowrap" onClick={openWorks}>
                 <LayoutGrid size={14} />
-                作品 · {canvasGeneratedAssets.length}
+                {resultReady ? "成品 · "+project.director!.steps.filter(s=>s.deliver).length : "作品 · "+canvasGeneratedAssets.length}
               </button>
               <span
                 suppressHydrationWarning
@@ -1100,7 +1120,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                   <button
                     onClick={() => {
                       setProjectMenuOpen(false);
-                      setTitleDraft(project.name);
+                      setTitleDraft(projectTitle(project));
                       setEditingTitle(true);
                     }}
                     className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-[var(--panel-3)]"
@@ -1168,7 +1188,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                             : "text-[var(--ink-2)] hover:bg-[var(--panel-2)] hover:text-[var(--ink-1)]"
                         }`}
                       >
-                        <span className="truncate">{p.name}</span>
+                        <span className="truncate">{projectTitle(p)}</span>
                         {p.id === project.id && <Check className="h-3 w-3 text-[var(--accent)]" />}
                       </Link>
                     ))}
@@ -1954,7 +1974,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
             </div>
 
             {hasPlan&&aiTab!=="director"&&<button type="button" className="mx-3 mt-2 shrink-0 rounded-md border border-[var(--border-strong)] py-2 text-xs text-[var(--accent)]" onClick={openPlan}>返回制作计划</button>}
-            {aiTab === "director" && project.director ? <DirectorPanel project={project}/> : aiTab === "sessions" ? (
+            {aiTab === "director" && project.director ? <DirectorPanel project={project} onDeliver={()=>setShowFiles(true)} onReview={openWorks}/> : aiTab === "sessions" ? (
               <div className="flex-1 space-y-2 overflow-y-auto p-3.5">
                 <button
                   onClick={() => {
@@ -2303,10 +2323,19 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
         </>
       )}
 
-      {works && (
+      </div>
+      <div className="contents" inert={showReview||showFiles||!!artNodeId} aria-hidden={showReview||showFiles||!!artNodeId}>
+      {works && resultReady && !gallery && (
+        <ResultView key={project.id+"-"+project.director?.edition+initialOutput} initialOutput={initialOutput} covered={showReview||showFiles||!!artNodeId} project={project} close={closeWorks}
+          gallery={()=>setGallery(true)} exportFiles={()=>setShowFiles(true)}
+          edit={id=>{setAction("edit");setArtNodeId(id)}}
+          review={id=>{setReviewTarget(id);setShowReview(true)}} />
+      )}
+      {works && (!resultReady||gallery) && (
         <Works
           project={project}
-          close={() => setWorks(false)}
+          close={closeWorks}
+          reviewResults={resultReady ? openWorks : undefined}
           edit={(id, mode) => {
             setArtNodeId(id);
             setAction(mode);
@@ -2345,6 +2374,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
           }}
         />
       )}
+      </div>
       {showReview && <CanvasReview initialTarget={reviewTarget} project={project} onClose={() => {setShowReview(false);setReviewTarget("")}} onGraphChange={pushUndoState}
         onLocate={(id) => {
           setShowReview(false);
@@ -2365,6 +2395,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
       {artNodeId && project.nodes.filter(n => n.id === artNodeId && n.data.outputUrl).map(n => (
         <ArtworkEditor initialAction={action} key={n.id} project={project} node={n} onClose={() => setArtNodeId(null)}
           showVersions={ids => {
+            setWorks(false);
             setArtNodeId(null);
             void fitView({ nodes: ids.map(id => ({ id })), padding: 0.5, maxZoom: 1, duration: 250 });
           }}
