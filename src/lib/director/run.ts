@@ -16,7 +16,7 @@ import { layoutMeasurements } from "@/lib/skills/designMeasurements";
 import { reviewImages } from "@/lib/skills/referenceStyle";
 import { loadImage } from "@/lib/artwork/layout";
 import { ShortClipError } from "@/lib/remake/proof";
-import { assembleCut, shots, modelJSON, requireCutAudio } from "./film";
+import { assembleCut, shots, modelJSON, previewShots, requireCutAudio } from "./film";
 import { composePoster, sample, fitRatio, filmEvidence } from "./files";
 import {
   completed,
@@ -161,15 +161,7 @@ async function textStep(p: CanvasProject, s: DirectorStep, inputs: StudioNode[],
     }
   }
   if (d.mode === "preview") {
-    if (s.purpose === "script")
-      return JSON.stringify(
-        d.cut!.seconds.map((_, i) => ({
-          visual: "镜头 " + (i + 1) + " · " + d.title,
-          voice: "示例口播 " + (i + 1),
-        })),
-        null,
-        2,
-      );
+    if (s.purpose === "script") return JSON.stringify(previewShots(d.cut!, d.title, images[0]?.url), null, 2);
     if (s.purpose === "judge")
       return JSON.stringify({ winner: "A", reason: "本地仅示范交接，未进行 AI 比稿。" });
     if (s.purpose === "concept") return n.data.label + " · " + d.title + "（本地示意）";
@@ -204,10 +196,10 @@ async function textStep(p: CanvasProject, s: DirectorStep, inputs: StudioNode[],
             : "选购前，先看看这件商品";
       return [
         "本地预演 · 未调用模型",
-        subject + "｜" + hook,
-        ...(details ?? []),
-        d.price && "¥" + d.price,
-        details?.length ? "下单前，记得核对所选款式和规格。" : "你最想了解哪一处细节？",
+        subject + "｜" + (d.design?.subtitle || hook),
+        d.design?.sellingPoint || details?.join("，"),
+        [d.price && "¥" + d.price, d.design?.cta].filter(Boolean).join(" · "),
+        !d.design?.cta && (details?.length ? "下单前，记得核对所选款式和规格。" : "你最想了解哪一处细节？"),
         /小红书/.test(d.request) && "#" + subject,
       ]
         .filter(Boolean)
@@ -268,7 +260,7 @@ async function textStep(p: CanvasProject, s: DirectorStep, inputs: StudioNode[],
   const prompt = [
     s.action === "write" ? n.data.content || s.instruction : s.instruction,
     s.purpose === "script" &&
-      '只返回 JSON 数组，每镜一项，格式为 [{"visual":"画面和运镜","voice":"旁白原文","caption":"屏幕短句，按要求可与口播不同"}]，每镜口播不超过该镜秒数乘以 5 个字。',
+      '只返回 JSON 数组，每镜一项，格式为 [{"visual":"画面和运镜","voice":"","caption":""}]。根据本次音轨和字幕要求填写相应字段。',
     s.purpose === "judge" &&
       '只返回 JSON 对象，格式为 {"winner":"A","reason":"逐一对比三案的依据"}，winner 限 A、B、C。',
     film && "按图例核对商品外观、切点连续性、动作和字幕可读性，证据不充分须人工复核。",
@@ -312,7 +304,7 @@ async function textStep(p: CanvasProject, s: DirectorStep, inputs: StudioNode[],
   return res.content;
 }
 
-async function submitMedia(p: CanvasProject, s: DirectorStep, inputs: StudioNode[], brief: string) {
+export function mediaPrompt(p: CanvasProject, s: DirectorStep, inputs: StudioNode[], brief: string) {
   const n = node(p, s.id),
     video = s.action === "video";
   const images = inputImages(inputs);
@@ -320,7 +312,20 @@ async function submitMedia(p: CanvasProject, s: DirectorStep, inputs: StudioNode
     s.shot !== undefined &&
     inputs.find((i) => i.id === p.director!.steps.find((step) => step.purpose === "script")?.id);
   const shot = script && shots(script.data.content!, p.director!.cut!)[s.shot!];
-  const prompt = [
+  const d = p.director!;
+  const base = d.steps.some((step) => step.action === "layout" && step.inputs[0] === s.id);
+  // The visual direction and the current shot already carry the relevant brief.
+  // Price, lettering and dialogue belong to editable layers or the final cut.
+  const separate = base || !!shot;
+  const campaignImage = !video && d.steps.some((step) => step.action === "layout");
+  const visual = (text: string) =>
+    separate || campaignImage || d.offer?.hidden
+      ? text.replace(
+          /(?:[¥￥]\s*\d+(?:\.\d+)?(?:\s*元)?|\d+(?:\.\d+)?\s*元|(?:原价|售价|活动价|到手价|现价|价签)[:：为]?\s*\d+(?:\.\d+)?)/g,
+          "",
+        )
+      : text;
+  return [
     n.data.label,
     s.expectedRatio &&
       "本步仅制作当前" +
@@ -328,18 +333,29 @@ async function submitMedia(p: CanvasProject, s: DirectorStep, inputs: StudioNode
         "，画幅 " +
         s.expectedRatio +
         "。简报内其他交付物由独立步骤处理。",
-    shot && shot.visual,
-    p.director!.offer?.hidden && "本次所有输出禁止写入价格或金额，包括背景、角标与字幕。",
-    n.data.prompt,
+    separate && "保留实物包装原印刷，不新增标题、价签、角标、按钮或字幕。",
+    !separate && campaignImage && "价签由可编辑海报承载。本图保留包装原样，不添加价格。",
+    shot && d.cut?.captions && "画面下方留出字幕安全区，主体和标识不得被遮挡。",
+    shot && video && "本镜时长 " + d.cut!.seconds[s.shot!] + " 秒。",
+    shot && visual(shot.visual),
+    d.offer?.hidden && "本次所有输出禁止写入价格或金额，包括背景、角标与字幕。",
+    visual(n.data.prompt ?? ""),
     referenceInstructions(images),
-    brief.slice(0, 2400),
+    separate || campaignImage ? visual(d.productName ?? "") : visual(brief.slice(0, 2400)),
     ...inputs
       .filter((i) => i.data.nodeType === "text" && i.id !== p.director!.brief && i !== script)
-      .map((i) => i.data.content?.slice(0, 950)),
+      .map((i) => visual(i.data.content?.slice(0, 950) ?? "")),
   ]
     .filter(Boolean)
     .join("\n")
     .slice(0, 4000);
+}
+
+async function submitMedia(p: CanvasProject, s: DirectorStep, inputs: StudioNode[], brief: string) {
+  const n = node(p, s.id),
+    video = s.action === "video";
+  const images = inputImages(inputs);
+  const prompt = mediaPrompt(p, s, inputs, brief);
   const appSlug = video ? "video-generate" : "image-generate";
   const result = await post(
     "generate",

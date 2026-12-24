@@ -222,7 +222,7 @@ export function revise(p: CanvasProject, check: DirectorStep, request: RevisionR
   const at = d.steps.indexOf(roots[0]);
   const steps = d.steps.map((s) => {
     if (!roots.includes(s)) return s;
-    const instruction = seconds && s === script ? scriptInstruction(seconds) : s.instruction;
+    const instruction = seconds && cut && s === script ? scriptInstruction({ ...cut, seconds }) : s.instruction;
     return { ...s, instruction, inputs: s.inputs.map((i) => (i === anchor ? id : i)) };
   });
   steps.splice(at, 0, next);

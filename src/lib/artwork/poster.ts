@@ -204,6 +204,18 @@ export function auditArtwork(base: HTMLCanvasElement, layers: ArtLayer[], placem
   return { warnings: [...warnings], minContrast, thumbnailTitlePx, placement };
 }
 
+// The preview and the compositor must reserve the same text area.
+export function posterBand(w: number, h: number, design: PosterDesign = {}) {
+  const extra = Number(!!design.subtitle?.trim()) + Number(!!design.sellingPoint?.trim());
+  const block =
+    0.124 +
+    extra * 0.048 +
+    (design.logoUrl || design.logoText?.trim() ? 0.069 : 0) +
+    (design.cta?.trim() ? 0.072 : 0) +
+    1.6 * 0.046;
+  return Math.min(0.48, (block * Math.min(w, h)) / h);
+}
+
 export async function posterArtwork(
   image: HTMLImageElement,
   title: string,
@@ -223,13 +235,10 @@ export async function posterArtwork(
   const subtitle = design.subtitle?.trim(),
     selling = design.sellingPoint?.trim(),
     cta = design.cta?.trim();
-  const extra = Number(!!subtitle) + Number(!!selling);
   const wide = w > h * 1.16;
   const stacked = wide || (variant === "brand" && w >= h);
   const pad = 0.046 * unit;
-  const block =
-    (0.124 + extra * 0.048 + (logo || logoText ? 0.069 : 0) + (cta ? 0.072 : 0)) * unit + 1.6 * pad;
-  const zoneHeight = Math.min(0.48, block / h);
+  const zoneHeight = posterBand(w, h, design);
   const zoneWidth = variant === "brand" ? 0.415 : 0.39;
   const sides: Region[] = stacked
     ? variant === "emotion"
@@ -252,15 +261,18 @@ export async function posterArtwork(
   const fg = framed || panel ? ink || inkFor(paper) : placement.ink!;
   const accent = hex(design.accent) || fg;
   const { side, box } = placement;
+  const photo = {
+    x: side === "left" ? zoneWidth : 0,
+    y: side === "top" ? zoneHeight : 0,
+    width: stacked ? 1 - zoneWidth : 1,
+    height: stacked ? 1 : 1 - zoneHeight,
+    color: paper,
+  };
   if (framed) {
-    layout.frame = {
-      x: side === "left" ? zoneWidth : 0,
-      y: side === "top" ? zoneHeight : 0,
-      width: stacked ? 1 - zoneWidth : 1,
-      height: stacked ? 1 : 1 - zoneHeight,
-      color: paper,
-    };
+    layout.frame = photo;
     base = renderBase(image, layout, 4096);
+  } else {
+    layout.replacementFrame = photo;
   }
   const left = box.x * w + pad,
     available = box.width * w - 2 * pad;

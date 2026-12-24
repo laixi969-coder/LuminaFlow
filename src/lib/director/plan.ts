@@ -7,6 +7,7 @@ import {
   readOffer,
   posterDesign,
   copyGuidance,
+  quantityConflict,
   type Offer,
   type CopyFacts,
 } from "./commerce";
@@ -21,6 +22,7 @@ import {
   nativeSeconds,
   planFilm,
   imageOrders,
+  noteCopy,
   compareIdeas,
   onlyText,
   ratios,
@@ -99,12 +101,18 @@ export type DirectorPlan = {
 export const mediaCost = (action: DirectorStep["action"]) =>
   action === "video" ? 28 : action === "image" ? 11 : 0;
 export const cost = (steps: DirectorStep[]) => steps.reduce((n, s) => n + mediaCost(s.action), 0);
+const requestedProduct = (request: string) =>
+  request
+    .match(
+      /(?:给|为)(?:一款)?([^，。；,\n]{2,24}?)(?:做|制作|设计|拍摄|拍(?=一?[条支]|\d)|写(?=一?[篇条]|小红书)|出一|规划|打造)/,
+    )?.[1]
+    ?.trim();
 export const initialTitle = (request: string) =>
   (
     request.match(/(?<!副)(?:主标题|标题)\s*[:：为]?\s*[「“《"]([^」”》"]{1,60})[」”》"]/)?.[1] ||
     request.match(/(?<!副)(?:主标题|标题)\s*[:：为]\s*([^，。；,\n]{1,60})/)?.[1] ||
     (!/副标题|按钮|卖点文案/.test(request) && request.match(/[「“《]([^」”》]{1,38})[」”》]/)?.[1]) ||
-    request.match(/(?:为|给)(?:一款)?(.{2,24}?)(?:做|制作|设计|拍摄|出一|规划|打造)/)?.[1] ||
+    requestedProduct(request) ||
     request
       .split(/[，。；,]/)[0]
       .replace(/^(请|帮我|设计|制作|做|一张|一款|一套|一个)+/g, "")
@@ -171,7 +179,7 @@ export function planSummary(request: string, selection: string[], live: boolean,
   }).director;
   if (d.steps.some((s) => s.action === "layout"))
     parts.push(d.title + " · " + (d.price ? "¥" + d.price : "不显示价签"));
-  if (!orders.length) parts.push(...d.manifest!.filter((m) => !m.seconds).map((m) => m.name));
+  parts.push(...d.manifest!.filter((m) => !m.seconds && (!orders.length || !m.ratio)).map((m) => m.name));
   const specs = new Set(
     d
       .manifest!.map((m) =>
@@ -229,14 +237,14 @@ export function deliveryList(steps: DirectorStep[], nodes: StudioNode[]) {
     });
 }
 
-export function scriptInstruction(shots: number[]) {
-  return (
-    "按顺序写 " +
-    shots.length +
-    " 镜，时长分别为 " +
-    shots.join("、") +
-    " 秒。每镜包含画面与运镜、简短口播和独立屏幕字幕。开场呈现具体购买顾虑，中段用可见动作证明卖点，结尾保留产品识别和购买引导。保持商品、轴线、光线与人物连续。"
-  );
+export function scriptInstruction(cut: Cut) {
+  return [
+    "按顺序写 " + cut.seconds.length + " 镜，时长分别为 " + cut.seconds.join("、") + " 秒。",
+    "visual 仅写景别、可见动作、运镜和落幅，避开文字叠印和字幕指令。",
+    cut.narration ? "voice 写简短口播，每秒不超过 5 字。" : "不配旁白，voice 留空。",
+    cut.captions ? "caption 写独立屏幕短句，底部预留字幕空间。" : "不加字幕，caption 留空。",
+    "开场呈现具体购买顾虑，中段用可见动作证明卖点，结尾保留产品识别和购买引导。保持商品、轴线、光线与人物连续。",
+  ].join("");
 }
 
 // Initial planning and preflight revisions use identical shot dependencies and checks.
@@ -423,14 +431,20 @@ function compilePlan(
     ids.includes("poster-production") || /[¥￥]|\d\s*元|价签|售价|定价|原价|价格|活动价|到手价/.test(request)
       ? readOffer(request)
       : undefined;
-  if (onlyText(request))
-    productName ||= request.match(
-      /(?:只|仅)?(?:写|做|生成|输出)(?:一篇|一条|一个)?(?:关于)?([^，,。]{2,20}?)(?:的)?(?:小红书|发布文案|短视频脚本|电商文案)/,
-    )?.[1];
-  productName ||= request.match(
-    /(?:给|为)(?:一款)?([^，。；,]{2,24}?)(?:做|制作|设计|拍摄|出一|规划|打造)/,
-  )?.[1];
+  productName ||= requestedProduct(request);
+  if (!productName && onlyText(request)) {
+    const subject = request
+      .match(
+        /(?:只|仅)?(?:写|做|生成|输出)(?:一篇|一条|一个)?(?:关于)?([^，,。]{2,20}?)(?:的)?(?:小红书|发布文案|短视频脚本|电商文案)/,
+      )?.[1]
+      ?.trim();
+    if (subject && !/^(?:一篇|一条|一个|小红书)$/.test(subject)) productName = subject;
+  }
   const design = posterDesign(request, brand);
+  const title = initialTitle(request);
+  const fields = [title, design?.subtitle, design?.sellingPoint, design?.cta].join("\n");
+  const conflict = quantityConflict(fields, product) || quantityConflict(fields, facts?.verified);
+  if (conflict && ids.includes("poster-production")) throw Error(conflict);
   if (brand?.forbiddenRules?.trim()) {
     const literals = brand.forbiddenRules
       .split(/[，,、;；\n]/)
@@ -583,7 +597,7 @@ function compilePlan(
       "write",
       "视觉提示词",
       [
-        "将已确定方向改写为一段各渠道共用的画面指令，保留商品和品牌约束。",
+        "将已确定方向改写为一段各渠道共用的画面指令，保留商品和品牌约束。只描述主体、场景、材质、构图、光色和禁忌。不要复述价格、文案、字幕、交付清单或各渠道尺寸。",
         layoutSkills.length &&
           "对平面稿应用视觉排版诊断。沿用选定的审美方向和专项策划中的硬约束，交代阅读顺序、构图轴、净空和保留项，只写选定的画面指令。",
         layoutSkills.length && layoutAdvice,
@@ -655,7 +669,7 @@ function compilePlan(
         id,
         "write",
         "逐镜脚本",
-        scriptInstruction(shots),
+        scriptInstruction(cut),
         [direction, ...refs],
         true,
         undefined,
@@ -717,7 +731,11 @@ function compilePlan(
             usePreviousImage: false,
           })),
         )
-      : flow.deliverables;
+      : id === "rednote-series" &&
+          noteCopy(request) &&
+          !/小红书(?:系列|种草|笔记)?(?:图文|配图|封面)/.test(request.replace(/\s/g, ""))
+        ? flow.deliverables.filter((x) => x.nodeType === "text")
+        : flow.deliverables;
     if (groups.length && id === "rednote-series")
       outputs.push(...flow.deliverables.filter((x) => x.nodeType === "text"));
     let frame = "",
@@ -852,7 +870,7 @@ function compilePlan(
     title:
       onlyText(request) && productName
         ? productName + (request.includes("小红书") ? " · 小红书文案" : " · 文字稿")
-        : initialTitle(request),
+        : title,
     price: offer?.display ?? "",
     offer,
     productKey,

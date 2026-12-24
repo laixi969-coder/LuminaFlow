@@ -73,7 +73,8 @@ export function ProductVersions({ projectId, template, ratio, close, showVersion
           if (rows.some((other, j) => i !== j && r.sku.trim() && other.sku.trim() === r.sku.trim()))
             throw new Error("本批 SKU 重复，请核对");
           if (mode === "preview") {
-            const preview = await previewVersion(template, layerId, ratio, r.sku, r.title, r.source, r.replacements);
+            const catalog = products.find(p => p.id === r.productId);
+            const preview = await previewVersion(template, layerId, ratio, r.sku, r.title, r.source, r.replacements, catalog?.sellingPoints);
             patch(i, { preview, error: undefined });
           } else if (r.preview) {
             const warnings = r.preview.layout.review?.warnings;
@@ -138,7 +139,7 @@ export function ProductVersions({ projectId, template, ratio, close, showVersion
                 {products.map(p => <option value={p.id} key={p.id}>{p.sku} · {p.name}</option>)}
               </select>
               <input className="studio-field" placeholder="SKU" aria-label={`款式 ${i+1} SKU`} value={r.sku}
-                onChange={e => edit(i, { sku: e.target.value })} />
+                onChange={e => edit(i, { productId: "", sku: e.target.value })} />
               <input className="studio-field" placeholder="标题" aria-label={`款式 ${i+1} 标题`} value={r.title}
                 onChange={e => edit(i, { title: e.target.value })} />
               {fields.map(l => (

@@ -1,5 +1,6 @@
 import { loadImage, newCanvas, sourceStamp } from "@/lib/artwork/layout";
 import type { CanvasProject, StudioNodeData } from "@/types/studio";
+import { quantities, quantityConflict } from "./commerce";
 import type { DirectorPlan } from "./plan";
 
 export const axes = [
@@ -123,6 +124,8 @@ const normalized = (s: string) => s.normalize("NFKC").toLowerCase().replace(/\s+
 function checkClaims(text: string, d: DirectorPlan) {
   const errors: string[] = [];
   const copy = normalized(text);
+  const conflict = quantityConflict(text, d.facts?.verified);
+  if (conflict) errors.push(conflict);
   const terms = [d.facts?.forbidden, d.facts?.pending]
     .filter(Boolean)
     .join("\n")
@@ -269,11 +272,7 @@ export function skuFindings(data: unknown) {
       )
     )
       return;
-    const numbers = (text: string) =>
-      normalized(text)
-        .match(/\d+(?:\.\d+)?(?:ml|g|kg|l|毫升|克|千克|升)/g)
-        ?.join(",") ?? "";
-    if (numbers(item.original) !== numbers(item.candidate)) return;
+    if (quantities(item.original).join(",") !== quantities(item.candidate).join(",")) return;
     lines.push(
       area +
         " · " +

@@ -10,6 +10,15 @@ export const localLayout = (d: DirectorPlan) => d.steps.every((s) => s.action ==
 export function productionName(d: DirectorPlan) {
   const title = d.title.trim().replace(/[，。]+$/, "");
   if (hasPoster(d)) return (title || "商品") + " · " + (d.cut ? "上新企划" : "上新海报");
+  if (d.cut && d.productName)
+    return (
+      d.productName +
+      " · " +
+      d.cut.seconds.reduce((total, s) => total + s, 0) +
+      " 秒广告 · " +
+      d.cut.seconds.length +
+      " 镜"
+    );
   if (d.cut)
     return (
       (d.request

@@ -93,6 +93,52 @@ test("ordered pixel dimensions and file formats survive planning and cannot drif
     "PSD",
   ]);
 });
+test("launch orders buy exactly the requested images and keep post copy independent", () => {
+  const request =
+    "给春山乌龙做1张3:4海报、1张1:1电商主图、1张9:16抖音封面和1篇小红书发布文案，不要视频，原价39元，活动价28元，仅展示活动价，交付PNG和可编辑SVG";
+  const { planSummary } = load("@/lib/director/plan");
+  for (const selection of [routeSkills(request), ["rednote-cover", "short-video-storyboard"]]) {
+    const p = plan(request, { selection });
+    assert.deepEqual(
+      p.director.manifest.map((x) => x.name),
+      ["可编辑海报", "电商主图", "抖音封面", "小红书发布文案"],
+    );
+    assert.equal(cost(p.director.steps), 33);
+    assert.match(planSummary(request, selection, true), /小红书发布文案/);
+    const { mediaPrompt } = load("@/lib/director/run");
+    for (const step of p.director.steps.filter((s) => s.action === "image")) {
+      const inputs = step.inputs.map((id) => p.nodes.find((n) => n.id === id));
+      inputs[0].data.content = "竹影下的茶罐，原价39元，售价¥28，留出上方字区";
+      const prompt = mediaPrompt(p, step, inputs, request);
+      assert.match(prompt, /竹影下的茶罐/);
+      assert.doesNotMatch(prompt, /39|28|小红书发布文案/);
+      assert.deepEqual(prompt.match(/\d+:\d+/g), [step.expectedRatio]);
+    }
+  }
+  assert.equal(cost(plan("给春山乌龙写一篇小红书文案").director.steps), 0);
+  assert.equal(cost(plan("做一张海报和一篇小红书图文").director.steps), 22);
+});
+
+test("declared package size is checked before production and again on the final copy", () => {
+  const facts = { verified: "净含量 150 mL｜档案编号 120ml", pending: "", forbidden: "", audience: "" };
+  assert.throws(() => plan("给晨露洁面乳做海报，副标题「净含量 120 毫升」", { facts }), /120mL.*150mL/);
+  const p = done(plan("给晨露洁面乳写一篇小红书文案", { facts }), "净含量 0.15 升");
+  assert.deepEqual(qualityCheck(p).errors, []);
+  const copy = p.director.steps.find((s) => s.deliver);
+  node(p, copy.id).content = "净含量 120 mL";
+  assert.match(qualityCheck(p).errors.join(" "), /120mL.*150mL/);
+  const fields = skuAreas.map((area) => ({
+    area,
+    position: "瓶身",
+    original: "净含量 0.15 L",
+    candidate: "净含量 150 毫升",
+    result: "一致",
+  }));
+  assert.match(skuFindings(fields), /150 毫升/);
+  fields[2].candidate = "净重 150 克";
+  assert.equal(skuFindings(fields), undefined);
+});
+
 test("home repricing validates product, amount and selected sizes and never buys another image", () => {
   const p = done(
     plan("给春山乌龙做1张1:1海报和1张9:16海报，售价28元，副标题「仅28元」", { productKey: "TEA28" }),

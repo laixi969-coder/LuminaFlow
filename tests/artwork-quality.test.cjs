@@ -1,6 +1,8 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const load = require("jiti").createJiti(__filename);
+const load = require("jiti").createJiti(__filename, {
+  alias: { "@": require("node:path").resolve(__dirname, "../src") },
+});
 const { posterPlacement } = load("../src/lib/artwork/poster");
 const { newArtwork, toSvg } = load("../src/lib/artwork/layout");
 const { versionLayout } = load("../src/lib/artwork/productVersions");
@@ -9,6 +11,22 @@ const zones = [
   { side: "top", box: { x: 0, y: 0, width: 1, height: 0.3 } },
   { side: "bottom", box: { x: 0, y: 0.7, width: 1, height: 0.3 } },
 ];
+
+test("portrait crops preserve both tea tins, the cleanser cap and the full headphone arch", () => {
+  const { previewCrop } = load("@/lib/director/files");
+  for (const aspect of [0.6, 0.84, 1.3, 1.78]) {
+    for (const [name, left, right, top, bottom] of [
+      ["tea-gift", 0.355, 0.923, 0.075, 0.88],
+      ["green-cleanser", 0.38, 0.61, 0.09, 0.84],
+      ["cyber-audio", 0.277, 0.708, 0.04, 0.8],
+    ]) {
+      const box = previewCrop("/images/studio/" + name + ".webp", aspect);
+      assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= 1 && box.y + box.height <= 1);
+      assert.ok(box.x <= left && box.x + box.width >= right && box.y <= top && box.y + box.height >= bottom);
+    }
+    assert.deepEqual(previewCrop("data:image/png;base64,", aspect), { x: 0, y: 0, width: 1, height: 1 });
+  }
+});
 
 test("a busy product edge or locked area moves text to clear space, otherwise photo and type are separated", () => {
   const rgba = new Uint8ClampedArray(100 * 100 * 4).fill(255);
@@ -140,6 +158,10 @@ test("poster variants preserve the commercial copy and reflow for different aspe
     assert.equal(layout.layers.find((l) => l.id === "poster-paper").color, design.background);
     assert.equal(layout.layers.find((l) => l.id === "poster-button").color, design.accent);
     assert.ok(layout.review.placement.startsWith(position));
+    const swap = versionLayout(layout, "poster-title", "新款", naturalWidth + ":" + naturalHeight);
+    assert.ok(swap.frame);
+    assert.equal(layout.frame, undefined);
+    assert.ok(position === "左栏" ? swap.frame.x > 0 : swap.frame.height < 1);
     assert.ok(text.every((l) => l.x >= 0 && l.y >= 0 && l.x + l.width <= 1 && l.y + 1.2 * l.height <= 1));
     assert.ok(!layout.review.warnings.some((s) => s.includes("重叠") || s.includes("不足 8px")));
   }

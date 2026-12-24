@@ -4,6 +4,19 @@ const load = require("jiti").createJiti(__filename);
 const { newArtwork, sourceStamp } = load("../src/lib/artwork/layout");
 const { appendVersion, previewVersion, versionLayout } = load("../src/lib/artwork/productVersions");
 
+test("changing cleanser never carries hidden sizes across or previews the wrong catalog size", async () => {
+  const template = { ...newArtwork(), layers: [
+    { id: "title", kind: "text", role:"title", text: "晨露洁面乳" },
+    { id: "old", kind: "text", hidden:true, text: "0.12L" },
+    { id: "size", kind: "text", role:"subtitle", text: "120 毫升" },
+    { id: "price", kind: "text", role:"price", text: "¥59" },
+  ]};
+  const fields={size:"150 mL",price:"79"};
+  const changed=versionLayout(template,"title","新款","3:4",fields);
+  assert.deepEqual(changed.layers.map(l=>l.text),["新款","150 mL","¥79"]);
+  await assert.rejects(previewVersion(template,"title","3:4","FACE-150","新款","/current.webp",{...fields,size:"120mL"},"规格 150 毫升"), /120mL.*150mL/);
+});
+
 test("three SKU variants preserve their own editable source, page ratio, colors and layer positions", async () => {
   const template = { ...newArtwork(), layers: [
     { id: "title", kind: "text", x: .2, y: .3, color: "#ff2255", text: "初稿" },

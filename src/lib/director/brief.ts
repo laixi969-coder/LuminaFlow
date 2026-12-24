@@ -38,7 +38,12 @@ const denyBoth = new RegExp(
   negative + "(?:图片?|图像|配图|视频|短片)(?:或|和|及|、|/)(?:图片?|图像|配图|视频|短片)",
 );
 export const noImages = (t: string) => refuseImages.test(normalized(t)) || denyBoth.test(normalized(t));
+export const noteCopy = (t: string) => /小红书(?:发布|推广|种草|笔记)?文案/.test(normalized(t));
 export const onlyText = (t: string) =>
+  (noteCopy(t) &&
+    !/图文|配图|封面|海报|主视觉|主图|首图|套图|组图|详情页|拍摄|视频|短片|广告片|镜头|秒|生图|出图|张|图片/.test(
+      t,
+    )) ||
   denyBoth.test(normalized(t)) ||
   (noImages(t) && (excludeFilm.test(normalized(t)) || /文案|文字|脚本|笔记/.test(t))) ||
   /(?:纯文字(?!海报|设计|排版)|纯文案|(?:只|仅)(?:需要?|要|写|出|做|输出|生成|交付)[^,;。!]{0,35}?(?:文案|文字稿|脚本|正文|分镜表|文字|标题)(?:$|[,;。!]))/.test(

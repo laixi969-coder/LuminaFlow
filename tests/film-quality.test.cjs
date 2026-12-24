@@ -43,6 +43,34 @@ test("the exact edit list wins over a model suggestion and a small budget", () =
   assert.throws(() => planFilm("广告，3个镜头，分别3秒、12秒、9秒"), /每镜/);
 });
 
+test("silent headphone shots keep the product name, captions and motion separate", () => {
+  const { productionName } = load("@/lib/director/delivery");
+  const { mediaPrompt } = load("@/lib/director/run");
+  const { previewShots, scriptText } = load("@/lib/director/film");
+  const p = make(
+    "给轻羽耳机拍一条15秒9:16竖屏广告，3个镜头，分别3秒、4秒、8秒，带字幕，静音，720p，保留片段",
+  );
+  const d = p.director;
+  assert.equal(d.title, "轻羽耳机");
+  assert.equal(productionName(d), "轻羽耳机 · 15 秒广告 · 3 镜");
+  const lines = previewShots(d.cut, d.title, "/images/studio/cyber-audio.webp");
+  assert.ok(lines.every((l) => l.caption && !l.voice));
+  assert.doesNotMatch(scriptText(lines, d.cut), /示例口播|旁白/);
+  const script = d.steps.find((s) => s.purpose === "script");
+  p.nodes.find((n) => n.id === script.id).data.content = JSON.stringify(lines);
+  const second = d.steps.find((s) => s.shot === 1 && s.action === "video");
+  const prompt = mediaPrompt(
+    p,
+    second,
+    second.inputs.map((id) => p.nodes.find((n) => n.id === id)),
+    d.request,
+  );
+  assert.ok(prompt.includes(lines[1].visual));
+  assert.match(prompt, /4 秒/);
+  assert.doesNotMatch(prompt, /15秒|8秒|整机悬于|贴近耳边/);
+  assert.equal(timelineInputs(p, d.steps.find((s) => s.action === "assemble").id).sourceGain, 0);
+});
+
 test("captions and narration can differ; SRT follows exact cut boundaries", () => {
   const cut = planFilm("拍15秒广告，3镜分别3/4/8秒，配旁白和字幕").cut;
   const lines = shots(
@@ -167,6 +195,17 @@ test("an audio node contributes separate local files with independent trims and 
   assert.equal(form[0].get("voiceOffset"), "0.25");
   assert.equal(form[0].get("ambienceGain"), "0.4");
   assert.equal(form[0].get("musicGain"), "0.15");
+});
+
+test("slow product pushes are distinct from a frozen tail within the same shot", () => {
+  const stride = 32 * 18;
+  const pixels = new Uint8Array(stride * 8 * 24).fill(60);
+  // Only one eighth of the pixels change by one level on each frame.
+  for (let i = 0; i < pixels.length; i++) pixels[i] += Math.floor((Math.floor(i / stride) + (i % 8)) / 8);
+  assert.deepEqual(inspectEdit(pixels, [8]), []);
+  const last = pixels.slice(-36 * stride, -35 * stride);
+  for (let i = 1; i <= 36; i++) pixels.set(last, pixels.length - i * stride);
+  assert.match(inspectEdit(pixels, [8]).join(" "), /镜头 1 疑似定格/);
 });
 
 test("review pauses on black frames, long freeze and isolated flashes even across a cut", () => {

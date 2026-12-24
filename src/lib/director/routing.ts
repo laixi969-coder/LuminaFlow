@@ -1,4 +1,4 @@
-import { noImages, noFilm, filmIntent, planFilm, imageOrders, onlyText } from "./brief";
+import { noImages, noFilm, filmIntent, planFilm, imageOrders, onlyText, noteCopy } from "./brief";
 import { visualLayout } from "@/data/designReviewSkills";
 import { wantsLayoutReview } from "@/data/visualLayout";
 import { OFFICIAL_SKILLS } from "@/data/skills";
@@ -111,7 +111,10 @@ export function readSelection(value: unknown, request: string) {
     cut = planFilm(request)?.cut;
   const required = new Set(orders.map((x) => x.skill));
   if (cut) required.add("short-video-storyboard");
-  if (!/不要小红书|无需小红书/.test(request) && /小红书.{0,6}(?:图文|笔记|发布文案)/.test(request))
+  if (
+    !/不要小红书|无需小红书/.test(request) &&
+    (noteCopy(request) || /小红书.{0,6}(?:图文|笔记)/.test(request))
+  )
     required.add("rednote-series");
   if (/电商主图|店铺首图|电商套图/.test(request) && !/不要.{0,3}(?:主图|套图)/.test(request))
     required.add("shop-gallery");

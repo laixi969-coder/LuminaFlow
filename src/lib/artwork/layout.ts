@@ -42,6 +42,8 @@ export type Artwork = {
   removeCorner: boolean;
   layers: ArtLayer[];
   frame?: PictureFrame;
+  // A replacement photo may not have the original shot's negative space.
+  replacementFrame?: PictureFrame;
   review?: PosterReview;
 };
 export const newArtwork = (): Artwork => ({

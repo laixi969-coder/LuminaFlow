@@ -98,6 +98,33 @@ export function posterDesign(t: string, brand?: BrandKit | null): PosterDesign |
   return Object.values(design).some(Boolean) ? design : undefined;
 }
 
+// Normalize package mass and volume independently. Do not infer a size from a SKU or a price.
+export function quantities(text: string) {
+  const values: string[] = [];
+  for (const [, amount, unit] of text
+    .normalize("NFKC")
+    .toLowerCase()
+    .matchAll(/(\d+(?:\.\d+)?)\s*(毫升|千克|公斤|升|克|(?:ml|kg|g|l)(?![a-z]))/g)) {
+    const large = /^(?:千克|公斤|升|kg|l)$/.test(unit);
+    const value = Number((Number(amount) * (large ? 1000 : 1)).toFixed(6));
+    values.push(value + (/^(?:毫升|升|ml|l)$/.test(unit) ? "mL" : "g"));
+  }
+  return values;
+}
+
+export function quantityConflict(text: string, records?: string) {
+  if (!records) return;
+  const expected = new Set(
+    records.split("\n").flatMap((line) => {
+      const fact = line.split(/[｜|]/)[0];
+      return /净含量|净重|规格|容量/.test(fact) ? quantities(fact) : [];
+    }),
+  );
+  if (!expected.size) return;
+  const wrong = quantities(text).find((value) => !expected.has(value));
+  if (wrong) return "规格「" + wrong + "」与商品资料不一致，请核对 " + [...expected].join("、");
+}
+
 export type CopyFacts = { verified: string; pending: string; forbidden: string; audience: string };
 export function copyGuidance(f?: CopyFacts) {
   return [

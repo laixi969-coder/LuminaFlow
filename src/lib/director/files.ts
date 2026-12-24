@@ -9,7 +9,7 @@ import {
   toBlob,
   toSvg,
 } from "@/lib/artwork/layout";
-import { posterArtwork } from "@/lib/artwork/poster";
+import { posterArtwork, posterBand } from "@/lib/artwork/poster";
 import type { CanvasProject, StudioNode } from "@/types/studio";
 import { completed, verifyPlan, type DirectorPlan } from "./plan";
 import { shots, subtitles, scriptText } from "./film";
@@ -56,6 +56,30 @@ export async function fitRatio(url: string, ratio: string, width?: number, heigh
   return { url: c.toDataURL(), padded, upscaled: scale > 1 };
 }
 
+// Normalized bounds cover the whole product in each landscape catalogue photograph.
+// Only deliberate detail shots may crop inside those bounds. Unknown uploads stay intact.
+export function previewCrop(reference: string, aspect: number, shot?: number) {
+  const audio = reference === "/images/studio/cyber-audio.webp";
+  const perfume = reference === "/images/studio/lighting-set.webp";
+  const tea = reference === "/images/studio/tea-gift.webp";
+  const cleanser = reference === "/images/studio/green-cleanser.webp";
+  if (!audio && !perfume && !tea && !cleanser) return { x: 0, y: 0, width: 1, height: 1 };
+  if (shot === 1 && audio) return { x: 0.414, y: 0.346, width: 0.296, height: 0.47 };
+  if (shot === 1 && perfume) return { x: 0.45, y: 0.18, width: 0.43, height: 0.64 };
+  // Either include the cup with room to spare or crop it out of the tight cover.
+  if (tea && aspect < 1.05) return { x: 0.338, y: 0, width: 0.636, height: 1 };
+  const [center, minWidth, minHeight] = tea
+    ? [0.56, 0.84, 0.91]
+    : audio
+      ? [0.492, shot === 0 ? 0.62 : 0.49, 0.98]
+      : cleanser
+        ? [0.5, 0.38, 0.9]
+        : [0.59, 0.6, 0.95];
+  const width = Math.min(1, Math.max(minWidth, aspect / 1.5));
+  const height = Math.min(1, Math.max(minHeight, 1.5 / aspect));
+  return { x: Math.max(0, Math.min(1 - width, center - width / 2)), y: (1 - height) / 2, width, height };
+}
+
 export async function sample(d: DirectorPlan, node: StudioNode, reference?: string) {
   const [x, y] = (node.data.aspectRatio || "3:4").split(":").map(Number);
   if (!x || !y || !Number.isFinite(x / y) || x / y < 0.25 || x / y > 4) throw Error("预览画幅不支持");
@@ -76,45 +100,57 @@ export async function sample(d: DirectorPlan, node: StudioNode, reference?: stri
   ctx.fillRect(0, 0, w, h);
   if (reference) {
     const img = await loadImage(reference);
-    // The supplied catalogue examples have known focal points. Keep the entire
-    // frame of user uploads, whose product position we cannot assume.
-    const perfume = reference === "/images/studio/lighting-set.webp";
-    const example =
-      perfume ||
-      reference === "/images/studio/tea-gift.webp" ||
-      reference === "/images/studio/green-cleanser.webp";
-    if (example) {
-      const top = node.data.label.endsWith("底图") ? 0.2 : 0.19;
-      const height = h * (0.9 - top);
-      const scale =
-        Math.max(w / img.naturalWidth, height / img.naturalHeight) *
-        (perfume ? [1, 1.43, 1.12][version % 3] : 1);
-      const focal = perfume ? [0.59, 0.665, 0.65][version % 3] : 0.53;
-      const left = Math.max(
-        0,
-        Math.min(img.naturalWidth - w / scale, img.naturalWidth * focal - w / scale / 2),
-      );
-      ctx.drawImage(
-        img,
-        left,
-        (img.naturalHeight - height / scale) / 2,
-        w / scale,
-        height / scale,
-        0,
-        h * top,
-        w,
-        height,
-      );
-    } else {
-      const k = Math.min(w / img.naturalWidth, (h * 0.68) / img.naturalHeight);
-      ctx.drawImage(
-        img,
-        (w - img.naturalWidth * k) / 2,
-        h * 0.55 - (img.naturalHeight * k) / 2,
-        img.naturalWidth * k,
-        img.naturalHeight * k,
-      );
+    const poster = d.steps.some((s) => s.action === "layout" && s.inputs[0] === node.id);
+    const unit = Math.min(w, h);
+    const header =
+      poster && w <= h
+        ? Math.ceil(h * posterBand(w, h, d.design) + unit * 0.012)
+        : Math.min(h * 0.2, unit * (h > 1.5 * w ? 0.34 : 0.15));
+    const footer = unit * 0.082;
+    const room = h - header - footer;
+    const crop = previewCrop(reference, w / room, spec?.shot);
+    const sw = img.naturalWidth * crop.width,
+      sh = img.naturalHeight * crop.height;
+    const k = Math.min(w / sw, room / sh);
+    const dark = spec?.shot !== undefined;
+    const ink = dark ? "#faf8f0" : "#183c30";
+    ctx.fillStyle = dark ? "#17181c" : "#f7f5ed";
+    ctx.fillRect(0, 0, w, h);
+    const top = header + (room - sh * k) / 2;
+    ctx.drawImage(
+      img,
+      crop.x * img.naturalWidth,
+      crop.y * img.naturalHeight,
+      sw,
+      sh,
+      (w - sw * k) / 2,
+      top,
+      sw * k,
+      sh * k,
+    );
+    ctx.fillStyle = ink;
+    ctx.textBaseline = "middle";
+    if (!poster) {
+      // Keep price-bearing lines on the editable poster so repricing cannot leave a stale cover.
+      const subtitle =
+        !dark && h > 1.5 * w && !/[¥￥]|\d\s*元|价签|售价|活动价|到手价/.test(d.design?.subtitle || "")
+          ? d.design?.subtitle
+          : undefined;
+      ctx.font = "600 " + Math.min(unit * (subtitle ? 0.112 : 0.087), header * 0.52) + "px sans-serif";
+      ctx.fillText(d.title, unit * 0.05, top * (subtitle ? 0.42 : 0.5), w - unit * 0.1);
+      if (subtitle) {
+        ctx.font = "500 " + unit * 0.045 + "px sans-serif";
+        ctx.fillText(subtitle, unit * 0.05, top * 0.68, w - unit * 0.1);
+      }
     }
+    ctx.font = "500 " + unit * 0.029 + "px sans-serif";
+    ctx.fillText(
+      "本地预演   /   " + (poster ? node.data.aspectRatio : node.data.label),
+      unit * 0.05,
+      h - footer / 2,
+      w - unit * 0.1,
+    );
+    return c.toDataURL("image/png");
   } else {
     ctx.fillStyle = sun;
     ctx.beginPath();
