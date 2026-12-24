@@ -35,7 +35,7 @@ export function DashboardModal() {
   const [tab, setTab] = useState<"credits" | "storage">("credits");
   const [notice, setNotice] = useState<string | null>(null);
   const [pending, setPending] = useState<{
-    name: string; raw: string; version: number; projects: number; assets: number;
+    name: string; raw: string; version: number; projects: number; assets: number; detached?: string[]; isolated?:string[];
   } | null>(null);
   const [busy, setBusy] = useState(false);
   const importRef = useRef<HTMLInputElement>(null);
@@ -61,13 +61,20 @@ export function DashboardModal() {
     products.filter((p) => p.deleted).length +
     assets.filter((a) => a.deleted).length;
 
-  const handleExportBackup = () => {
+  const handleExportBackup = async () => {
+    setBusy(true);
     try {
       const filename = `luminaflow-backup-${new Date().toISOString().slice(0, 10)}.json`;
-      downloadLocal(exportWorkspaceBackup(), filename, "application/json");
-      setNotice("已导出工作区备份，API 配置与密钥仅保留在本机。");
-    } catch {
-      setNotice("导出备份失败");
+      const raw = exportWorkspaceBackup();
+      const { detached,isolated } = await previewWorkspaceBackup(raw);
+      downloadLocal(raw, filename, "application/json");
+      if(isolated){setNotice("已保留原始备份，仅以下画布无法恢复："+isolated.join("、"));return}
+      setNotice(detached ? `已导出。恢复时将隔离 ${detached.length} 份失效计划，保留原画布与素材。` :
+        "备份已通过恢复预检，API 配置与密钥仅保留在本机。");
+    } catch (error) {
+      setNotice("备份未通过检查，请保留当前工作区。" + (error instanceof Error ? error.message : ""));
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -247,6 +254,11 @@ export function DashboardModal() {
                 <section aria-label="恢复前预览" className="space-y-3 rounded-xl border border-[var(--accent)] p-4 text-xs">
                   <h3 className="break-all text-sm font-medium">恢复前预览 · {pending.name}</h3>
                   <p>备份版本 v{pending.version} · {pending.projects} 个画布 · {pending.assets} 份素材（含回收站）</p>
+                  {pending.isolated&&<p role="alert" className="break-words text-[var(--warn)]">以下损坏画布将跳过，请保留原始备份。{pending.isolated.join("、")}</p>}
+                  {pending.detached && <p role="alert" className="break-words text-[var(--accent)]">
+                    {pending.detached.length} 份计划的节点或连线已改变，将保留为自由画布并隔离旧计划。
+                    {pending.detached.slice(0, 4).join("、")}{pending.detached.length > 4 ? "…" : ""}
+                  </p>}
                   <p className="leading-5 text-[var(--ink-2)]">
                     将替换整个工作区，包括当前 {projects.length} 个画布、{assets.length} 份素材、任务记录、技能和团队。
                     本机 API 配置及密钥会保留。建议先导出现有备份。
@@ -263,6 +275,7 @@ export function DashboardModal() {
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <button
                   onClick={handleExportBackup}
+                  disabled={busy}
                   className="flex items-center justify-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--panel-2)] px-4 py-3 text-xs font-medium text-[var(--ink-1)] hover:bg-[var(--panel-3)]"
                 >
                   <Download className="h-4 w-4 text-[var(--ink-3)]" strokeWidth={1.5} />

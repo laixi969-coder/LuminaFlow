@@ -1,4 +1,14 @@
-export const journeyStages = ["start", "view", "edit", "approve", "resume", "check", "download"] as const;
+export const journeyStages = [
+  "start",
+  "view",
+  "edit",
+  "approve",
+  "accept",
+  "reject",
+  "resume",
+  "check",
+  "download",
+] as const;
 export type JourneyStage = (typeof journeyStages)[number];
 
 export function validActivity(name: unknown, feature: unknown, team: unknown, project: unknown) {
@@ -12,6 +22,7 @@ export function validActivity(name: unknown, feature: unknown, team: unknown, pr
     !extra.length &&
     (mode === "live" || mode === "preview") &&
     journeyStages.some((key) => key === stage) &&
+    (mode === "live" || (stage !== "accept" && stage !== "reject")) &&
     /^[1-9]\d{0,15}$/.test(edition) &&
     /^(?:none|\d+-\d+)$/.test(brand) &&
     (session === undefined || (/^(resume|download)$/.test(stage) && /^[0-9a-f]{32}$/.test(session)))

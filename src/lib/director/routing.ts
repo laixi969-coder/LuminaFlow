@@ -1,4 +1,4 @@
-import { noFilm, filmIntent, planFilm, imageOrders, onlyText } from "./brief";
+import { noImages, noFilm, filmIntent, planFilm, imageOrders, onlyText } from "./brief";
 import { visualLayout } from "@/data/designReviewSkills";
 import { wantsLayoutReview } from "@/data/visualLayout";
 import { OFFICIAL_SKILLS } from "@/data/skills";
@@ -19,9 +19,10 @@ export const directorExamples = [
 ];
 export const isReviewOnly = (t: string) =>
   wantsLayoutReview(t) ||
-  /只(?:需|做|要|帮我)?(?:评审|审稿|检查|分析|点评|诊断)|不(?:用|要)?(?:改图|生图|出图)|^(?:请|帮我)?(?:评审|审稿|点评|检查|诊断)/.test(
-    t.trim(),
-  );
+  (!(onlyText(t) && !/评审|诊断|审稿|检查|分析|点评/.test(t)) &&
+    /只(?:需|做|要|帮我)?(?:评审|审稿|检查|分析|点评|诊断)|不(?:用|要)?(?:改图|生图|出图)|^(?:请|帮我)?(?:评审|审稿|点评|检查|诊断)/.test(
+      t.trim(),
+    ));
 const exact = (t: string) =>
   OFFICIAL_SKILLS.filter((s) => t.includes(s.name)).sort((a, b) => b.name.length - a.name.length);
 
@@ -30,6 +31,7 @@ export function allowed(t: string, id: string) {
   const flow = getWorkflow(skills.get(id)!);
   if (isReviewOnly(t) || onlyText(t))
     return !flow.deliverables.some((d) => d.nodeType === "image" || d.nodeType === "video");
+  if (noImages(t) && flow.deliverables.some((d) => d.nodeType === "image")) return false;
   if (noFilm(t) && flow.deliverables.some((d) => d.nodeType === "video")) return false;
   return true;
 }
@@ -39,7 +41,8 @@ export function routeSkills(t: string): string[] {
   if (isReviewOnly(t)) {
     for (const s of exact(t)) if (allowed(t, s.id)) ids.add(s.id);
     if (wantsLayoutReview(t)) ids.add(visualLayout.id);
-    if (/品牌/.test(t) && (!ids.has(visualLayout.id) || /品牌(?:巡检|视觉巡检|合规|一致性|规范检查)/.test(t))) ids.add("brand-check");
+    if (/品牌/.test(t) && (!ids.has(visualLayout.id) || /品牌(?:巡检|视觉巡检|合规|一致性|规范检查)/.test(t)))
+      ids.add("brand-check");
     if (/商品一致/.test(t)) ids.add("sku-check");
     if (!ids.size || (!ids.has(visualLayout.id) && /构图|海报/.test(t))) ids.add("critique-composition");
     return [...ids].slice(0, 5);
@@ -98,6 +101,7 @@ export function readSelection(value: unknown, request: string) {
     value.some((id) => typeof id !== "string" || !skills.has(id))
   )
     throw Error("规划结果缺少有效技能，或与需求冲突。请调整需求或使用本地规划。");
+  if (onlyText(request) && !isReviewOnly(request)) return routeSkills(request);
   if (wantsLayoutReview(request)) return routeSkills(request);
   if (isReviewOnly(request) || onlyText(request)) {
     if (value.some((id) => !allowed(request, id))) throw Error("规划结果与纯文字需求冲突");
@@ -152,7 +156,9 @@ export function readGuides(value: unknown, selection: string[], request: string)
   )
     throw Error("策划步骤必须来自官方技能目录，最多三项");
   return [...new Set<string>(value)].filter(
-    (id) => !selection.includes(id) && !["aesthetic-direction", "visual-prompt-studio", visualLayout.id].includes(id),
+    (id) =>
+      !selection.includes(id) &&
+      !["aesthetic-direction", "visual-prompt-studio", visualLayout.id].includes(id),
   );
 }
 

@@ -8,7 +8,7 @@ import type { CommerceReport } from "../../../../../../shared/commerce-types";
 type Report = {
   commerce: CommerceReport;
   weeklyDeliveries?: Row[];
-  journey?: {modes:Row[];real:Row;entry:Row};
+  journey?: {modes:Row[];real:Row;entry:Row;quality?:{started:number;reviewed:number;firstPassed:number;passed:number;medianMs:number|null;downloaded:number;missing:number;unattributed:number;costs:null|Array<{currency:string;amount:number;unit:number}>}};
   first: string;
   last: string;
   days: number;
@@ -705,6 +705,13 @@ export default function Operations() {
   else if (page === "作品交付" || page === "企业咨询")
     view = (
       <>
+        {page==="作品交付"&&data.journey?.quality&&((q)=>(
+          <Card title="正式作品人工验收">
+            <Table head={["期间新建","首稿通过 / 已评首稿","首次通过耗时中位数","通过后下载 / 已通过","每个通过项目实际成本"]}
+              rows={[[q.started,q.firstPassed+" / "+q.reviewed+" · "+ratio(q.firstPassed,q.reviewed),q.medianMs===null?"—":fmt(q.medianMs/1000)+" 秒",q.downloaded+" / "+q.passed+" · "+ratio(q.downloaded,q.passed),q.costs?.map(c=>c.currency+" "+money(c.unit)).join(" · ")||"未知"]]}/>
+            <p>仅统计本期新建的正式项目。按首次人工决定计算首稿通过率，下载仅计通过后同版客户包。实际成本含首次通过前的返修，按币种分列。本期缺价 {q.missing} 条，缺费用记录 {q.unattributed} 个项目。</p>
+          </Card>
+        ))(data.journey.quality)}
         {page === "作品交付" && data.journey && (
           <Card title="从创作到交付">
             <p>

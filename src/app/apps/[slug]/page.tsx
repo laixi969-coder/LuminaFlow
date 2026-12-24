@@ -468,6 +468,7 @@ function Workbench() {
   };
 
   async function generateKit(trial: boolean) {
+    if (!trial && !plan.approvedTrial) { setResultNote("请先试拍并采纳一张，锁定商品与光色");return; }
     const slots = trial ? [plan.trial] : plan.remaining;
     if (!app || running || !slots.length || !slots[0] || !refImage || (skuId && !product)) return;
     const controller = new AbortController();
@@ -485,6 +486,7 @@ function Workbench() {
       const instruction = [
         slot,
         slotDirections[slot],
+        plan.rejected.find(t=>t.kit?.slot===slot)?.kit?.reason && "此位返修："+plan.rejected.find(t=>t.kit?.slot===slot)?.kit?.reason,
         "保留第一张图中的商品身份、包装和标志。",
         useGuide && "第二张仅参考光色，不复制构图或文字。",
         kitBrief,
@@ -528,7 +530,7 @@ function Workbench() {
           outputText: notice,
           externalPoll: data.externalPoll,
           createdAt: new Date().toISOString(),
-          kit: { signature, slot, productId: product?.id, trial, accepted: !trial },
+          kit: { signature, slot, productId: product?.id, trial, accepted:false,decision:"review" },
         });
         deductCredits(4, "电商套图 · " + slot);
         completed++;
@@ -1075,8 +1077,8 @@ function Workbench() {
             {/* SPECIALIZED INSPECTOR 2: ECOMMERCE KIT */}
             {app.slug === "ecommerce-kit" && (
               <div className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--panel-2)] p-4 text-xs">
-                <KitPlan plan={plan} onSelect={setTrialSlot} busy={running} canReference={useGuide} />
-                {plan.saved.length > 0 && (
+                <KitPlan original={refImage||undefined} plan={plan} onSelect={setTrialSlot} busy={running} canReference={useGuide} />
+                {plan.saved.length > 0 && plan.saved.length===ecommerceSlotLabels.length && (
                   <button
                     className="studio-secondary w-full justify-center"
                     onClick={() => {
@@ -1093,14 +1095,14 @@ function Workbench() {
                             outputUrl: task.outputUrl,
                             outputMediaType: "image",
                             generationTaskId: task.id,
-                            approved: task.kit!.trial,
+                            approved: true,
                           },
                         })),
                       );
                       router.push("/canvas/" + project.id + "#works");
                     }}
                   >
-                    将已完成的 {plan.saved.length} 张送入新画布
+                    将已采纳的 {plan.saved.length} 张送入新画布
                   </button>
                 )}
                 <div className="font-medium text-[var(--ink-1)]">
@@ -1794,7 +1796,7 @@ function Workbench() {
                 <span>{kit?"停后续":"停止"}</span>
               </button>
               <button
-                disabled={running || (kit&&(!refImage||!plan.remaining.length||!!(skuId&&!product))) || (needsPortraitConsent && !portraitAuthorized)}
+                disabled={running || (kit&&(!refImage||!plan.approvedTrial||!plan.remaining.length||!!(skuId&&!product))) || (needsPortraitConsent && !portraitAuthorized)}
                 onClick={handleGenerate}
                 className="lf-btn-primary flex min-h-10 flex-1 flex-wrap items-center justify-center gap-x-2 rounded-lg px-2 py-1 text-sm"
               >
@@ -1805,7 +1807,7 @@ function Workbench() {
                     : selectedRecipe
                       ? "打开同款流程"
                       : kit
-                        ? "制作 " + plan.remaining.length + " 张"
+                        ? !plan.approvedTrial?"请先采纳试拍":"制作 " + plan.remaining.length + " 张"
                         : "立即生成"}
                 </span>
                 {!selectedRecipe && <span className="text-xs tabular-nums">
@@ -2005,7 +2007,7 @@ function Workbench() {
                 </div>
               )}
               <p className="text-xs text-[var(--ink-2)]">
-                已完成 {plan.saved.length} 张 · 处理中 {plan.pending.length} 张 · 待制作{" "}
+                已采纳 {plan.saved.length} 张 · 待核对 {plan.review.length} 张 · 处理中 {plan.pending.length} 张 · 待制作{" "}
                 {plan.remaining.length} 张
               </p>
             </div>

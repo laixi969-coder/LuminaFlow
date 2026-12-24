@@ -1,5 +1,7 @@
 "use client";
 import {ProjectList} from "@/components/ProjectList";
+import { ImportProject, WorkflowDialog } from "@/components/ProjectTransfer";
+import type { TeamWorkflow } from "@/lib/teamWorkflow";
 
 import { BrandMemory } from "@/components/skills/BrandMemory";
 import React, { Suspense, useEffect, useRef, useState } from "react";
@@ -77,7 +79,6 @@ function WorkspaceContent() {
     createProject,
     restoreProject,
     permanentlyDeleteProject,
-    createProjectFromTemplate,
     addAsset,
     deleteAsset,
     restoreAsset,
@@ -109,6 +110,7 @@ function WorkspaceContent() {
   // Team Modals
   const [teamSwitcherOpen, setTeamSwitcherOpen] = useState(false);
   const [teamManageOpen, setTeamManageOpen] = useState(false);
+  const [workflow, setWorkflow] = useState<TeamWorkflow | null>(null);
   const [newTeamName, setNewTeamName] = useState("");
   const [newMemberName, setNewMemberName] = useState("");
 
@@ -310,9 +312,9 @@ function WorkspaceContent() {
             tag: parsed.tag || "导入工作流",
             edges: Array.isArray(parsed.edges) ? parsed.edges : [],
           });
-        }
+        } else throw Error("缺少工作流节点");
       } catch {
-        // Ignore invalid JSON
+        useStudioStore.getState().pushToast("工作流文件无效，请检查节点和连线。", "error");
       }
     };
     reader.readAsText(file);
@@ -574,7 +576,8 @@ function WorkspaceContent() {
         {/* TAB 2: 画布 */}
         {tab === "projects" && (
           <div className="space-y-4">
-            <div className="flex justify-end">
+            <div className="flex flex-wrap justify-end gap-2">
+              <ImportProject />
               <button
                 onClick={() => {
                   const p = createProject();
@@ -755,13 +758,10 @@ function WorkspaceContent() {
                     </div>
                   </div>
                   <button
-                    onClick={() => {
-                      const p = createProjectFromTemplate(wf);
-                      router.push(`/canvas/${p.id}`);
-                    }}
+                    onClick={() => setWorkflow(wf)}
                     className="mt-4 h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--panel-3)] text-xs font-medium text-[var(--ink-1)] transition-colors hover:bg-[var(--accent)] hover:text-[var(--on-accent)]"
                   >
-                    从此工作流创建画布
+                    复用方法 · 新建项目
                   </button>
                 </div>
               ))}
@@ -1087,6 +1087,7 @@ function WorkspaceContent() {
       </div>
 
       {/* Modal: Team Management */}
+      {workflow && <WorkflowDialog template={workflow} close={()=>setWorkflow(null)}/>}
       {teamManageOpen && activeTeam && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-[2px]">
           <div className="w-full max-w-md space-y-4 rounded-2xl border border-[var(--border-strong)] bg-[var(--bg)] p-6">

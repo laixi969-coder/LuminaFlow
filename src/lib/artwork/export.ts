@@ -1,4 +1,5 @@
 import { downloadLocal, saveBlob } from "@/lib/download";
+import { layerBounds, parseHexColor } from "./spaceMeasure";
 import {
   composite,
   newCanvas,
@@ -55,9 +56,9 @@ export async function exportArtwork(
             h:
               l.height * ph * k * Math.max(1, l.text.split("\n").length) * 1.25,
             margin: 0,
-            fontFace: "Arial",
+            fontFace: l.fontFamily?.split(",")[0].replace(/["']/g, "").trim() || "Arial",
             fontSize: l.height * ph * k * 72,
-            bold: true,
+            bold: (l.weight ?? 600) >= 600,
             color,
             breakLine: false,
             valign: "top",
@@ -196,57 +197,8 @@ export async function exportArtwork(
     }
     return;
   }
-  const result = composite(first.base, first.layers);
   if (format === "psd") {
-    const { writePsd } = await import("ag-psd");
-    const width = first.base.width,
-      height = first.base.height;
-    const groupLayers = (page: ArtPage) => {
-      const originalW = page.base.width,
-        originalH = page.base.height;
-      const k = Math.min(width / originalW, height / originalH);
-      const fit = (source: HTMLCanvasElement) => {
-        if (source.width === width && source.height === height) return source;
-        const c = newCanvas(width, height);
-        c.getContext("2d")!.drawImage(
-          source,
-          (width - originalW * k) / 2,
-          (height - originalH * k) / 2,
-          originalW * k,
-          originalH * k,
-        );
-        return c;
-      };
-      return [
-        { name: "底图", canvas: fit(page.base) },
-        ...page.layers.map((l) => {
-          const c = newCanvas(originalW, originalH);
-          paintLayer(
-            c.getContext("2d")!,
-            { ...l, hidden: false },
-            originalW,
-            originalH, page.base,
-          );
-          return { name: l.text || l.kind, canvas: fit(c), hidden: !!l.hidden };
-        }),
-      ];
-    };
-    const children =
-      pages.length === 1
-        ? groupLayers(first)
-        : pages.map((page, i) => ({
-            name: page.name,
-            hidden: i > 0,
-            children: groupLayers(page),
-          }));
-    const bytes = writePsd(
-      { width, height, canvas: result, children },
-      { trimImageData: true },
-    );
-    saveBlob(
-      new Blob([bytes], { type: "image/vnd.adobe.photoshop" }),
-      name + ".psd",
-    );
+    saveBlob(await artworkPsd(pages), name + ".psd");
   } else if (format === "svg")
     downloadLocal(
       toSvg(first.base, first.layers),
@@ -254,6 +206,7 @@ export async function exportArtwork(
       "image/svg+xml",
     );
   else {
+    const result = composite(first.base, first.layers);
     if (format === "jpeg") {
       const ctx = result.getContext("2d")!;
       ctx.globalCompositeOperation = "destination-over";
@@ -265,4 +218,85 @@ export async function exportArtwork(
       name + (format === "jpeg" ? ".jpg" : ".png"),
     );
   }
+}
+
+export async function artworkPsd(pages: ArtPage[]): Promise<Blob> {
+  const first = pages[0];
+  if (!first) throw Error("请选择至少一张图像");
+  const { writePsd } = await import("ag-psd");
+  const width = first.base.width,
+    height = first.base.height;
+  const groupLayers = (page: ArtPage) => {
+    const originalW = page.base.width,
+      originalH = page.base.height;
+    const k = Math.min(width / originalW, height / originalH);
+    const fit = (source: HTMLCanvasElement) => {
+      if (source.width === width && source.height === height) return source;
+      const c = newCanvas(width, height);
+      c.getContext("2d")!.drawImage(
+        source,
+        (width - originalW * k) / 2,
+        (height - originalH * k) / 2,
+        originalW * k,
+        originalH * k,
+      );
+      return c;
+    };
+    return [
+      { name: "底图", canvas: fit(page.base) },
+      ...page.layers.map((l) => {
+        // Rasterise local layer bounds. Full-size canvases for every line of a
+        // 4096px poster would retain 64 MiB per layer until PSD encoding.
+        const box = layerBounds(l);
+        const padding = l.kind === "text" ? l.height * originalH * 0.35 : 2;
+        const tight = l.kind !== "path" && originalW === width && originalH === height;
+        const x = tight ? Math.max(0, Math.floor(box.x * width - padding)) : 0;
+        const y = tight ? Math.max(0, Math.floor(box.y * height - padding)) : 0;
+        const right = tight ? Math.min(width, Math.ceil((box.x + box.width) * width + padding)) : originalW;
+        const bottom = tight ? Math.min(height, Math.ceil((box.y + box.height) * height + padding)) : originalH;
+        const c = newCanvas(right - x, bottom - y);
+        const ctx = c.getContext("2d")!;
+        ctx.translate(-x, -y);
+        paintLayer(
+          ctx,
+          { ...l, hidden: false },
+          originalW,
+          originalH, page.base,
+        );
+        const layer = { name: l.text || l.kind, canvas: tight ? c : fit(c), left: x, top: y, hidden: !!l.hidden };
+        if (l.kind !== "text" || !l.text.trim()) return layer;
+        const [r, g, b] = parseHexColor(l.color) ?? [0, 0, 0];
+        const fontSize = l.height * originalH * k;
+        const family = l.fontFamily?.split(",")[0].replace(/["']/g, "").trim();
+        const left = (width - originalW * k) / 2 + l.x * originalW * k;
+        const top = (height - originalH * k) / 2 + l.y * originalH * k;
+        return {
+          ...layer,
+          text: {
+            text: l.text,
+            transform: [1, 0, 0, 1, left, top + fontSize * 0.88],
+            style: {
+              font: { name: !family || family === "sans-serif" ? "ArialMT" : family },
+              fontSize, leading: fontSize * 1.2, autoLeading: false,
+              fauxBold: (l.weight ?? 600) >= 600,
+              fillColor: { r, g, b },
+            },
+          },
+        };
+      }),
+    ];
+  };
+  const children =
+    pages.length === 1
+      ? groupLayers(first)
+      : pages.map((page, i) => ({
+          name: page.name,
+          hidden: i > 0,
+          children: groupLayers(page),
+        }));
+  const bytes = writePsd(
+    { width, height, canvas: composite(first.base, first.layers), children },
+    { trimImageData: true },
+  );
+  return new Blob([bytes], { type: "image/vnd.adobe.photoshop" });
 }

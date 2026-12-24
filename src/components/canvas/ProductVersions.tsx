@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import type { Artwork } from "@/lib/artwork/layout";
-import { appendVersion, previewVersion, type ProductVersion } from "@/lib/artwork/productVersions";
+import { appendVersion, previewVersion, productFields, type ProductVersion } from "@/lib/artwork/productVersions";
 import { useStudioStore } from "@/store/useStudioStore";
 import { flushStudioStorage } from "@/store/studioStorage";
 
@@ -11,6 +11,7 @@ type Draft = {
   sku: string;
   title: string;
   source: string;
+  replacements: Record<string, string>;
   preview?: ProductVersion;
   error?: string;
   saved?: string;
@@ -18,7 +19,7 @@ type Draft = {
 };
 
 function emptyDraft(): Draft {
-  return { productId: "", sku: "", title: "", source: "", retries: 0 };
+  return { productId: "", sku: "", title: "", source: "", replacements: {}, retries: 0 };
 }
 
 export function ProductVersions({ projectId, template, ratio, close, showVersions }: {
@@ -26,7 +27,8 @@ export function ProductVersions({ projectId, template, ratio, close, showVersion
 }) {
   const products = useStudioStore(s => s.products).filter(p => !p.deleted);
   const labels = template.layers.filter(l => l.kind === "text" && !l.hidden);
-  const [layerId, setLayerId] = useState(labels[0]?.id || "");
+  const [layerId, setLayerId] = useState(labels.find(l => l.role === "title")?.id || labels[0]?.id || "");
+  const fields = productFields(template, layerId).filter(l => !l.hidden);
   const [rows, setRows] = useState(() => Array.from({ length: 3 }, emptyDraft));
   const [busy, setBusy] = useState(false);
   const [started] = useState(() => Date.now());
@@ -39,7 +41,7 @@ export function ProductVersions({ projectId, template, ratio, close, showVersion
   }
   function edit(i: number, data: Partial<Draft>) {
     const row = rows[i];
-    patch(i, { ...data, error: undefined, preview: undefined,
+    patch(i, { ...(("productId" in data || "sku" in data) && { replacements: {} }), ...data, error: undefined, preview: undefined,
       retries: row.retries + Number(Boolean(row.preview || row.error)) });
   }
   async function upload(i: number, file: File) {
@@ -71,9 +73,11 @@ export function ProductVersions({ projectId, template, ratio, close, showVersion
           if (rows.some((other, j) => i !== j && r.sku.trim() && other.sku.trim() === r.sku.trim()))
             throw new Error("本批 SKU 重复，请核对");
           if (mode === "preview") {
-            const preview = await previewVersion(template, layerId, ratio, r.sku, r.title, r.source);
+            const preview = await previewVersion(template, layerId, ratio, r.sku, r.title, r.source, r.replacements);
             patch(i, { preview, error: undefined });
           } else if (r.preview) {
+            const warnings = r.preview.layout.review?.warnings;
+            if (warnings?.length && !window.confirm([r.sku, ...warnings, "已看过风险，仍另存此款？"].join("\n"))) continue;
             const s = useStudioStore.getState();
             const p = s.projects.find(p => p.id === projectId && !p.deleted);
             if (!p) throw new Error("目标画布已移除");
@@ -111,12 +115,13 @@ export function ProductVersions({ projectId, template, ratio, close, showVersion
             <span className="shrink-0">替换文字层</span>
             <select className="studio-field" value={layerId} disabled={busy || saved > 0} onChange={e => {
               setLayerId(e.target.value);
-              setRows(rows.map(r => ({ ...r, preview: undefined })));
+              setRows(rows.map(r => ({ ...r, replacements: {}, preview: undefined })));
             }}>
               {labels.map((l,i) => <option key={l.id} value={l.id}>{i+1} · {l.text || "空文字层"}</option>)}
             </select>
           </label>
           {!labels.length && <p role="alert" className="text-sm text-[var(--accent)]">请先返回编辑台，添加一个可见的文字层作为标题。</p>}
+          {!!fields.length && <p className="text-xs text-[var(--ink-2)]">原价签与商品专属文字默认移除。填写下方对应字段后会沿用原位置。请另行核对底图内印制的文字。</p>}
         </header>
         <div className="grid flex-1 gap-3 overflow-auto p-4 md:grid-cols-3">
           {rows.map((r, i) => (
@@ -136,10 +141,19 @@ export function ProductVersions({ projectId, template, ratio, close, showVersion
                 onChange={e => edit(i, { sku: e.target.value })} />
               <input className="studio-field" placeholder="标题" aria-label={`款式 ${i+1} 标题`} value={r.title}
                 onChange={e => edit(i, { title: e.target.value })} />
+              {fields.map(l => (
+                <label key={l.id} className="block break-words">
+                  原文「{l.text}」
+                  <input className="studio-field" placeholder={l.role === "price" ? "本款价格，留空移除" : "本款文案，留空移除"}
+                    maxLength={120} value={r.replacements[l.id] || ""}
+                    onChange={e => edit(i, { replacements: { ...r.replacements, [l.id]: e.target.value } })} />
+                </label>
+              ))}
               <div className="flex h-40 items-center justify-center overflow-hidden rounded-lg bg-[var(--page)]">
                 {r.source ? <img className="h-full w-full object-contain" src={r.preview?.preview || r.source} alt={r.preview ? "版式预览" : "主体原图"} /> : "尚未选择主体图"}
               </div>
               {r.error && <p role="alert" className="text-[var(--down)]">{r.error}</p>}
+              {r.preview?.layout.review?.warnings.map(message => <p key={message} className="text-[var(--down)]">{message}</p>)}
               <div className="flex flex-wrap gap-2">
                 <label className="studio-secondary cursor-pointer">
                   {r.source ? "更换图片" : "补充图片"}

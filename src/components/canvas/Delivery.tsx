@@ -1,5 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { QualityPanel } from "./QualityPanel";
+import { qualityCheck } from "@/lib/director/quality";
 import { Download, X } from "lucide-react";
 import type { CanvasProject } from "@/types/studio";
 import {
@@ -18,6 +20,7 @@ import { useDirectorSessions } from "@/store/directorSessions";
 type Props = { project: CanvasProject; onClose: () => void; choose: () => void };
 export function Delivery({ project: p, onClose, choose }: Props) {
   const state = productionState(p);
+  const check = state?.ready ? qualityCheck(p) : undefined;
   const [internal, setInternal] = useState(false);
   const [packing, setPacking] = useState(false);
   const [message, setMessage] = useState("");
@@ -118,21 +121,22 @@ export function Delivery({ project: p, onClose, choose }: Props) {
                 <span className="min-w-0 flex-1 break-words">
                   {stem}{" "}
                   <small className="text-[var(--ink-3)]">
-                    {step.expectedRatio} {n.data.duration}
+                    {step.expectedRatio} {step.width && step.width + "×" + step.height} {n.data.duration}
                   </small>
                 </span>
                 <span className="text-xs">{formats.join(" + ")}</span>
               </div>
             ))}
           </div>
+          {check && <QualityPanel key={check.stamp} p={p} check={check} busy={packing || busy} />}
           <p className="border-t border-[var(--border)] py-3 text-xs text-[var(--ink-2)]">
             {internal
-              ? "另含制作计划.json、制作与验收记录.txt，含原始简报和内部制作说明，请仅供团队使用。"
+              ? "另含制作计划.json、制作与验收记录.txt，含原始简报、审稿意见和渠道复盘，请仅供团队使用。"
               : "仅包含约定成品。制作计划、内部提示词和验收记录留在团队档案。"}
           </p>
           <p className="mb-4 break-all rounded-lg bg-[var(--panel-2)] p-3">{packageName(p, internal)}</p>
           <button
-            disabled={packing || busy}
+            disabled={packing || busy || (!internal && state.plan.mode === "live" && !check?.approved)}
             onClick={pack}
             className="lf-btn-primary flex min-h-11 w-full items-center justify-center gap-2 rounded-lg"
           >
@@ -143,7 +147,9 @@ export function Delivery({ project: p, onClose, choose }: Props) {
                 ? "下载团队档案 ZIP"
                 : state.plan.mode === "preview"
                   ? "下载预演成品 ZIP"
-                  : "下载客户成品 ZIP"}
+                  : check?.approved
+                    ? "下载客户成品 ZIP"
+                    : "验收通过后可下载客户成品 ZIP"}
           </button>
           <p role="status" className="mt-2 break-words text-xs">
             {message}

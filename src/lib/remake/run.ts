@@ -1,4 +1,4 @@
-import { operationHeaders, workspaceHeaders } from "@/lib/operations/activity";
+import { operationHeaders } from "@/lib/operations/activity";
 import { pollGenerationTask } from "@/lib/api/pollGenerationTask";
 import { useStudioStore } from "@/store/useStudioStore";
 import type {
@@ -7,7 +7,7 @@ import type {
   GenerationTask,
   StudioNode,
 } from "@/types/studio";
-import { assemble, asDataUrl } from "./proof";
+import { composeTimeline, requireTracks, timelineInputs } from "./timeline";
 import { remakeInputs } from "./recipe";
 import { loadImage, newCanvas } from "@/lib/artwork/layout";
 
@@ -61,7 +61,7 @@ async function runStep(
   force: boolean,
 ) {
   const store = state();
-  const { parents, prompt, shots, reference, styleReference } = remakeInputs(
+  const { parents, prompt, reference, styleReference } = remakeInputs(
     node,
     project.nodes,
     project.edges,
@@ -94,6 +94,8 @@ async function runStep(
     quality,
     node.data.model,
     node.data.remakeNarration,
+    node.data.timeline,
+    parents.filter(n => n.data.nodeType === "audio").map(n => n.data.timeline),
     parents
       .filter((n) => n.data.nodeType === "video")
       .map((n) => n.data.duration),
@@ -148,28 +150,7 @@ async function runStep(
     if (pending?.status === "succeeded" && pending.outputUrl)
       url = pending.outputUrl;
     if (compose) {
-      if (inputs.length === 0) throw new Error("合片节点缺少上游视频");
-      const voices = node.data.remakeNarration
-        ? shots.map((s) => s.voiceover)
-        : [];
-      url = await asDataUrl(
-        await assemble(
-          inputs,
-          parents
-            .filter((n) => n.data.nodeType === "video")
-            .map((n) =>
-              parseInt(
-                shots[n.data.remakeShot ?? -1]?.duration ||
-                  n.data.duration ||
-                  "5",
-              ),
-            ),
-          aspectRatio,
-          false,
-          voices,
-          workspaceHeaders(project.teamId ?? store.activeTeamId, project.id),
-        ),
-      );
+      url = (await composeTimeline(project, node.id)).outputUrl;
       providerLabel = "本地 FFmpeg";
     } else if (!poll) {
       let ref = reference;
@@ -291,6 +272,12 @@ export async function runRemake(projectId: string, only?: string) {
     const pending = plan.nodes.filter(
       (n) => executable(n) && (!only || n.id === only),
     );
+    // Validate template-wide audio requirements before any paid media submission.
+    for (const n of pending.filter(n => n.data.nodeType === "video-compose")) {
+      const { tracks, conflicts } = timelineInputs(plan, n.id);
+      if (conflicts.length) throw Error("同类轨道重复，请保留一条" + conflicts.join("、"));
+      requireTracks(tracks,n.data.remakeNarration);
+    }
     while (pending.length) {
       const i = pending.findIndex(
         (n) =>

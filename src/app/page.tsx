@@ -1,5 +1,9 @@
 "use client";
 
+import { ConceptProofs } from "@/components/ConceptProofs";
+import {compareIdeas,onlyText} from "@/lib/director/brief";
+import type {CopyFacts} from "@/lib/director/commerce";
+import {cost as plannedCost, type DirectorPlan} from "@/lib/director/plan";
 import { ProductionExamples } from "@/components/ProductionExamples";
 import { ProjectList } from "@/components/ProjectList";
 import { productionName, projectTitle } from "@/lib/director/delivery";
@@ -93,6 +97,8 @@ export default function HomePage() {
   const [more,setMore]=useState(false);
   const livePlan=planMode!=="preview";
   const [autoBudget,setAutoBudget] = useState(0);
+  const [choice,choose]=useState<DirectorPlan["choice"]>();
+  const [facts,setFacts]=useState<CopyFacts>({audience:"",verified:"",pending:"",forbidden:""});
   const [memoryId,setMemoryId] = useState("");
   const [skipBrandMemory,setSkipBrandMemory] = useState(false);
   React.useEffect(()=>{ setSkipBrandMemory(false); setMemoryId(""); },[activeTeamId,activeBrandKitId]);
@@ -184,6 +190,8 @@ export default function HomePage() {
     setHeroTab(t=>t==="director"?"generate":t);
   }, [selectedSkill]);
   const activeBrandKit = brandKits.find((b) => b.id === activeBrandKitId) || null;
+  const comparing=compareIdeas(prompt)&&!onlyText(prompt)&&!isReviewOnly(prompt);
+  React.useEffect(()=>{choose(undefined);setFacts({audience:"",verified:"",pending:"",forbidden:""})},[activeTeamId,activeBrandKitId,productInfo?.id]);
   const newPrice=directing&&revisedPrice(prompt);
   const routed=useMemo(()=>directing&&prompt.trim()?routeSkills(prompt):[],[directing,prompt]);
   const spec=useMemo(()=>{
@@ -191,11 +199,17 @@ export default function HomePage() {
     try{return {summary:planSummary(prompt,routed,livePlan,planMode==="auto"?autoBudget:undefined)}}catch(e){return {error:e instanceof Error?e.message:"请核对制作要求"}}
   },[prompt,routed,directing,newPrice,livePlan,planMode,autoBudget]);
   const brandMemory=memoryFor(directorMemories,activeTeamId,activeBrandKit?.id);
+  const applies=!!brandMemory&&(!brandMemory.channel||prompt.includes(brandMemory.channel));
   const scopedProjects=projects.filter(p=>(p.teamId??"team-personal")===activeTeamId&&(!activeBrandKit||p.brandKitId===activeBrandKit.id));
   const memories=scopedProjects.filter(p=>!p.deleted && (newPrice
     ? p.director?.steps.some(s=>s.action==="layout"&&p.nodes.some(n=>n.id===s.id&&n.data.status==="done"))
     : chosenDirection(p)));
   const memory=memories.find(p=>p.id===memoryId);
+  const changes=useMemo(()=>{
+    if(!newPrice)return;
+    try{return {director:pricePlan(prompt.trim(),scopedProjects,memory?.id??"",productInfo?.sku).director}}
+    catch(e){return {error:(e as Error).message}}
+  },[newPrice,prompt,projects,memory,productInfo,activeTeamId,activeBrandKit]);
   const activeProducts = products.filter((p) => !p.deleted);
   const activeAssets = assets.filter((a) => !a.deleted);
   const recentWork=projects.filter(p=>!p.deleted&&p.id!=="proj-starter"&&(p.teamId??"team-personal")===activeTeamId);
@@ -280,7 +294,7 @@ export default function HomePage() {
     try {
       if(directing){
         if(newPrice){
-          const {nodes,edges,director,brandKitId}=pricePlan(prompt.trim(),scopedProjects,memory?.id??"");
+          const {nodes,edges,director,brandKitId}=pricePlan(prompt.trim(),scopedProjects,memory?.id??"",productInfo?.sku);
           const p=createProject(productionName(director),nodes,edges,director,brandKitId);
           void startDirector(p.id);
           router.push("/canvas/"+p.id);
@@ -288,10 +302,11 @@ export default function HomePage() {
         }
         if(prompt.trim().length>2000)throw Error("请将项目需求控制在 2000 字以内");
         if(spec.error)throw Error(spec.error);
+        if(livePlan && routed.length)makePlan({request:prompt.trim(),references:images,selection:routed,mode:"live",strategy:"auto",brand:activeBrandKit});
         let selection=routed, shotCount:number|undefined, guides:string[]|undefined;
         if(livePlan){
           const notice = planMode==="live" ? "本次只调用对话模型制定计划，产生的文字费用由供应商结算。确认计划后才开始制作。" :
-            autoBudget===0 ? "媒体上限为 0。仍会调用规划和文字模型，可能产生费用。遇到媒体生成将暂停。" :
+            onlyText(prompt)?"仅调用规划和文字模型，可能产生费用。":autoBudget===0 ? "媒体上限为 0。仍会调用规划和文字模型，可能产生费用。遇到媒体生成将暂停。" :
             "媒体上限 "+autoBudget+" 积分。将直接开始制作，可能自动返修。文字和视觉评审另计，积分不等同于账单。";
           if(!window.confirm([spec.summary,notice,"确认调用已配置的模型？"].filter(Boolean).join("\n")))return;
           const res=await fetch("/api/agent",{
@@ -312,10 +327,18 @@ export default function HomePage() {
           throw Error("团队、品牌或记忆已变更，请重新提交需求");
         const {nodes,edges,director}=makePlan({
           request:prompt.trim(),references:images,selection,shotCount,guides,budget:planMode==="auto"?autoBudget:undefined,brand:activeBrandKit,preference:designPreference,
+          productKey:productInfo?.sku,productName:productInfo?.name,
+          choice:comparing?choice:undefined,facts:Object.values(facts).some(v=>v.trim())?facts:undefined,
           product:productInfo&&[productInfo.name,productInfo.sku,productInfo.sellingPoints].join(" · "),
-          brandMemory:skipBrandMemory||memory?undefined:brandMemory?.text,
-          memory:memory&&chosenDirection(memory),mode:livePlan?"live":"preview",strategy:planMode==="live"?"confirm":"auto",
+          brandMemory:!applies||skipBrandMemory||memory?undefined:brandMemory?.text,
+          variant:memory?.director?.design?.variant??(applies&&!skipBrandMemory?brandMemory?.variant:undefined),
+          memory:memory&&[memory.director?.outcomes?.at(-1)?.lessons,chosenDirection(memory)].filter(Boolean).join("\n"),mode:livePlan?"live":"preview",strategy:planMode==="live"?"confirm":"auto",
         });
+        if(livePlan&&planMode==="auto"){
+          const expected=makePlan({request:prompt.trim(),references:images,selection:routed,budget:autoBudget,mode:"live",strategy:"auto"});
+          const summary=(d:DirectorPlan)=>JSON.stringify([plannedCost(d.steps),d.cut,d.manifest?.map(({id,...spec})=>spec)]);
+          if(summary(expected.director)!==summary(director)&&!window.confirm(["规划调整了交付范围，请核对后开始",...(director.manifest??[]).map(s=>[s.name,s.ratio,s.width&&s.width+"×"+s.height,s.formats?.join("+"),s.seconds&&s.seconds+"秒"].filter(Boolean).join(" ")),"预计 "+plannedCost(director.steps)+" 媒体积分，上限 "+autoBudget].join("\n")))return;
+        }
         const p=createProject(productionName(director),nodes,edges,director);
         if(planMode==="auto"||planMode==="preview")void startDirector(p.id);
         for(const id of new Set(director.steps.map(s=>s.skill)))incrementSkillUsage(id);
@@ -812,17 +835,28 @@ export default function HomePage() {
                     {more ? "收起示例" : "更多示例"}
                   </button>
                 </div>
+                {changes&&<p className="text-xs text-[var(--accent)]">{changes.error||[changes.director?.title,"¥"+newPrice,...(changes.director?.manifest??[]).map(s=>s.name+" "+(s.ratio??"")),"仅更新以上海报，沿用底图"].join(" · ")}</p>}
+                {!newPrice&&<details className="text-xs leading-relaxed text-[var(--ink-2)]">
+                  <summary className="cursor-pointer">受众、商品证据与禁用说法{Object.values(facts).some(Boolean)?" · 已填写":""}</summary>
+                  <div className="mt-2 grid gap-2 sm:grid-cols-2">{(["audience","verified","pending","forbidden"] as const).map((k,i)=><label key={k}>
+                    {["受众、渠道与购买顾虑","已核实的卖点，每行按「卖点｜来源」填写","待核实，逐条填写关键词","禁止使用的词句，每行一条"][i]}
+                    <textarea rows={2} className="studio-field" maxLength={500} value={facts[k]} placeholder={["通勤时担心包里漏水","一键锁扣｜产品说明书第 2 页","倒放 24 小时不漏","全网第一"][i]} onChange={e=>setFacts({...facts,[k]:e.target.value})}/>
+                  </label>)}</div>
+                </details>}
+                {!newPrice&&activeBrandKit&&<p className="text-xs text-[var(--ink-2)]">沿用 {activeBrandKit.name} · {activeBrandKit.updatedAt?.slice(0,10)} · {[activeBrandKit.fontFamily,activeBrandKit.logoImage?"标志原件":activeBrandKit.logoText||"无标志",activeBrandKit.fixedModelImage&&(images.some(i=>i.role==="角色")?"改用本次角色":"固定模特")].filter(Boolean).join(" · ")}。请确认本次渠道授权、商品与价格。</p>}
+                {!newPrice&&memory&&<p className="text-xs">沿用 V{memory.director?.edition??1} 视觉方向 · 本次商品、优惠与素材需重新指定。{memory.director?.outcomes?.at(-1)?.lessons}</p>}
+                {!newPrice&&comparing&&<ConceptProofs request={prompt} brand={activeBrandKit} url={images.find(i=>!i.role||i.role==="商品外观")?.url} choice={choice} onChoose={choose}/>}
                 {!newPrice && brandMemory && !memory && (
                   <div className="flex items-start gap-3 text-xs leading-relaxed text-[var(--ink-2)]">
                     <label className="flex min-w-0 flex-1 items-start gap-2">
                       <input
                         type="checkbox"
                         className="mt-1"
-                        checked={!skipBrandMemory}
-                        disabled={submitting}
+                        disabled={!applies||submitting}
+                        checked={applies&&!skipBrandMemory}
                         onChange={(e) => setSkipBrandMemory(!e.target.checked)}
                       />
-                      <span className="break-words">沿用品牌记忆 · {brandMemory.text}</span>
+                      <span className="break-words">{applies?"沿用品牌记忆":"未沿用，渠道不匹配"} · {brandMemory.channel||"通用"} · {scopedProjects.find(p=>p.id===brandMemory.projectId)?.name||"原项目"} V{brandMemory.edition??1} · {brandMemory.text}</span>
                     </label>
                     <button
                       disabled={submitting}
@@ -856,7 +890,7 @@ export default function HomePage() {
                     ? "仅本地排样，不调用模型。"
                     : planMode === "auto"
                       ? autoBudget === 0
-                        ? "媒体上限为 0，媒体提交前暂停。规划与文字模型仍可能计费。"
+                        ? onlyText(prompt)?"仅调用规划与文字模型，费用由供应商结算。":"媒体上限为 0，媒体提交前暂停。规划与文字模型仍可能计费。"
                         : "按媒体上限自动制作。文字与视觉评审另计，实际费用由供应商结算。"
                       : livePlan
                         ? "创建计划会调用一次对话模型，进入画布后再确认制作。"
@@ -1140,7 +1174,7 @@ export default function HomePage() {
                         ? "另存改价稿"
                         : planMode === "auto"
                           ? autoBudget === 0
-                            ? "仅做文字规划 · 可能计费"
+                            ? onlyText(prompt)?"生成文字稿 · 可能计费":"仅做文字规划 · 可能计费"
                             : "开始自动制作"
                           : livePlan
                             ? "AI 规划"

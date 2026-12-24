@@ -2,6 +2,9 @@
 
 import React, { useRef } from "react";
 import Link from "next/link";
+import { useParams } from "next/navigation";
+import { useStudioStore } from "@/store/useStudioStore";
+import { FilmTimeline } from "./FilmTimeline";
 import { TypeProof } from "./TypeProof";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import {
@@ -38,7 +41,7 @@ export const NODE_META: Record<
   text: { label: "文字", desc: "剧本、广告词、品牌文案", dot: "#b4bac8", icon: FileText },
   image: { label: "图片", desc: "主图、海报、商业静帧", dot: "#e5a03b", icon: ImageIcon },
   video: { label: "视频", desc: "可灵 / 即梦 / Fal 动态镜头", dot: "#2fd3c5", icon: Film },
-  audio: { label: "音频", desc: "口播配音与配乐", dot: "#b4bac8", icon: Mic },
+  audio: { label: "音频", desc: "上传旁白、配乐或环境声", dot: "#b4bac8", icon: Mic },
   script: { label: "脚本", desc: "结构化分镜表", dot: "#b4bac8", icon: ScrollText },
   "video-compose": { label: "影片合成", desc: "多轨合成与成片导出", dot: "#35c48b", icon: Scissors },
   "image-editor": { label: "图片编辑台", desc: "局部重绘与图层合成", dot: "#e5a03b", icon: Layers },
@@ -60,7 +63,14 @@ interface StudioNodeCardProps extends NodeProps<StudioNode> {
   };
 }
 
-export function StudioNodeCard({ data, selected }: StudioNodeCardProps) {
+function TimelineNode({ id }: { id:string }) {
+  const { id:projectId } = useParams<{ id:string }>();
+  const project = useStudioStore(state => state.projects.find(p => p.id === projectId && !p.deleted));
+  if (!project?.nodes.some(n => n.id === id)) return null;
+  return <FilmTimeline project={project} nodeId={id}/>;
+}
+
+export function StudioNodeCard({ id, data, selected }: StudioNodeCardProps) {
   const fileRef = useRef<HTMLInputElement>(null);
   const meta = NODE_META[data.nodeType] || NODE_META.text;
   const Icon = meta.icon;
@@ -194,31 +204,12 @@ export function StudioNodeCard({ data, selected }: StudioNodeCardProps) {
           </div>
         )}
 
+        {(data.nodeType === "audio" || data.nodeType === "video-compose") && <TimelineNode id={id} />}
+
         {(data.nodeType === "text" ||
           (data.nodeType === "script" && typeof data.content === "string") ||
-          data.nodeType === "audio" ||
-          data.nodeType === "video-compose") && (
+          (data.nodeType === "audio" && data.content)) && (
           <div className="space-y-2">
-            {data.nodeType === "audio" && (
-              <div className="grid grid-cols-3 gap-1.5">
-                <input
-                  value={data.voiceTone || ""}
-                  onChange={(e) => data.onUpdate?.({ voiceTone: e.target.value })}
-                  placeholder="音色描述"
-                  className="col-span-2 h-8 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs text-[var(--ink-1)] outline-none focus:border-[var(--accent)]"
-                />
-                <select
-                  value={data.voiceSpeed || "1.0x"}
-                  onChange={(e) => data.onUpdate?.({ voiceSpeed: e.target.value })}
-                  className="h-8 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-1.5 font-mono text-xs text-[var(--ink-2)] outline-none"
-                >
-                  <option value="0.85x">0.85x</option>
-                  <option value="1.0x">1.0x</option>
-                  <option value="1.15x">1.15x</option>
-                  <option value="1.3x">1.3x</option>
-                </select>
-              </div>
-            )}
             <textarea
               rows={4}
               aria-label="节点内容"
@@ -413,7 +404,7 @@ export function StudioNodeCard({ data, selected }: StudioNodeCardProps) {
               >
                 <option value="1:1">1:1</option>
                 <option value="3:4">3:4</option>
-                {data.nodeType === "image" && <option value="4:3">4:3</option>}
+                <option value="4:3">4:3</option>
                 <option value="9:16">9:16</option>
                 <option value="16:9">16:9</option>
               </select>
@@ -423,8 +414,8 @@ export function StudioNodeCard({ data, selected }: StudioNodeCardProps) {
                   onChange={(e) => data.onUpdate?.({ duration: e.target.value })}
                   className="h-8 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 text-xs tabular-nums text-[var(--ink-2)] outline-none"
                 >
-                  <option value="5s">5s</option>
-                  <option value="10s">10s</option>
+                  {Array.from({length:10},(_,i) => <option key={i} value={i+1+"s"}>{i+1}s</option>)}
+                  {data.duration && parseInt(data.duration) > 10 && <option value={data.duration}>{data.duration}</option>}
                 </select>
               ) : (
                 <select

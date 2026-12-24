@@ -667,6 +667,16 @@ test("journey attribution separates modes, brands, first projects, versions and 
   await stage("preview.download.2.7-56." + a);
   const combined = report().journey.modes[0];
   assert.deepEqual([combined.checked, combined.downloaded, combined.afterResume], [1, 1, 1]);
+  assert.equal(await emit("preview.accept.1.none"),400);
+  await stage("live.reject.1.none");
+  now+=1000;
+  await stage("live.accept.2.none");
+  await stage("live.download.1.none."+a);
+  const q=report().journey.quality;
+  assert.deepEqual([q.reviewed,q.firstPassed,q.passed,q.downloaded,q.medianMs,q.costs],[1,0,1,0,10000,null]);
+  await stage("live.download.2.none."+a);
+  await stage("live.download.2.none."+a);
+  assert.equal(report().journey.quality.downloaded,1);
   now += 9 * dayMs;
   await stage("preview.start.1.none", "later");
   const later = report().journey.modes[0];

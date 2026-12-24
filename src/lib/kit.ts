@@ -17,12 +17,24 @@ export function kitPlan(slots: string[], tasks: GenerationTask[], signature: str
   const pending = related.filter((t) => t.status === "running" || t.status === "queued");
   const saved = related.filter((t) => t.outputUrl && t.status === "succeeded" && t.kit?.accepted);
 
-  const remaining = slots.filter((slot) => ![...pending, ...saved].some((t) => t.kit?.slot === slot));
+  const review = related.filter(
+    (t) => t.kit?.decision === "review" && !t.kit.accepted && t.status === "succeeded" && t.outputUrl,
+  );
+  const rejected = related.filter((t) => t.kit?.decision === "rejected");
+  const remaining = slots.filter(
+    (slot) => ![...pending, ...saved, ...review].some((t) => t.kit?.slot === slot),
+  );
   const selected = remaining.includes(trial) ? trial : remaining[0];
   const first = related.find(
     (t) =>
-      t.kit?.trial && t.kit.slot === selected && !t.kit.accepted && t.status === "succeeded" && t.outputUrl,
+      t.kit?.trial &&
+      t.kit.decision !== "rejected" &&
+      t.kit.slot === selected &&
+      !t.kit.accepted &&
+      t.status === "succeeded" &&
+      t.outputUrl,
   );
   saved.sort((a, b) => slots.indexOf(a.kit!.slot) - slots.indexOf(b.kit!.slot));
-  return { remaining, pending, saved, first, trial: selected };
+  const approvedTrial = saved.find((t) => t.kit?.trial);
+  return { remaining, pending, saved, rejected, review, approvedTrial, first, trial: selected };
 }

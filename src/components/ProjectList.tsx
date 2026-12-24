@@ -62,7 +62,7 @@ export function ProjectList({ items, compact = false }: { items: CanvasProject[]
                   next.data.label
                 : p.director
                   ? "检查制作计划"
-                  : "自由画布";
+                  : "detachedPlan" in p ? "旧计划已隔离 · 自由画布" : "自由画布";
           const detail = plan
             ? [
                 editionLabel(plan),

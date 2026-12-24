@@ -392,7 +392,7 @@ test("invalid script stops before any paid media and subtitle timings follow var
   assert.match(subtitles(lines, cut), /00:00:10,000 --> 00:00:14,000\n收尾/);
 });
 
-test("the assembler writes two cuts, caption pixels and a non-silent backing track", async (t) => {
+test("the assembler requires uploaded music and writes two silent cuts with caption pixels", async (t) => {
   const { spawnSync, execFileSync } = require("node:child_process");
   if (["ffmpeg", "ffprobe"].some((tool) => spawnSync(tool, ["-version"]).error?.code === "ENOENT"))
     return t.skip("FFmpeg and ffprobe are required for the media test");
@@ -428,6 +428,12 @@ test("the assembler writes two cuts, caption pixels and a non-silent backing tra
     form.append("seconds", "1");
   }
   const origin = "http://localhost:3000";
+  const missing = await POST(
+    new Request(origin + "/api/remake/assemble", { method: "POST", headers: { origin }, body: form }),
+  );
+  assert.equal(missing.status, 422);
+  assert.match((await missing.json()).error, /上传并启用配乐/);
+  form.delete("music");
   const res = await POST(
     new Request(origin + "/api/remake/assemble", { method: "POST", headers: { origin }, body: form }),
   );
@@ -474,7 +480,7 @@ test("the assembler writes two cuts, caption pixels and a non-silent backing tra
   assert.ok(pixel("0.5", 300)[0] > 200);
   assert.ok(pixel("1.5", 300)[2] > 200);
   assert.ok(pixel("1.5", 750).every((n) => n > 200));
-  assert.ok(ffmpeg(["-i", "pipe:0", "-vn", "-f", "s16le"], input).some((n) => n !== 0));
+  assert.equal(streams.some(s => s.codec_type === "audio"), false);
 });
 
 function finished(p) {

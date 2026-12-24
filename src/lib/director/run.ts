@@ -1,3 +1,5 @@
+import { isReviewOnly } from "./routing";
+import { skuFindings } from "./quality";
 import { dependentIds, invalidate, revise, applyRevision } from "./revision";
 import type { CanvasProject, StudioNode, StudioNodeData } from "@/types/studio";
 import { useStudioStore as store } from "@/store/useStudioStore";
@@ -14,7 +16,7 @@ import { layoutMeasurements } from "@/lib/skills/designMeasurements";
 import { reviewImages } from "@/lib/skills/referenceStyle";
 import { loadImage } from "@/lib/artwork/layout";
 import { ShortClipError } from "@/lib/remake/proof";
-import { assembleCut, shots, modelJSON } from "./film";
+import { assembleCut, shots, modelJSON, requireCutAudio } from "./film";
 import { composePoster, sample, fitRatio, filmEvidence } from "./files";
 import {
   completed,
@@ -75,11 +77,14 @@ export function readReview(raw: string) {
     (value.shot !== undefined && (!Number.isInteger(value.shot) || value.shot < 1 || value.shot > 12))
   )
     throw Error("未取得明确的验收结论，请重试评审");
+  const weak =
+    value.decision === "pass" &&
+    /^(可以|通过|合格|没问题|没有问题|好的|ok)[。！!]*$/i.test(value.reason.trim());
   return {
-    decision: value.decision as "pass" | "repair" | "manual" | "replan",
+    decision: (weak ? "manual" : value.decision) as "pass" | "repair" | "manual" | "replan",
     scope: value.scope as RevisionScope | undefined,
     seconds: value.seconds as number[] | undefined,
-    reason: value.reason.trim().slice(0, 1200) as string,
+    reason: (weak ? "缺少具体依据，请人工核实。" : value.reason.trim().slice(0, 1200)) as string,
     fix: value.fix as "image" | "title-first" | "price-first" | "clip" | undefined,
     shot: value.shot as number | undefined,
   };
@@ -87,7 +92,13 @@ export function readReview(raw: string) {
 // The reviewer describes a defect. Only the verified graph can select an executable target.
 export function planRepair(p: CanvasProject, check: DirectorStep, verdict: ReturnType<typeof readReview>) {
   const d = verifyPlan(p);
-  if (d.manualRevision || check.action !== "check" || verdict.decision !== "repair" || d.mode !== "live" || d.strategy === "step")
+  if (
+    d.manualRevision ||
+    check.action !== "check" ||
+    verdict.decision !== "repair" ||
+    d.mode !== "live" ||
+    d.strategy === "step"
+  )
     return;
   const subject = d.steps.find((s) => s.id === check.inputs[0]);
   if (!subject) return;
@@ -107,7 +118,8 @@ export function planRepair(p: CanvasProject, check: DirectorStep, verdict: Retur
     const layers = node(p, subject.id).data.artwork?.layout.layers;
     if (
       !layers ||
-      layers.some((l) => l.kind === "text" && l.text.startsWith("¥") && l.x < 0.5) === (fix === "price-first")
+      layers.some((l) => l.kind === "text" && l.text.startsWith("¥") && (l.priority ?? l.x < 0.5)) ===
+        (fix === "price-first")
     )
       return;
     target = { ...subject, layoutPriority: fix };
@@ -140,7 +152,14 @@ async function textStep(p: CanvasProject, s: DirectorStep, inputs: StudioNode[],
   const d = p.director!,
     n = node(p, s.id);
   const images = inputImages(inputs);
-  if (s.action === "check" && images[0]) images[0].role = "待审稿";
+  if (s.action === "check" && images[0]) {
+    images[0].role = "待审稿";
+    if (s.skill === "sku-check") {
+      const original = images.findIndex((i) => i.role === "商品外观");
+      if (original < 1) throw Error("请先指定商品原图");
+      images.unshift(...images.splice(original, 1));
+    }
+  }
   if (d.mode === "preview") {
     if (s.purpose === "script")
       return JSON.stringify(
@@ -161,6 +180,39 @@ async function textStep(p: CanvasProject, s: DirectorStep, inputs: StudioNode[],
         reason: "本地读图成功 · " + im.naturalWidth + " × " + im.naturalHeight + "。未进行 AI 视觉评审。",
       });
     }
+    if (
+      s.deliver &&
+      (s.skill === "rednote-series" || (s.skill === "commerce-video-structure" && !isReviewOnly(d.request)))
+    ) {
+      const subject =
+        d.productName ||
+        d.title
+          .replace(/^(?:请|帮我|给|为|只|仅|写|做|一条|一篇|一个|关于)+/, "")
+          .split(/小红书|抖音|电商|发布文案|文案|短视频|脚本/)[0]
+          .trim() ||
+        "本次商品";
+      const details = d.facts?.verified
+        ?.split("\n")
+        .map((l) => l.split(/[｜|]/)[0])
+        .filter(Boolean);
+      const hook = /茶|乌龙/.test(subject)
+        ? "给自己留一杯茶的时间"
+        : /杯/.test(subject)
+          ? "每天带出门的杯子，你会先看哪一点？"
+          : /耳机/.test(subject)
+            ? "从出门到下班，耳机要陪你多久？"
+            : "选购前，先看看这件商品";
+      return [
+        "本地预演 · 未调用模型",
+        subject + "｜" + hook,
+        ...(details ?? []),
+        d.price && "¥" + d.price,
+        details?.length ? "下单前，记得核对所选款式和规格。" : "你最想了解哪一处细节？",
+        /小红书/.test(d.request) && "#" + subject,
+      ]
+        .filter(Boolean)
+        .join("\n");
+    }
     return [
       "预演 · " + n.data.label,
       brief,
@@ -173,7 +225,17 @@ async function textStep(p: CanvasProject, s: DirectorStep, inputs: StudioNode[],
   requireSupportedImages(images, 4);
   const film = s.purpose === "film";
   const cut = film && inputs[0].data.nodeType === "video-compose" ? d.cut : undefined;
-  const refs = film ? await filmEvidence(inputs[0].data, cut) : await reviewImages(images, true);
+  const product = p.nodes.find((n) => n.data.nodeType === "upload" && n.data.referenceRole === "商品外观");
+  const refs = film
+    ? await filmEvidence(inputs[0].data, cut, product?.data.outputUrl)
+    : await reviewImages(s.skill === "sku-check" && s.action === "check" ? images.slice(0, 2) : images, true);
+  if (s.skill === "sku-check" && s.action === "check" && images.length >= 2) {
+    const { detailPair } = await import("./quality");
+    const pair = await detailPair(images[0].url, images[1].url);
+    refs.referenceImages = [...refs.referenceImages.slice(0, 2), ...pair];
+    refs.evidence +=
+      "\n图 3、4 为图 1、2 的原始像素局部，从上到下为上部、中部和下部的中心区域。未覆盖和不可辨认的区域不可判定通过。";
+  }
   const script = cut
     ? shots(inputs[1].data.content!, cut)
         .map(
@@ -182,12 +244,12 @@ async function textStep(p: CanvasProject, s: DirectorStep, inputs: StudioNode[],
             (i + 1) +
             " 镜 · " +
             shot.visual.slice(0, 130) +
-            (cut.captions ? " · 字幕 " + shot.voice : ""),
+            (cut.captions ? " · 字幕 " + shot.caption : ""),
         )
         .join("\n")
     : undefined;
   const titleLock =
-    (inputs[0]?.data.artwork || s.skill === "cjk-typesetting") &&
+    (d.offer || inputs[0]?.data.artwork || s.skill === "cjk-typesetting") &&
     [
       "最终海报标题",
       d.title,
@@ -195,19 +257,21 @@ async function textStep(p: CanvasProject, s: DirectorStep, inputs: StudioNode[],
       d.price ? "¥" + d.price : "不显示",
       "若原需求有旧金额，以此为准。",
     ].join(" ");
-  const layout = ["visual-layout", "visual-prompt-studio", "layout-grid", "cjk-typesetting"].includes(s.skill);
+  const layout = ["visual-layout", "visual-prompt-studio", "layout-grid", "cjk-typesetting"].includes(
+    s.skill,
+  );
   const geometry = layout && layoutMeasurements(brief);
-  const upstream = inputs.filter(i => !script && i.id !== d.brief && i.data.nodeType === "text");
+  const upstream = inputs.filter((i) => !script && i.id !== d.brief && i.data.nodeType === "text");
   // Reserve space for each collaborator even when a long brief approaches the agent limit.
-  const perInput = layout && upstream.length > 1 ? Math.floor(1800 / upstream.length) : s.purpose === "copy" ? 2400 : 1100;
+  const perInput =
+    layout && upstream.length > 1 ? Math.floor(1800 / upstream.length) : s.purpose === "copy" ? 2400 : 1100;
   const prompt = [
     s.action === "write" ? n.data.content || s.instruction : s.instruction,
     s.purpose === "script" &&
-      '只返回 JSON 数组，每镜一项，格式为 [{"visual":"画面和运镜","voice":"旁白与字幕原文"}]，每镜口播不超过该镜秒数乘以 5 个字。',
+      '只返回 JSON 数组，每镜一项，格式为 [{"visual":"画面和运镜","voice":"旁白原文","caption":"屏幕短句，按要求可与口播不同"}]，每镜口播不超过该镜秒数乘以 5 个字。',
     s.purpose === "judge" &&
       '只返回 JSON 对象，格式为 {"winner":"A","reason":"逐一对比三案的依据"}，winner 限 A、B、C。',
-    film &&
-      "每行是一镜，每镜从左到右依次为 15%、50%、85% 时刻，每张图最多三行。按图片顺序逐行从第 1 镜开始编号。",
+    film && "按图例核对商品外观、切点连续性、动作和字幕可读性，证据不充分须人工复核。",
     script,
     s.action === "check" &&
       d.cut &&
@@ -218,9 +282,10 @@ async function textStep(p: CanvasProject, s: DirectorStep, inputs: StudioNode[],
     s.action === "check" &&
       inputs[0]?.data.artwork &&
       "当前稿有独立文字层。如果只需调整标题与价格的先后，请指定 fix 为 title-first 或 price-first。标题和金额必须保留。",
-    referenceInstructions(images),
+    !film &&
+      referenceInstructions(s.skill === "sku-check" && s.action === "check" ? images.slice(0, 2) : images),
     refs.evidence,
-    ...upstream.map(i => i.data.label + " · " + i.data.content?.slice(0, perInput)),
+    ...upstream.map((i) => i.data.label + " · " + i.data.content?.slice(0, perInput)),
   ]
     .filter(Boolean)
     .join("\n");
@@ -264,6 +329,7 @@ async function submitMedia(p: CanvasProject, s: DirectorStep, inputs: StudioNode
         s.expectedRatio +
         "。简报内其他交付物由独立步骤处理。",
     shot && shot.visual,
+    p.director!.offer?.hidden && "本次所有输出禁止写入价格或金额，包括背景、角标与字幕。",
     n.data.prompt,
     referenceInstructions(images),
     brief.slice(0, 2400),
@@ -365,8 +431,14 @@ export async function runDirector(id: string, signal: AbortSignal) {
       const channels = await post("env-status", {}, initial);
       const missing = [
         !channels.llm && "对话",
-        d.budget>0 && !channels.image && d.steps.some((s) => s.action === "image" && !completed(initial,s)) && "图片",
-        d.budget>0 && !channels.video && d.steps.some((s) => s.action === "video" && !completed(initial,s)) && "视频",
+        d.budget > 0 &&
+          !channels.image &&
+          d.steps.some((s) => s.action === "image" && !completed(initial, s)) &&
+          "图片",
+        d.budget > 0 &&
+          !channels.video &&
+          d.steps.some((s) => s.action === "video" && !completed(initial, s)) &&
+          "视频",
       ].filter(Boolean);
       if (missing.length) throw Error("请先在 API 配置中设置" + missing.join("、") + "通道");
     }
@@ -376,7 +448,7 @@ export async function runDirector(id: string, signal: AbortSignal) {
         plan = verifyPlan(p);
       if (plan.mode !== d.mode) throw Error("执行模式已改变，停止本次任务");
       const s = plan.steps.find((s) => !completed(p, s));
-      if (!s) return plan.mode === "preview" ? "预演完成，可下载样稿" : "已完成制作与检查，可打包交付";
+      if (!s) return plan.mode === "preview" ? "预演完成，可下载样稿" : "制作完成，请在交付清单中核对后签收";
       const n = node(p, s.id),
         v = n.data;
       const task = store.getState().tasks.find((t) => t.id === v.generationTaskId);
@@ -433,13 +505,26 @@ export async function runDirector(id: string, signal: AbortSignal) {
         .find((parent) => parent?.action === "image" && parent.expectedRatio);
       if (mismatch && plan.mode === "live") {
         const src = node(p, mismatch.id);
-        const fitted = await fitRatio(src.data.outputUrl!, mismatch.expectedRatio!);
+        const fitted = await fitRatio(
+          src.data.outputUrl!,
+          mismatch.expectedRatio!,
+          mismatch.width,
+          mismatch.height,
+        );
         if (fitted) {
           if (node(project(id), src.id)?.data.outputUrl !== src.data.outputUrl)
             throw Error("素材已变更，请继续制作");
           update(src.id, {
-            outputUrl: fitted,
-            outputNote: "已保留完整主体并扩边至 " + mismatch.expectedRatio,
+            outputUrl: fitted.url,
+            outputNote: [
+              src.data.outputNote,
+              fitted.padded && "已补边",
+              fitted.upscaled && "已放大",
+              mismatch.width ? mismatch.width + "×" + mismatch.height : mismatch.expectedRatio,
+              (fitted.padded || fitted.upscaled) && "请人工复核清晰度与边缘",
+            ]
+              .filter(Boolean)
+              .join(" · "),
           });
           continue;
         }
@@ -455,6 +540,7 @@ export async function runDirector(id: string, signal: AbortSignal) {
       }
       if (charge && plan.spent + charge > plan.budget)
         throw Error("本次生成将超出媒体积分上限，请调整预算后继续");
+      if (charge && plan.cut) requireCutAudio(p);
       if (charge)
         requireSupportedImages(
           inputImages(inputs),
@@ -502,7 +588,10 @@ export async function runDirector(id: string, signal: AbortSignal) {
           if (plan.mode === "preview")
             patch = {
               // A preview clip is the already framed still for that shot.
-              outputUrl: s.action==="video" && s.shot!==undefined ? inputs[0].data.outputUrl : await sample(plan, n, inputImages(inputs)[0]?.url),
+              outputUrl:
+                s.action === "video" && s.shot !== undefined
+                  ? inputs[0].data.outputUrl
+                  : await sample(plan, n, inputImages(inputs)[0]?.url),
               outputMediaType: "image",
               outputNote: "本地预演",
             };
@@ -529,6 +618,22 @@ export async function runDirector(id: string, signal: AbortSignal) {
           const raw = queued || (await textStep(p, s, inputs, brief));
           if (s.action === "check") {
             const verdict = readReview(raw);
+            if (plan.mode === "live" && s.skill === "sku-check" && verdict.decision === "pass") {
+              const evidence = skuFindings(modelJSON(raw).findings);
+              if (!evidence) {
+                verdict.decision = "manual";
+                verdict.reason = "商品外观、商标或规格的对照证据不全或冲突，请核对原图。" + verdict.reason;
+              } else verdict.reason = evidence + "\n" + verdict.reason;
+            }
+            if (
+              plan.mode === "live" &&
+              verdict.decision === "pass" &&
+              s.purpose !== "copy" &&
+              (verdict.reason.trim().length < 10 || /^(通过|可以|没问题|合格)[。！!]*$/.test(verdict.reason))
+            ) {
+              verdict.decision = "manual";
+              verdict.reason = "评审没有说明具体的画面证据，请对照原稿核实。";
+            }
             if (verdict.decision !== "pass") {
               const current = project(id);
               if (
@@ -598,12 +703,18 @@ export async function runDirector(id: string, signal: AbortSignal) {
             patch = { content: verdict.reason, directorRepair: undefined };
           } else if (s.purpose === "judge") {
             const verdict = modelJSON(raw);
-            const selected = inputs[["A", "B", "C"].indexOf(verdict?.winner)];
+            const selected = inputs[["A", "B", "C"].indexOf(plan.choice ?? verdict?.winner)];
             if (!selected || typeof verdict.reason !== "string" || !verdict.reason.trim())
               throw Error("比稿没有明确选项和依据，请重试");
+            const variant = ({ A: "product", B: "emotion", C: "brand" } as const)[
+              (plan.choice ?? verdict.winner) as "A" | "B" | "C"
+            ];
+            editPlan(id, { design: { ...plan.design, variant } });
             patch = {
               content: selected.data.label + " 入选\n" + selected.data.content,
-              outputNote: "评选依据 · " + verdict.reason.trim().slice(0, 1200),
+              outputNote:
+                (plan.choice ? "人工选择 " + plan.choice + " · " : "评选依据 · ") +
+                verdict.reason.trim().slice(0, 1200),
             };
           } else patch = { content: raw };
         }

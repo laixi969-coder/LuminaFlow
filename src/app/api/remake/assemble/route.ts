@@ -6,16 +6,34 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { fetchWithTimeout } from "@/lib/providers/mediaAdapters";
+import { filmDimensions } from "@/lib/remake/format";
+import { inspectEdit } from "./continuity";
 
 const execute = promisify(execFile);
 const limit = 64 * 1024 * 1024;
-const ratios: Record<string, [number, number]> = {
-  "9:16": [720, 1280],
-  "16:9": [1280, 720],
-  "3:4": [720, 960],
-  "1:1": [900, 900],
-  "4:3": [960, 720],
-};
+const local = ["-protocol_whitelist", "file,pipe"];
+const quiet = ["-v", "error", "-nostdin"];
+const inputArgs = (file: string, format: string) => [...local, "-f", format, "-i", file];
+
+function numberField(form: FormData, key: string, fallback: number, max: number) {
+  if (!form.has(key)) return fallback;
+  const value = Number(form.get(key));
+  if (!Number.isFinite(value) || value < 0 || value > max) throw Error("轨道参数超出范围");
+  return value;
+}
+
+function audioFormat(bytes: Buffer) {
+  const marker = bytes.toString("ascii", 0, 4);
+  if (marker === "RIFF") return "wav";
+  if (marker === "FORM") return "aiff";
+  if (marker === "fLaC") return "flac";
+  if (marker === "OggS") return "ogg";
+  if (bytes.toString("ascii", 4, 8) === "ftyp") return "mov";
+  if (marker.startsWith("ID3") || (bytes[0] === 255 && (bytes[1] & 224) === 224)) return "mp3";
+  throw Error("请使用 WAV、AIFF、MP3、M4A、FLAC 或 OGG 音频");
+}
+
+type Track = { input: string[]; gain: number; offset: number; trim: number; duration: number };
 
 async function handlePOST(req: Request) {
   let dir: string | undefined;
@@ -27,75 +45,104 @@ async function handlePOST(req: Request) {
     }).formData();
     const frames = form.get("kind") === "boards";
     const inputs = form.getAll("input");
-    const strictClips = !frames && form.get("verifyClips") === "yes";
-    const captions = form.getAll("caption"),
-      music = form.get("music") === "yes";
+    const captions = form.getAll("caption");
     const durations = form.getAll("seconds").map(Number);
-    const voice = form.getAll("voice").map(String);
+    const starts = form.getAll("start").map(Number);
     if (
       !inputs.length ||
       inputs.length > 12 ||
       (captions.length > 0 && captions.length !== inputs.length) ||
+      (starts.length > 0 && starts.length !== inputs.length) ||
+      starts.some((s) => !Number.isFinite(s) || s < 0 || s > 120) ||
       durations.length !== inputs.length ||
       durations.some((s) => !Number.isInteger(s) || s < 1 || s > 10)
     )
-      throw new Error("请提供每镜对应的素材和时长");
-    const size = ratios[String(form.get("ratio"))];
-    if (!Array.isArray(size)) throw new Error("不支持此画幅");
-    const [w, h] = size;
+      throw Error("请提供每镜对应的素材、入点和 1 至 10 整秒时长");
+    const total = durations.reduce((a, b) => a + b, 0);
+    const [w, h] = filmDimensions(
+      String(form.get("ratio")),
+      form.has("width") ? Number(form.get("width")) : undefined,
+      form.has("height") ? Number(form.get("height")) : undefined,
+    );
+    const sourceGain = numberField(form, "sourceGain", 1, 2);
+    const tracks: Track[] = [];
     dir = await mkdtemp(join(tmpdir(), "lumina-remake-"));
-    const parts: string[] = [];
     let bytes = 0;
+    for (const [role, label] of [
+      ["voice", "旁白"],
+      ["music", "配乐"],
+      ["ambience", "环境声"],
+    ]) {
+      const required =
+        role === "voice" ? form.get("narration") === "yes" || form.has("voice") : form.get(role) === "yes";
+      const input = form.get(role + "File");
+      const gain = numberField(form, role + "Gain", 1, 2);
+      const offset = numberField(form, role + "Offset", 0, total);
+      const trim = numberField(form, role + "Trim", 0, 120);
+      if (required && (!input || !gain)) throw Error("请上传并启用" + label + "音轨");
+      if (!input || !gain) continue;
+      if (typeof input === "string" || input.size < 8 || offset >= total)
+        throw Error(label + "音轨为空或起点超出成片");
+      const file = join(dir, role);
+      const buffer = Buffer.from(await input.arrayBuffer());
+      bytes += buffer.length;
+      const args = inputArgs(file, audioFormat(buffer));
+      await writeFile(file, buffer);
+      // Check the audible portion of each uploaded file separately, before mixing.
+      const { stderr } = await execute(
+        "ffmpeg",
+        [
+          "-nostdin",
+          ...args,
+          "-map",
+          "0:a:0",
+          "-af",
+          "atrim=start=" + trim + ":duration=" + (total - offset) + ",volume=" + gain + ",volumedetect",
+          "-f",
+          "null",
+          "-",
+        ],
+        { timeout: 15000 },
+      );
+      const peak = Number(stderr.match(/max_volume:\s*(-?[\d.]+) dB/)?.[1]);
+      if (!Number.isFinite(peak) || peak <= -80)
+        throw Error(label + "轨道所选区间静音或不可读取，请检查入点和音量");
+      tracks.push({ input: args, gain, offset, trim, duration: total - offset });
+    }
+
+    const parts: string[] = [];
+    let time = 0;
     for (const [i, input] of inputs.entries()) {
       let buffer: Buffer;
       if (typeof input === "string") {
-        if (frames || !input.startsWith("https://"))
-          throw new Error("视频需来自已生成的文件或 HTTPS 媒体地址");
-        const response = await fetchWithTimeout(input, {}, 30000, {
-          maxResponseBytes: limit - bytes,
-        });
-        if (!response.ok) throw new Error("未能读取生成的视频文件");
-        buffer = Buffer.from(await response.arrayBuffer());
+        if (frames || !input.startsWith("https://")) throw Error("视频需来自已生成的文件或 HTTPS 媒体地址");
+        const res = await fetchWithTimeout(input, {}, 30000, { maxResponseBytes: limit - bytes });
+        if (!res.ok) throw Error("未能读取生成的视频文件");
+        buffer = Buffer.from(await res.arrayBuffer());
       } else {
-        if (input.size + bytes > limit) throw new Error("素材超过 64 MB");
+        if (input.size + bytes > limit) throw Error("素材超过 64 MB");
         buffer = Buffer.from(await input.arrayBuffer());
       }
-      if (buffer.length < 8) throw new Error("素材文件为空或不完整");
+      if (buffer.length < 8) throw Error("素材文件为空或不完整");
       bytes += buffer.length;
-      const kind = frames
-        ? "png_pipe"
-        : buffer.readUInt32BE(0) === 0x1a45dfa3
-          ? "matroska"
-          : "mov";
+      const kind = frames ? "png_pipe" : buffer.readUInt32BE(0) === 0x1a45dfa3 ? "matroska" : "mov";
       const file = join(dir, "input-" + i),
-        part = join(dir, "part-" + i + ".mp4"),
-        seconds = durations[i];
+        part = join(dir, "part-" + i + ".mp4");
+      const seconds = durations[i],
+        start = starts[i] || 0;
       await writeFile(file, buffer);
-      const args = [
-        "-v",
-        "error",
-        "-nostdin",
-        "-protocol_whitelist",
-        "file,pipe",
-        "-f",
-        kind,
-        "-i",
-        file,
-      ];
-      if (strictClips) {
+      const media = inputArgs(file, kind);
+      if (!frames) {
         const { stdout } = await execute(
           "ffprobe",
           [
             "-v",
             "error",
-            "-protocol_whitelist",
-            "file,pipe",
+            ...local,
             "-f",
             kind,
-            "-select_streams",
-            "v:0",
             "-show_entries",
-            "stream=duration:format=duration",
+            "stream=codec_type,duration:format=duration",
             "-of",
             "json",
             file,
@@ -103,13 +150,12 @@ async function handlePOST(req: Request) {
           { timeout: 10000 },
         );
         const meta = JSON.parse(stdout);
-        const actual = Number(
-          meta.streams?.[0]?.duration ?? meta.format?.duration,
-        );
-        if (!meta.streams?.length || !Number.isFinite(actual) || actual <= 0)
+        const video = meta.streams?.find((s: { codec_type: string }) => s.codec_type === "video");
+        const actual = Number(video?.duration ?? meta.format?.duration);
+        if (!video || !Number.isFinite(actual) || actual <= 0)
           throw Error("镜头 " + (i + 1) + " 无可读取的视频时长");
-        // Allow two frames of timestamp rounding at 24 fps, never fill a missing shot by freezing it.
-        if (actual + 2 / 24 < seconds)
+        // All entry points allow only two frames of timestamp rounding at 24 fps.
+        if (actual + 2 / 24 < seconds + start)
           return Response.json(
             {
               code: "SHORT_CLIP",
@@ -117,136 +163,48 @@ async function handlePOST(req: Request) {
               error:
                 "镜头 " +
                 (i + 1) +
-                " 仅 " +
-                actual.toFixed(2) +
+                " 从入点开始仅剩 " +
+                Math.max(0, actual - start).toFixed(2) +
                 " 秒，需提供完整的 " +
                 seconds +
                 " 秒画面。",
             },
             { status: 422 },
           );
+        if (sourceGain && meta.streams.some((s: { codec_type: string }) => s.codec_type === "audio"))
+          tracks.push({ input: media, gain: sourceGain, offset: time, trim: start, duration: seconds });
       }
-      let audio = "0:a:0";
-      let audioFilter = "apad";
-      const narration = voice[i]?.trim().slice(0, 400);
-      if (narration) {
-        const script = join(dir, "speech-" + i + ".txt"),
-          wav = join(dir, "speech-" + i + ".wav");
-        await writeFile(script, narration);
-        if (process.platform === "darwin")
-          await execute(
-            "say",
-            [
-              "-v",
-              "Tingting",
-              "-f",
-              script,
-              "-o",
-              wav,
-              "--data-format=LEI16@24000",
-            ],
-            { timeout: 30000 },
-          );
-        else
-          await execute("espeak-ng", ["-v", "cmn", "-f", script, "-w", wav], {
-            timeout: 30000,
-          });
-        const { stdout } = await execute(
-          "ffprobe",
-          [
-            "-v",
-            "error",
-            "-show_entries",
-            "format=duration",
-            "-of",
-            "csv=p=0",
-            wav,
-          ],
-          { timeout: 10000 },
-        );
-        if (strictClips) {
-          const { stderr } = await execute(
-            "ffmpeg",
-            ["-nostdin", "-i", wav, "-af", "volumedetect", "-f", "null", "-"],
-            { timeout: 10000 },
-          );
-          const peak = Number(stderr.match(/max_volume:\s*(-?[\d.]+) dB/)?.[1]);
-          if (!Number.isFinite(peak) || peak <= -80)
-            throw Error(
-              "镜头 " + (i + 1) + " 旁白静音或不可读取，请检查合成语音",
-            );
-        }
-        const rate = Number(stdout.trim()) / seconds;
-        if (rate > 1) audioFilter = "atempo=" + rate.toFixed(4) + ",apad";
-        args.push("-i", wav);
-        audio = "1:a:0";
-      } else {
-        const stream =
-          !frames &&
-          (
-            await execute(
-              "ffprobe",
-              [
-                "-v",
-                "error",
-                "-protocol_whitelist",
-                "file,pipe",
-                "-f",
-                kind,
-                "-select_streams",
-                "a:0",
-                "-show_entries",
-                "stream=index",
-                "-of",
-                "csv=p=0",
-                file,
-              ],
-              { timeout: 10000 },
-            )
-          ).stdout.trim();
-        if (!stream) {
-          args.push("-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo");
-          audio = "1:a:0";
-        }
-      }
+      const args = [...quiet, ...(start ? ["-ss", String(start)] : []), ...media];
       const filter = frames
         ? `scale=${w}:${h},zoompan=z='min(zoom+0.0007,1.1)':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=${seconds * 24}:s=${w}x${h}:fps=24`
-        : `scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2,fps=24,tpad=stop_mode=clone:stop_duration=${strictClips ? 2 / 24 : seconds}`;
+        : `scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2,fps=24,tpad=stop_mode=clone:stop_duration=${2 / 24}`;
       let video = "0:v:0";
       if (captions.length) {
         const caption = captions[i];
-        if (typeof caption === "string" || caption.size > 1024 * 1024)
-          throw Error("无效的字幕图层");
-        const bytes = Buffer.from(await caption.arrayBuffer());
+        if (typeof caption === "string" || caption.size > 1024 * 1024) throw Error("无效的字幕图层");
+        const png = Buffer.from(await caption.arrayBuffer());
         if (
-          bytes.length < 24 ||
-          bytes.readUInt32BE(0) !== 0x89504e47 ||
-          bytes.readUInt32BE(16) !== 1080 ||
-          bytes.readUInt32BE(20) !== 220
+          png.length < 24 ||
+          png.readUInt32BE(0) !== 0x89504e47 ||
+          png.readUInt32BE(16) !== 1080 ||
+          png.readUInt32BE(20) !== 220
         )
           throw Error("字幕图层尺寸无效");
-        const png = join(dir, "caption-" + i + ".png");
-        await writeFile(png, bytes);
-        const captionIndex = audio === "0:a:0" ? 1 : 2;
+        const path = join(dir, "caption-" + i + ".png");
+        await writeFile(path, png);
         args.push(
-          "-f",
-          "png_pipe",
-          "-i",
-          png,
+          ...inputArgs(path, "png_pipe"),
           "-filter_complex",
-          `[0:v]${filter},setsar=1[base];[${captionIndex}:v]scale=${Math.floor(Math.min(w * 0.93, h * 1.18))}:-1[caption];[base][caption]overlay=(W-w)/2:H-h-H*0.075[out]`,
+          `[0:v]${filter},setsar=1[base];[1:v]scale=${Math.floor(Math.min(w * 0.93, h * 1.18))}:-1[sub];[base][sub]overlay=(W-w)/2:H-h-H*0.075[out]`,
         );
         video = "[out]";
       } else args.push("-vf", filter + ",setsar=1");
       args.push(
         "-map",
         video,
-        "-map",
-        audio,
-        "-af",
-        audioFilter,
-        "-t",
-        String(seconds),
+        "-an",
+        "-frames:v",
+        String(seconds * 24),
         "-c:v",
         "libx264",
         "-threads",
@@ -255,59 +213,72 @@ async function handlePOST(req: Request) {
         "veryfast",
         "-pix_fmt",
         "yuv420p",
-        "-c:a",
-        "aac",
-        "-ar",
-        "48000",
-        "-ac",
-        "2",
         part,
       );
       await execute("ffmpeg", args, { timeout: 90000 });
       parts.push("file 'part-" + i + ".mp4'");
+      time += seconds;
     }
     await writeFile(join(dir, "list"), parts.join("\n"));
     const final = join(dir, "film.mp4");
-    // Quiet synthesized chord progression, mixed once across the whole edit.
-    const mix = music
-      ? [
-          "-f",
-          "lavfi",
-          "-i",
-          "aevalsrc=0.025*(sin(2*PI*220*t)+sin(2*PI*329.63*t)+sin(2*PI*554.37*t)+sin(2*PI*(440+110*mod(floor(t/2)\\,2))*t))*exp(-2*mod(t\\,1)):s=48000",
-          "-filter_complex",
-          "[0:a][1:a]amix=inputs=2:duration=first:normalize=0[a]",
-          "-map",
-          "0:v:0",
-          "-map",
-          "[a]",
-          "-c:v",
-          "copy",
-          "-c:a",
-          "aac",
-        ]
-      : ["-c", "copy"];
+    const mix: string[] = [];
+    if (tracks.length) {
+      const filters = tracks.map(({ input, gain, offset, trim, duration }, i) => {
+        mix.push(...input);
+        return `[${i + 1}:a:0]atrim=start=${trim}:duration=${duration},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,volume=${gain},adelay=${Math.round(offset * 1000)}:all=1[t${i}]`;
+      });
+      filters.push(
+        tracks.map((_, i) => "[t" + i + "]").join("") +
+          `amix=inputs=${tracks.length}:duration=longest:normalize=0,alimiter=limit=0.95:level=0:latency=1[a]`,
+      );
+      mix.push("-filter_complex", filters.join(";"), "-map", "0:v:0", "-map", "[a]", "-c:a", "aac");
+    }
     await execute(
       "ffmpeg",
       [
-        "-v",
-        "error",
-        "-nostdin",
+        ...quiet,
         "-f",
         "concat",
         "-safe",
         "1",
         "-i",
         join(dir, "list"),
-        ...mix,
+        ...(mix.length ? mix : ["-map", "0:v:0"]),
+        "-c:v",
+        "copy",
         "-t",
-        String(durations.reduce((a, b) => a + b, 0)),
+        String(total),
         "-movflags",
         "+faststart",
         final,
       ],
       { timeout: 30000 },
     );
+    if (!frames) {
+      const { stdout } = await execute(
+        "ffmpeg",
+        [
+          ...quiet,
+          "-i",
+          final,
+          "-map",
+          "0:v:0",
+          "-vf",
+          "scale=32:18:flags=area",
+          "-fps_mode",
+          "passthrough",
+          "-pix_fmt",
+          "gray",
+          "-f",
+          "rawvideo",
+          "pipe:1",
+        ],
+        { timeout: 30000, encoding: "buffer", maxBuffer: 2 * 1024 * 1024 },
+      );
+      const warnings = inspectEdit(stdout, durations);
+      if (warnings.length && form.get("confirmVisual") !== "yes")
+        throw Error(warnings.join("，") + "。请检查原片。若为设计效果，可在合片节点确认后重试。");
+    }
     return new Response(new Uint8Array(await readFile(final)), {
       headers: { "Content-Type": "video/mp4", "Cache-Control": "no-store" },
     });
@@ -316,7 +287,7 @@ async function handlePOST(req: Request) {
     return Response.json(
       {
         error: /ENOENT/.test(msg)
-          ? "合片需要安装 FFmpeg 与 ffprobe，含配音的模板还需系统中文语音。"
+          ? "合片需要安装 FFmpeg 与 ffprobe。"
           : msg.split("\n").at(-2)?.slice(0, 240) || msg.slice(0, 240),
       },
       { status: 422 },

@@ -1,6 +1,7 @@
 "use client";
 
-import { affectedPlan, mediaInputStamp, type AffectedStep } from "@/lib/affectedNodes";
+import { affectedPlan, checkTimelineInputs, mediaInputStamp, type AffectedStep } from "@/lib/affectedNodes";
+import { composeTimeline } from "@/lib/remake/timeline";
 import { operationHeaders } from "@/lib/operations/activity";
 import { refreshTask, submissionNotice } from "@/lib/api/taskProgress";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -62,6 +63,9 @@ import {
   X,
 } from "lucide-react";
 import { useStudioStore } from "@/store/useStudioStore";
+import { ImportProject, SharePanel, WorkflowDialog } from "@/components/ProjectTransfer";
+import { copyGraph } from "@/lib/handoff";
+import type { TeamWorkflow } from "@/lib/teamWorkflow";
 import { NODE_META, StudioNodeCard } from "./StudioNodeCard";
 import {
   inputImages,
@@ -110,7 +114,7 @@ interface CanvasEditorProps {
 export function CanvasEditor({ projectId }: CanvasEditorProps) {
   const router = useRouter();
   const { zoomTo, fitView } = useReactFlow();
-  const importJsonRef = useRef<HTMLInputElement>(null);
+  const [workflow, setWorkflow] = useState<TeamWorkflow | null>(null);
 
   const {
     projects,
@@ -129,7 +133,6 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
     incrementSkillUsage,
     createProject,
     duplicateProject,
-    importProjectJson,
     renameProject,
     setProjectGraph,
     saveCanvasSnapshot,
@@ -353,12 +356,18 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
         return;
       }
       if (targetNode.data.status === "running") return;
+      if (targetNode.data.nodeType === "audio") {
+        const loaded = Object.values(targetNode.data.timeline?.tracks ?? {}).some(t => t?.url);
+        updateNodeData(projectId, nodeId, { status: loaded ? "done" : "idle",
+          outputNote: loaded ? "音轨已就绪" : "请先添加音轨" });
+        return;
+      }
 
       const upstreamIds = currentProj.edges
         .filter((e) => e.target === nodeId)
         .map((e) => e.source);
       const upstreamNodes = currentProj.nodes.filter((n) => upstreamIds.includes(n.id));
-      if(upstreamNodes.some(n=>(n.data.nodeType==="image" || n.data.nodeType==="image-editor" || n.data.nodeType==="video") && (!n.data.outputUrl || n.data.status==="running" || n.data.status==="error"))){
+      if(upstreamNodes.some(n=>(n.data.nodeType==="image" || n.data.nodeType==="image-editor" || n.data.nodeType==="video" || n.data.nodeType==="video-compose") && (!n.data.outputUrl || n.data.status==="running" || n.data.status==="error"))){
         updateNodeData(projectId,nodeId,{status:"error",outputNote:"请先完成上游媒体节点，再运行此节点。"});return;
       }
       const images = inputImages(upstreamNodes);
@@ -373,14 +382,28 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
       )?.data.outputUrl;
 
       const taskId = crypto.randomUUID();
-      const generatesMedia = !["text", "script", "audio"].includes(targetNode.data.nodeType);
+      const generatesMedia = !["text", "script"].includes(targetNode.data.nodeType);
       updateNodeData(projectId, nodeId, {
         status: "running", outputNote: "提交中", generationTaskId: generatesMedia ? taskId : undefined,
       });
 
       try {
         const nt = targetNode.data.nodeType;
-        if (nt === "text" || nt === "script" || nt === "audio") {
+        if (nt === "video-compose") {
+          checkTimelineInputs(upstreamNodes);
+          const inputStamp = mediaInputStamp(targetNode, upstreamNodes, apiConfig, "");
+          const output = await composeTimeline(currentProj, nodeId);
+          const current = useStudioStore.getState().projects.find(p => p.id === projectId && !p.deleted);
+          const latest = current?.nodes.find(n => n.id === nodeId);
+          if (!current || !latest || latest.data.generationTaskId !== taskId) return;
+          const parents = current.nodes.filter(n => current.edges.some(e => e.target === nodeId && e.source === n.id));
+          if (latest.data.approved || mediaInputStamp(latest, parents, apiConfig, "") !== inputStamp)
+            throw Error("时间线或素材已变化，请核对后重新合成");
+          updateNodeData(projectId, nodeId, { ...output, inputStamp, status: "done", generationTaskId: undefined });
+          addAsset({ name: targetNode.data.label, type: "video", url: output.outputUrl, source: "合片 · " + currentProj.name });
+          return;
+        }
+        if (nt === "text" || nt === "script") {
           const textSkill = targetNode.data.textSkillId
             ? useStudioStore.getState().getAllSkills().find(s => s.id === targetNode.data.textSkillId)
             : undefined;
@@ -431,7 +454,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
 
         requireSupportedImages(
           images,
-          ["video", "video-compose"].includes(nt)
+          nt === "video"
             ? 1
             : referenceLimit(apiConfig.imageProtocol, targetNode.data.model || apiConfig.imageModel),
         );
@@ -444,11 +467,11 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
           .join(" · ");
 
         const appSlug =
-          nt === "video" || nt === "video-compose" ? "video-generate" : "image-generate";
+          nt === "video" ? "video-generate" : "image-generate";
         const appName = NODE_META[nt]?.label || "AI 节点";
 
         let referenceImageUrl=upstreamImage;
-        if(nt!=="video" && nt!=="video-compose" && referenceImageUrl && apiConfig.imageProtocol==="openai-compat" && !/^data:image\/(png|jpeg|webp);base64,/.test(referenceImageUrl)){
+        if(nt!=="video" && referenceImageUrl && apiConfig.imageProtocol==="openai-compat" && !/^data:image\/(png|jpeg|webp);base64,/.test(referenceImageUrl)){
           const {loadImage,newCanvas}=await import("@/lib/artwork/layout");
           const img=await loadImage(referenceImageUrl), scale=Math.min(1,1600/Math.max(img.naturalWidth,img.naturalHeight));
           const canvas=newCanvas(img.naturalWidth*scale,img.naturalHeight*scale);
@@ -735,42 +758,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
       `${projectTitle(project)} · 工作流`,
       `包含 ${project.nodes.length} 个节点的团队可复用工作流`
     );
-    flashNotice("已存入工作台工作流");
-  };
-
-  const handleExportProjectJson = () => {
-    if (!project) return;
-    const payload = {
-      name: projectTitle(project),
-      exportedAt: new Date().toISOString(),
-      nodes: project.nodes,
-      edges: project.edges,
-    };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${projectTitle(project)}.luminaflow.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    flashNotice("已导出画布 JSON");
-  };
-
-  const handleImportProjectJson = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        const parsed = JSON.parse(String(reader.result));
-        const created = importProjectJson(parsed);
-        setProjectMenuOpen(false);
-        router.push(`/canvas/${created.id}`);
-      } catch {
-        flashNotice("导入 JSON 格式错误");
-      }
-    };
-    reader.readAsText(file);
+    flashNotice("已保存制作方法。要保留成品和版本，请导出交接包。");
   };
 
   const handleStopAgent = () => {
@@ -1151,29 +1139,12 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                     <span>创建画布副本</span>
                   </button>
                   <button
-                    onClick={() => {
-                      setProjectMenuOpen(false);
-                      handleExportProjectJson();
-                    }}
+                    onClick={() => { setProjectMenuOpen(false); setShareOpen(true); }}
                     className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-[var(--ink-1)] hover:bg-[var(--panel-3)]"
                   >
-                    <Download className="h-3.5 w-3.5 text-[var(--ink-3)]" />
-                    <span>导出画布 JSON</span>
+                    <Download size={14} /> 交接项目与合并意见
                   </button>
-                  <input
-                    ref={importJsonRef}
-                    type="file"
-                    accept="application/json"
-                    onChange={handleImportProjectJson}
-                    className="hidden"
-                  />
-                  <button
-                    onClick={() => importJsonRef.current?.click()}
-                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-[var(--ink-1)] hover:bg-[var(--panel-3)]"
-                  >
-                    <Upload className="h-3.5 w-3.5 text-[var(--ink-3)]" />
-                    <span>导入画布 JSON</span>
-                  </button>
+                  <ImportProject />
                   <div className="my-1.5 border-t border-[var(--border)]" />
                   <div className="px-2.5 py-1 text-meta text-[var(--ink-3)]">切换最近画布</div>
                   <div className="max-h-40 space-y-0.5 overflow-y-auto">
@@ -1277,8 +1248,10 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
               {collabOpen && activeTeam && (
                 <div className="absolute right-0 top-12 z-40 w-60 rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] p-3 shadow-2xl">
                   <div className="mb-2 text-xs font-medium text-[var(--ink-1)]">
-                    团队画布协作成员 ({activeTeam.members.length})
+                    本地成员记录 ({activeTeam.members.length})
                   </div>
+                  <button onClick={() => { setCollabOpen(false); setShareOpen(true); }}
+                    className="mb-2 text-xs text-[var(--accent)]">使用交接包异步审稿 →</button>
                   <div className="space-y-1.5">
                     {activeTeam.members.map((m) => (
                       <div
@@ -1286,7 +1259,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                         className="flex items-center justify-between rounded-lg bg-[var(--panel-2)] px-2.5 py-1.5 text-xs"
                       >
                         <span className="flex items-center gap-1.5 text-[var(--ink-1)]">
-                          <span className="h-1.5 w-1.5 rounded-full bg-[var(--up)]" />
+
                           {m.name}
                         </span>
                         <span className="text-meta text-[var(--ink-3)]">{m.role}</span>
@@ -1297,30 +1270,8 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
               )}
 
               {/* Share Popover */}
-              {shareOpen && (
-                <div className="absolute right-4 top-12 z-40 w-64 space-y-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] p-3.5 shadow-2xl text-xs">
-                  <div className="font-medium text-[var(--ink-1)]">分享与归档画布</div>
-                  <button
-                    onClick={() => {
-                      navigator.clipboard?.writeText(window.location.href);
-                      flashNotice("已复制本地画布链接");
-                      setShareOpen(false);
-                    }}
-                    className="flex h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--panel-3)] text-[var(--ink-1)] hover:bg-[var(--panel-3)]"
-                  >
-                    <Copy className="h-3.5 w-3.5" /> 复制画布链接
-                  </button>
-                  <button
-                    onClick={() => {
-                      handleExportProjectJson();
-                      setShareOpen(false);
-                    }}
-                    className="flex h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--accent)] font-medium text-[var(--on-accent)] hover:bg-white"
-                  >
-                    <Download className="h-3.5 w-3.5" /> 导出可分享 JSON
-                  </button>
-                </div>
-              )}
+              {shareOpen && <SharePanel key={project.id} project={project} />}
+              {workflow && <WorkflowDialog template={workflow} close={() => setWorkflow(null)} />}
             </div>
           </div>
 
@@ -1480,22 +1431,15 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                     <button
                       key={wf.id}
                       onClick={() => {
+                        if ("recipe" in wf && wf.recipe) {
+                          setWorkflow(wf as TeamWorkflow);
+                          setLeftPopover(null);
+                          return;
+                        }
                         pushUndoState();
                         const offset = project.nodes.length * 40;
-                        const clonedNodes = wf.nodes.map((n) => ({
-                          ...n,
-                          id: `${n.id}-${Date.now().toString(36)}`,
-                          position: { x: n.position.x + offset, y: n.position.y + offset },
-                          data: { ...n.data },
-                        }));
-                        const map = new Map<string, string>();
-                        wf.nodes.forEach((n, i) => map.set(n.id, clonedNodes[i].id));
-                        const clonedEdges = wf.edges.map((e) => ({
-                          ...e,
-                          id: `e-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-                          source: map.get(e.source) || e.source,
-                          target: map.get(e.target) || e.target,
-                        }));
+                        const { nodes: clonedNodes, edges: clonedEdges } = copyGraph(wf);
+                        clonedNodes.forEach(n => { n.position = { x: n.position.x + offset, y: n.position.y + offset }; });
                         setProjectGraph(
                           projectId,
                           [...project.nodes, ...clonedNodes],

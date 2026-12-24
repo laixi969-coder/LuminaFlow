@@ -3,6 +3,7 @@ import { verifyPlan } from "@/lib/director/plan";
 import { validateCanvasGraph } from "@/lib/canvasGraph";
 import { flushStudioStorage } from "./studioStorage";
 import { selectWorkspaceData, useStudioStore } from "./useStudioStore";
+import type { CanvasProject, CanvasSnapshot } from "@/types/studio";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -11,7 +12,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function validField(key: string, value: unknown, initial: unknown) {
   if (Array.isArray(initial)) {
     if (!Array.isArray(value)) return false;
-    return key === "favoriteSkillIds" ? value.every(id => typeof id === "string") : value.every(isRecord);
+    return key === "favoriteSkillIds" ? value.every((id) => typeof id === "string") : value.every(isRecord);
   }
   if (initial === null) return value === null || typeof value === "string";
   return typeof initial === "object" ? isRecord(value) : typeof value === typeof initial;
@@ -29,7 +30,12 @@ async function parseBackup(raw: string) {
     throw new Error("备份缺少工作区项目");
   const { migrate, merge, version = 0 } = useStudioStore.persist.getOptions();
   const sourceVersion = backup.version ?? 0;
-  if (typeof sourceVersion !== "number" || !Number.isInteger(sourceVersion) || sourceVersion < 0 || sourceVersion > version)
+  if (
+    typeof sourceVersion !== "number" ||
+    !Number.isInteger(sourceVersion) ||
+    sourceVersion < 0 ||
+    sourceVersion > version
+  )
     throw new Error("不支持此工作区备份版本");
 
   const initial = useStudioStore.getInitialState();
@@ -44,29 +50,60 @@ async function parseBackup(raw: string) {
   }
   const migrated = sourceVersion !== version ? await migrate!(fields, sourceVersion) : fields;
   const state = selectWorkspaceData(merge!(migrated, initial));
-  for (const project of state.projects) {
-    if (typeof project.id !== "string" || typeof project.name !== "string" || !Array.isArray(project.messages)) {
-      throw new Error("备份中的画布结构无效");
+  const detached: string[] = [];
+  // Manual canvas edits may invalidate a plan without invalidating the graph.
+  // Keep its original record for recovery, but never execute it on restore.
+  function inspect(project: CanvasProject, graph: CanvasProject | CanvasSnapshot) {
+    validateCanvasGraph(graph.nodes, graph.edges);
+    if (!graph.director) {
+      if (graph.detachedPlan) detached.push(graph === project ? project.name : project.name + " · 历史快照");
+      return;
     }
-    validateCanvasGraph(project.nodes, project.edges);
-    if(project.director) verifyPlan(project);
-    for (const snap of project.historySnapshots ?? []) {
-      if (!snap.director) continue;
-      validateCanvasGraph(snap.nodes, snap.edges);
-      verifyPlan({ ...project, nodes: snap.nodes, edges: snap.edges, director: snap.director });
+    try {
+      verifyPlan({ ...project, ...graph });
+    } catch {
+      detached.push(graph === project ? project.name : project.name + " · 历史快照");
+      Object.assign(graph, { detachedPlan: graph.director, director: undefined });
     }
   }
-  state.savedWorkflows = state.savedWorkflows.map(workflow => {
+  const isolated: string[] = [];
+  const healthy = state.projects.filter((project) => {
+    try {
+      if (
+        typeof project.id !== "string" ||
+        typeof project.name !== "string" ||
+        !Array.isArray(project.messages)
+      ) {
+        throw new Error("备份中的画布结构无效");
+      }
+      inspect(project, project);
+      for (const snap of project.historySnapshots ?? []) inspect(project, snap);
+      return true;
+    } catch (error) {
+      if (state.projects.length === 1) throw error;
+      isolated.push((project.name || project.id || "未命名项目") + " · " + (error as Error).message);
+      return false;
+    }
+  });
+  if (state.projects.length && !healthy.length) throw Error("备份中没有可恢复的画布，请保留原文件");
+  state.projects = healthy;
+  state.savedWorkflows = state.savedWorkflows.map((workflow) => {
     const edges = workflow.edges ?? [];
     validateCanvasGraph(workflow.nodes, edges);
     return { ...workflow, edges };
   });
-  return { sourceVersion, state };
+  return { sourceVersion, state, detached, isolated };
 }
 
 export async function previewWorkspaceBackup(raw: string) {
-  const { sourceVersion, state } = await parseBackup(raw);
-  return { version: sourceVersion, projects: state.projects.length, assets: state.assets.length };
+  const { sourceVersion, state, detached, isolated } = await parseBackup(raw);
+  return {
+    version: sourceVersion,
+    projects: state.projects.length,
+    assets: state.assets.length,
+    ...(isolated.length ? { isolated } : {}),
+    ...(detached.length ? { detached } : {}),
+  };
 }
 
 export async function restoreWorkspaceBackup(raw: string) {

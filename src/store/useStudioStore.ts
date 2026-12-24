@@ -1,4 +1,5 @@
 "use client";
+import {verifyPlan} from "@/lib/director/plan";
 
 import {commissionPlan} from "@/lib/production";
 import { patchTasks, retainTasks } from "./generationTasks";
@@ -30,6 +31,8 @@ import type {
 } from "@/types/studio";
 import { studioStorage, studioStorageKey } from "./studioStorage";
 import { validateCanvasGraph } from "@/lib/canvasGraph";
+import { copyGraph, importHandoff, mergeFeedback, projectCopy } from "@/lib/handoff";
+import { instantiateWorkflow, savedMethod, type NewBrief, type TeamWorkflow } from "@/lib/teamWorkflow";
 import { OFFICIAL_SKILLS } from "@/data/skills";
 import { skillExample, skillGraph, type WorkflowBrief, type CustomSkillInput } from "@/lib/skills/workflow";
 import { studioImageUrl } from "@/data/studioImages";
@@ -41,11 +44,27 @@ function uid(prefix: string) {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
+// Removing a plan dependency converts the canvas to a manual draft. Undo may restore
+// the original graph, but never resumes a model call on its own.
+function withGraph(p:CanvasProject,nodes:StudioNode[],edges:StudioEdge[]):CanvasProject {
+  const next={...p,nodes,edges,updatedAt:new Date().toISOString()};
+  const plan=p.director??p.detachedPlan;
+  if(!plan)return next;
+  if(nodes.length===p.nodes.length&&edges.length===p.edges.length&&
+     nodes.every((n,i)=>n.id===p.nodes[i].id)&&edges.every((e,i)=>e.source===p.edges[i].source&&e.target===p.edges[i].target))return next;
+  try {
+    verifyPlan({...next,director:plan});
+    return {...next,director:plan,detachedPlan:undefined};
+  }catch{
+    return {...next,director:undefined,detachedPlan:plan};
+  }
+}
+
 function canvasSnapshot(p: CanvasProject, label: string): CanvasSnapshot {
   return {
     id: uid("snap"),
     label,
-    director: p.director,
+    director: p.director, detachedPlan:p.detachedPlan,
     createdAt: new Date().toISOString(),
     nodes: p.nodes.map((n) => ({ ...n, data: { ...n.data } })),
     edges: p.edges.map((e) => ({ ...e })),
@@ -60,27 +79,6 @@ function changesOrigin(current: string, next?: string) {
     // An empty or partially edited URL cannot retain a previous destination's key.
     return true;
   }
-}
-
-function copyGraph(nodes: StudioNode[], edges: StudioEdge[]) {
-  const ids = new Map(nodes.map(node => [node.id, uid("node")]));
-  return {
-    nodes: nodes.map(node => ({
-      ...node,
-      id: ids.get(node.id)!,
-      data: {
-        ...node.data,
-        ...(node.data.generationTaskId && {generationTaskId: undefined, status: node.data.status === "running" ? "idle" as const : node.data.status}),
-        ...(node.data.remakeTask && {remakeTask: undefined, status: "idle" as const}),
-        ...(node.data.artwork && {
-          artwork: { ...node.data.artwork, sourceId: ids.get(node.data.artwork.sourceId) ?? node.data.artwork.sourceId },
-        }),
-      },
-    })),
-    edges: edges.map(edge => ({
-      ...edge, id: uid("edge"), source: ids.get(edge.source) || edge.source, target: ids.get(edge.target) || edge.target,
-    })),
-  };
 }
 
 const DEFAULT_TEAM: TeamWorkspace = {
@@ -269,7 +267,7 @@ export interface StudioState {
   directorMemories: BrandMemory[];
   assets: AssetItem[];
   tasks: GenerationTask[];
-  savedWorkflows: WorkflowTemplate[];
+  savedWorkflows: TeamWorkflow[];
   apiConfig: ApiProviderConfig;
 
   setSidebarCollapsed: (v: boolean) => void;
@@ -303,9 +301,10 @@ export interface StudioState {
 
   // Projects & Canvas
   createProject: (name?: string, initialNodes?: StudioNode[], initialEdges?: StudioEdge[], director?: CanvasProject["director"], brandKitId?: string | null) => CanvasProject;
-  createProjectFromTemplate: (template: WorkflowTemplate) => CanvasProject;
+  createProjectFromTemplate: (template: TeamWorkflow, input?: NewBrief) => CanvasProject;
+  applyFeedback: (projectId: string, raw: unknown) => number;
   duplicateProject: (projectId: string) => CanvasProject | null;
-  importProjectJson: (raw: { name?: string; nodes?: StudioNode[]; edges?: StudioEdge[] }) => CanvasProject;
+  importProjectJson: (raw: unknown) => CanvasProject;
   renameProject: (id: string, name: string) => void;
   deleteProject: (id: string) => void;
   restoreProject: (id: string) => void;
@@ -662,11 +661,15 @@ export const useStudioStore = create<StudioState>()(
         return proj;
       },
 
-      createProjectFromTemplate: (template) => {
+      createProjectFromTemplate: (template, input) => {
         const catalog = TEMPLATES.find(item => item === template);
-        const plan = catalog ? prepareRemake(catalog) : template;
-        const { nodes, edges } = copyGraph(plan.nodes, plan.edges);
-        const project = get().createProject(`${template.name}（同款）`, nodes, edges);
+        const source = catalog ? prepareRemake(catalog) : template;
+        const { nodes, edges, director } = input || template.recipe
+          ? instantiateWorkflow(template, input ?? { request: template.recipe!.brief })
+          : copyGraph(source);
+        const brand = input ? input.brand?.id ?? null : template.brandKitId ?? get().activeBrandKitId;
+        const name = input?.product?.name ?? director?.title ?? template.name;
+        const project = get().createProject(`${name}（同款）`, nodes, edges, director, brand);
         activity("template", template.id, project.id, project.teamId);
         return project;
       },
@@ -674,12 +677,32 @@ export const useStudioStore = create<StudioState>()(
       duplicateProject: (projectId) => {
         const src = get().projects.find(p => p.id === projectId);
         if (!src) return null;
-        const { nodes, edges } = copyGraph(src.nodes, src.edges);
-        return get().createProject(`${src.name} (副本)`, nodes, edges);
+        const project = projectCopy(src, get().activeTeamId);
+        project.name += " (副本)";
+        set(s => ({ projects: [project, ...s.projects] }));
+        activity("project", "duplicate", project.id, project.teamId);
+        return project;
+      },
+
+      applyFeedback: (projectId, raw) => {
+        const project = get().projects.find(p => p.id === projectId && !p.deleted);
+        if (!project || (project.teamId ?? "team-personal") !== get().activeTeamId)
+          throw Error("请在当前团队打开原项目");
+        const result = mergeFeedback(project, raw);
+        if (result.added) get().setProjectGraph(projectId, result.nodes, result.edges);
+        return result.added;
       },
 
       importProjectJson: (raw) => {
-        const { name, nodes = [], edges = [] } = raw;
+        if (!raw || typeof raw !== "object") throw Error("无效项目文件");
+        if ("format" in raw) {
+          const { project, brand } = importHandoff(raw, get().activeTeamId);
+          set(s => ({ projects: [project, ...s.projects], brandKits: brand ? [brand, ...s.brandKits] : s.brandKits }));
+          activity("project", "handoff", project.id, project.teamId);
+          return project;
+        }
+        if (!("nodes" in raw)) throw Error("缺少画布节点");
+        const { name, nodes = [], edges = [] } = raw as Partial<CanvasProject>;
         if (name !== undefined && typeof name !== "string") throw new Error("画布名称格式无效");
         validateCanvasGraph(nodes, edges);
         return get().createProject(name || "导入画布项目", nodes, edges);
@@ -713,7 +736,7 @@ export const useStudioStore = create<StudioState>()(
         set((s) => ({
           projects: s.projects.map((p) =>
             p.id === projectId
-              ? { ...p, nodes, edges, updatedAt: new Date().toISOString() }
+              ? withGraph(p,nodes,edges)
               : p
           ),
         })),
@@ -736,7 +759,7 @@ export const useStudioStore = create<StudioState>()(
             if (p.id !== projectId) return p;
             const snap = (p.historySnapshots || []).find((x) => x.id === snapshotId);
             if (!snap || (p.director && p.nodes.some(n => n.data.status === "running"))) return p;
-            let director = p.director;
+            let director = p.director??p.detachedPlan;
             let historySnapshots = p.historySnapshots;
             if (snap.director && director) {
               // Plain undo only knows about nodes and edges. Keep the full
@@ -760,7 +783,7 @@ export const useStudioStore = create<StudioState>()(
             return {
               ...p,
               historySnapshots,
-              director,
+              director:snap.detachedPlan?undefined:director, detachedPlan:snap.detachedPlan,
               nodes: snap.nodes.map((n) => ({ ...n, data: { ...n.data } })),
               edges: snap.edges.map((e) => ({ ...e })),
               updatedAt: new Date().toISOString(),
@@ -832,12 +855,7 @@ export const useStudioStore = create<StudioState>()(
         set((s) => ({
           projects: s.projects.map((p) =>
             p.id === projectId
-              ? {
-                  ...p,
-                  nodes: p.nodes.filter((n) => n.id !== nodeId),
-                  edges: p.edges.filter((e) => e.source !== nodeId && e.target !== nodeId),
-                  updatedAt: new Date().toISOString(),
-                }
+              ? withGraph(p,p.nodes.filter(n=>n.id!==nodeId),p.edges.filter(e=>e.source!==nodeId&&e.target!==nodeId))
               : p
           ),
         })),
@@ -1186,7 +1204,7 @@ export const useStudioStore = create<StudioState>()(
       saveProjectAsWorkflow: (projectId, name, description) => {
         const proj = get().projects.find((p) => p.id === projectId);
         if (!proj) return;
-        const wf: WorkflowTemplate = {
+        const wf: TeamWorkflow = {
           id: uid("wf"),
           name,
           description,
@@ -1195,8 +1213,7 @@ export const useStudioStore = create<StudioState>()(
           industry: "精选",
           accentGradient: "linear-gradient(135deg, #172554 0%, #1d4ed8 55%, #06b6d4 100%)",
           tag: "团队工作流",
-          nodes: proj.nodes,
-          edges: proj.edges,
+          ...savedMethod(proj),
         };
         set((s) => ({ savedWorkflows: [wf, ...s.savedWorkflows] }));
       },

@@ -1,3 +1,6 @@
+import { qualityCheck } from "@/lib/director/quality";
+import { changeDesign, changeOffer, updateAmount } from "@/lib/director/commerce";
+import { shots } from "@/lib/director/film";
 import { create } from "zustand";
 import { useStudioStore } from "./useStudioStore";
 import { journey } from "@/lib/operations/activity";
@@ -34,6 +37,7 @@ export async function startDirector(id: string) {
       !p.director.steps.every((s) => completed(p, s))
     )
       return message;
+    if (!qualityCheck(p).approved) return "制作完成，请在交付清单中核对商品、内容与授权。";
     showDirectorMessage(id, "已通过验收，正在核对交付文件并生成 ZIP");
     const file = await deliveryArchive(p);
     if (preparedDelivery(current()) !== file) return "画布已更新，下载时将重新核对文件";
@@ -81,7 +85,12 @@ export function reviseStep(id: string, stepId: string, change: Change) {
       throw Error("请填写标题，价签可留空或输入最多两位小数的金额");
     if (title === plan.title && price === plan.price) throw Error("标题和价签未修改");
     if (!ready) throw Error("请等待当前海报完成后再改稿");
-    Object.assign(patch, { title, price });
+    Object.assign(patch, {
+      title: updateAmount(title, plan.price, price),
+      price,
+      offer: changeOffer(plan.offer, plan.price, price),
+      design: changeDesign(plan.design, plan.price, price),
+    });
   }
   if (change.kind === "clip") {
     if (
@@ -105,6 +114,35 @@ export function reviseStep(id: string, stepId: string, change: Change) {
   }
   let nodes = invalidate(p, stepId, change.kind === "clip" ? change.reason.trim() : undefined);
   if (change.kind === "poster") {
+    if (patch.price !== plan.price && plan.price) {
+      for (const step of plan.steps.filter(
+        (s) => s.action === "write" && (s.deliver || s.purpose === "script"),
+      )) {
+        const source = nodes.find((n) => n.id === step.id)!;
+        const text = source.data.content ?? "";
+        const replace = (str: string) => updateAmount(str, plan.price, patch.price!);
+        if (replace(text) === text) continue;
+        if (source.data.approved) throw Error("请先解除含旧价文稿的定稿");
+        if (!patch.price) throw Error("文稿仍引用旧金额，请先修改文稿，再移除价签");
+        if (step.purpose === "script" && plan.cut) {
+          const lines = shots(text, plan.cut);
+          if (!plan.startedAt || lines.some((l) => replace(l.visual) !== l.visual))
+            throw Error("分镜画面含旧价或使用旧版计划，请先核实镜头并返修");
+          if (plan.cut.narration && lines.some((l) => replace(l.voice) !== l.voice))
+            throw Error("旁白引用旧价，请同步更新口播与音轨后再改价");
+          shots(replace(text), plan.cut);
+        }
+        const downstream = plan.steps.filter((s) => s.inputs.includes(step.id));
+        if (downstream.some((s) => !["check", "assemble"].includes(s.action) && s.shot === undefined))
+          throw Error("含旧价的文稿参与了媒体制作，请先核实画面");
+        nodes = nodes.map((n) =>
+          n.id === step.id ? { ...n, data: { ...n.data, content: replace(text) } } : n,
+        );
+        for (const dep of downstream)
+          if (dep.action === "check" || dep.action === "assemble")
+            nodes = invalidate({ ...p, nodes }, dep.id);
+      }
+    }
     for (const other of plan.steps)
       if (other.action === "layout" && other.id !== stepId) nodes = invalidate({ ...p, nodes }, other.id);
   }

@@ -4,6 +4,7 @@ import { studioImageUrl } from "@/data/studioImages";
 import type { CatalogTemplate } from "@/data/templates";
 import { prepareRemake, type RemakeBrief } from "./recipe";
 import { workspaceHeaders } from "@/lib/operations/activity";
+import type { Timeline } from "./timeline";
 
 export function asDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -28,17 +29,35 @@ export async function assemble(
   seconds: number[],
   ratio: string,
   boards: boolean,
-  voices: string[] = [],
   headers: Record<string, string> = {},
-  edit?: { captions: Blob[]; music: boolean },
+  edit?: Pick<Timeline,"tracks"|"sourceGain"|"confirmVisual"> & {
+    captions: Blob[]; music?: boolean; narration?: boolean;
+    width?: number; height?: number; starts?: number[];
+  },
 ) {
   const form = new FormData();
   form.set("kind", boards ? "boards" : "clips");
   form.set("ratio", ratio);
   for (const caption of edit?.captions ?? [])
     form.append("caption", caption, "caption.png");
-  if (edit) form.set("verifyClips", "yes");
+  if (!boards) form.set("verifyClips", "yes");
   if (edit?.music) form.set("music", "yes");
+  if (edit?.narration) form.set("narration", "yes");
+  if (edit?.confirmVisual) form.set("confirmVisual", "yes");
+  if (edit?.width !== undefined) form.set("width", String(edit.width));
+  if (edit?.height !== undefined) form.set("height", String(edit.height));
+  for (const start of edit?.starts ?? []) form.append("start", String(start));
+  form.set("sourceGain", String(edit?.sourceGain ?? 1));
+  for (const role of ["voice","music","ambience"] as const) {
+    const track = edit?.tracks?.[role];
+    if (!track || track.gain === 0) continue;
+    if (!/^data:audio\/[\w.+-]+;base64,/i.test(track.url))
+      throw Error("音轨需要本地上传的音频文件");
+    form.set(role + "File", await (await fetch(track.url)).blob(), role);
+    form.set(role + "Gain", String(track.gain));
+    form.set(role + "Offset", String(track.offset));
+    form.set(role + "Trim", String(track.trim));
+  }
   for (const input of inputs) {
     if (typeof input !== "string") form.append("input", input, "frame.png");
     else if (input.startsWith("https://")) form.append("input", input);
@@ -49,7 +68,6 @@ export async function assemble(
     }
   }
   for (const duration of seconds) form.append("seconds", String(duration));
-  for (const voice of voices) form.append("voice", voice);
   const res = await fetch("/api/remake/assemble", {
     method: "POST",
     headers,
@@ -196,9 +214,6 @@ export async function downloadRemakeProof(
         shots.map((s) => parseInt(s.duration)),
         ratio,
         true,
-        graph.nodes.some((n) => n.data.remakeNarration)
-          ? shots.map((s) => s.voiceover)
-          : [],
         workspaceHeaders(team),
       )
     : frames[0];

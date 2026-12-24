@@ -1,8 +1,23 @@
 import { samplePatch, type Region } from "./extract";
 export type Point = { x: number; y: number };
+export type PosterReview = {
+  warnings: string[];
+  minContrast: number | null;
+  thumbnailTitlePx: number | null;
+  placement: string;
+};
+export type PictureFrame = Point & { width: number; height: number; color: string };
+// A decoded, bounded RGBA patch keeps the logo independent from the source photo.
+// Synchronous redraws and offline exports use the exact same pixels after reload.
+export type LogoPatch = { width: number; height: number; rgba: string };
 export type ArtLayer = {
   id: string;
-  kind: "text" | "rect" | "ellipse" | "path" | "repair" | "cutout";
+  kind: "text" | "rect" | "ellipse" | "path" | "repair" | "cutout" | "logo";
+  logo?: LogoPatch;
+  role?: "title" | "subtitle" | "price" | "sellingPoint" | "cta" | "brand";
+  priority?: boolean;
+  fontFamily?: string;
+  weight?: number;
   region?: Region;
   keyBackground?: boolean;
   x: number;
@@ -26,6 +41,8 @@ export type Artwork = {
   saturation: number;
   removeCorner: boolean;
   layers: ArtLayer[];
+  frame?: PictureFrame;
+  review?: PosterReview;
 };
 export const newArtwork = (): Artwork => ({
   ratio: "原图",
@@ -128,11 +145,21 @@ export function renderBase(
   const ctx = canvas.getContext("2d", {
     willReadFrequently: true,
   })!;
-  const scale = Math.max(w / iw, h / ih) * state.zoom;
+  const frame = state.frame;
+  const fw = frame ? w * frame.width : w, fh = frame ? h * frame.height : h;
+  const scale = (frame ? Math.min(fw / iw, fh / ih) : Math.max(w / iw, h / ih)) * state.zoom;
   ctx.save();
+  if (frame) {
+    ctx.fillStyle = frame.color;
+    ctx.fillRect(0, 0, w, h);
+    ctx.translate(frame.x * w, frame.y * h);
+    ctx.beginPath();
+    ctx.rect(0, 0, fw, fh);
+    ctx.clip();
+  }
   ctx.translate(
-    w / 2 + state.panX * Math.max(0, (iw * scale - w) / 2),
-    h / 2 + state.panY * Math.max(0, (ih * scale - h) / 2),
+    fw / 2 + state.panX * Math.abs(iw * scale - fw) / 2,
+    fh / 2 + state.panY * Math.abs(ih * scale - fh) / 2,
   );
   ctx.scale(state.flipX ? -1 : 1, state.flipY ? -1 : 1);
   ctx.rotate((state.turns * Math.PI) / 2);
@@ -180,6 +207,30 @@ function sourcePatch(base: HTMLCanvasElement, l: ArtLayer) {
   return patch;
 }
 
+const logos = new WeakMap<LogoPatch, HTMLCanvasElement>();
+function logoCanvas(patch: LogoPatch) {
+  const cached = logos.get(patch);
+  if (cached) return cached;
+  const { width, height, rgba } = patch;
+  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) ||
+    width < 1 || height < 1 || width > 640 || height > 320 ||
+    typeof rgba !== "string" || rgba.length !== 4 * Math.ceil(width * height * 4 / 3))
+    throw Error("品牌标志数据无效，请重新上传");
+  const raw = atob(rgba);
+  if (raw.length !== width * height * 4) throw Error("品牌标志不完整，请重新上传");
+  const canvas = newCanvas(width, height);
+  const ctx = canvas.getContext("2d")!;
+  const pixels = ctx.createImageData(width, height);
+  for (let i = 0; i < raw.length; i++) pixels.data[i] = raw.charCodeAt(i);
+  ctx.putImageData(pixels, 0, 0);
+  logos.set(patch, canvas);
+  return canvas;
+}
+
+export function textFont(layer: Pick<ArtLayer, "fontFamily" | "weight">, size: number) {
+  return (layer.weight || 600) + " " + Math.max(1, size) + "px " + (layer.fontFamily || "sans-serif");
+}
+
 export function paintLayer(
   ctx: CanvasRenderingContext2D,
   l: ArtLayer,
@@ -208,8 +259,11 @@ export function paintLayer(
   ctx.translate(x, y);
   ctx.fillStyle = l.color;
   ctx.strokeStyle = l.color;
-  if (l.kind === "text") {
-    ctx.font = "600 " + Math.max(1, height) + "px sans-serif";
+  if (l.kind === "logo") {
+    if (!l.logo) throw Error("缺少品牌标志像素");
+    ctx.drawImage(logoCanvas(l.logo), 0, 0, width, height);
+  } else if (l.kind === "text") {
+    ctx.font = textFont(l, height);
     ctx.textBaseline = "top";
     l.text
       .split("\n")
@@ -272,9 +326,9 @@ export const xml = (text: string) =>
         "'": "&apos;",
       })[c]!,
   );
-export function svgText(text: string, x: number, y: number, height: number, fill: string) {
+export function svgText(text: string, x: number, y: number, height: number, fill: string, family = "sans-serif", weight = 600) {
   return text.split("\n").map((line, i) =>
-    `<text x="${x}" y="${y+i*height*1.2}" dominant-baseline="text-before-edge" font-family="sans-serif" font-weight="600" font-size="${height}" fill="${xml(fill)}">${xml(line)}</text>`
+    `<text x="${x}" y="${y+i*height*1.2}" dominant-baseline="text-before-edge" font-family="${xml(family)}" font-weight="${Number(weight)}" font-size="${height}" fill="${xml(fill)}">${xml(line)}</text>`
   ).join("");
 }
 
@@ -289,6 +343,10 @@ export function toSvg(base: HTMLCanvasElement, layers: ArtLayer[]) {
         width = l.width * w,
         height = l.height * h,
         fill = xml(l.color);
+      if (l.kind === "logo") {
+        if (!l.logo) throw Error("缺少品牌标志像素");
+        return `<image x="${x}" y="${y}" width="${width}" height="${height}" href="${logoCanvas(l.logo).toDataURL()}"/>`;
+      }
       if (l.kind === "cutout" || l.kind === "repair") {
         const canvas = newCanvas(w, h);
         paintLayer(canvas.getContext("2d")!, l, w, h, base);
@@ -334,7 +392,7 @@ export function toSvg(base: HTMLCanvasElement, layers: ArtLayer[]) {
           height +
           '" stroke-linecap="round" stroke-linejoin="round"/>'
         );
-      return svgText(l.text, x, y, height, l.color);
+      return svgText(l.text, x, y, height, l.color, l.fontFamily, l.weight);
     });
   return (
     '<svg xmlns="http://www.w3.org/2000/svg" width="' +

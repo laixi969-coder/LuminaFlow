@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { JourneyStage } from "../../../shared/journey";
+import { expenses } from "./pricing";
 
 // Stage timestamps come from the product service. Reopening the same edition
 // cannot increase the number of projects or change its first-view latency.
@@ -10,7 +11,61 @@ type Project = Partial<Record<JourneyStage, number>> & {
   converted?: boolean;
   first?: boolean;
   views?: Set<string>;
+  initialEdition?: string;
+  firstVerdict?: "accept" | "reject";
+  passedAt?: number;
+  acceptedEdition?: string;
+  downloadedAfterPass?: boolean;
 };
+
+function median(values: number[]) {
+  if (!values.length) return null;
+  values.sort((a, b) => a - b);
+  return (values[Math.floor(values.length / 2)] + values[Math.floor((values.length - 1) / 2)]) / 2;
+}
+
+// Limit both the denominator and attributed spend to the same project cohort.
+// A missing tariff or a project with no attributable expense makes the mean unknown.
+function qualityReport(db: DatabaseSync, start: number, now: number, live: Map<string, Project>) {
+  const started = [...live.values()].filter((p) => p.start != null);
+  const passed = started.filter((p) => p.passedAt != null);
+  const observed = new Set<Project>();
+  const totals = new Map<string, number>();
+  let missing = 0;
+  if (passed.length) {
+    const items = db.prepare(
+      expenses +
+        `
+      SELECT at,visitor,team,project,currency,cost FROM expenses
+      WHERE visitor IS NOT NULL AND team IS NOT NULL AND project IS NOT NULL AND route!='/api/test-connection'`,
+    );
+    for (const item of items.iterate(start, now + 1, start, now + 1)) {
+      const p = live.get([item.visitor, item.team, item.project].join(":"));
+      if (p?.passedAt == null || Number(item.at) < p.start! || Number(item.at) > p.passedAt) continue;
+      observed.add(p);
+      if (!item.currency || item.cost == null) {
+        missing++;
+        continue;
+      }
+      const currency = String(item.currency);
+      totals.set(currency, (totals.get(currency) ?? 0) + Number(item.cost));
+    }
+  }
+  return {
+    started: started.length,
+    reviewed: started.filter((p) => p.firstVerdict).length,
+    firstPassed: started.filter((p) => p.firstVerdict === "accept").length,
+    passed: passed.length,
+    medianMs: median(passed.map((p) => p.passedAt! - p.start!)),
+    downloaded: passed.filter((p) => p.downloadedAfterPass).length,
+    missing,
+    unattributed: passed.length - observed.size,
+    costs:
+      !passed.length || missing || observed.size !== passed.length
+        ? null
+        : [...totals].map(([currency, amount]) => ({ currency, amount, unit: amount / passed.length })),
+  };
+}
 export function journeyReport(db: DatabaseSync, start: number, now: number) {
   const byMode = { preview: new Map<string, Project>(), live: new Map<string, Project>() };
   const experienced = new Set<string>();
@@ -35,15 +90,26 @@ export function journeyReport(db: DatabaseSync, start: number, now: number) {
     const at = Number(row.at);
     project[stage] ??= at;
     if (stage === "start") {
+      project.initialEdition ??= edition;
       const browser = row.visitor + ":" + mode;
       if (!experienced.has(browser)) project.first = true;
       experienced.add(browser);
       if (brand !== "none") project.brand = [row.visitor, row.team, brand].join(":");
     }
+    if ((stage === "accept" || stage === "reject") && project.start != null) {
+      if (edition === project.initialEdition) project.firstVerdict ??= stage;
+      if (stage === "accept") {
+        project.passedAt ??= at;
+        project.acceptedEdition = edition;
+      } else if (project.acceptedEdition === edition) {
+        project.acceptedEdition = undefined;
+      }
+    }
     if (stage === "view") (project.views ??= new Set()).add(edition);
     if (stage === "resume" && session) (project.resumes ??= new Set()).add(session);
     if (stage === "download") {
       project.lastDownload = at;
+      if (project.acceptedEdition === edition) project.downloadedAfterPass = true;
       if (session && project.resumes?.has(session)) project.converted = true;
     }
     set.set(key, project);
@@ -53,11 +119,7 @@ export function journeyReport(db: DatabaseSync, start: number, now: number) {
     const started = all.filter((p) => p.start != null);
     const viewed = started.filter((p) => p.view != null && p.view >= p.start!);
     const firstProjects = viewed.filter((p) => p.first);
-    const firstView = firstProjects.map((p) => p.view! - p.start!).sort((a, b) => a - b);
-    const middle = Math.floor(firstView.length / 2);
-    const medianMs = firstView.length
-      ? (firstView[middle] + firstView[Math.floor((firstView.length - 1) / 2)]) / 2
-      : null;
+    const medianMs = median(firstProjects.map((p) => p.view! - p.start!));
     const resumed = all.filter((p) => p.resumes?.size);
     const engaged = (p: Project) =>
       (p.edit != null && p.edit >= p.view!) || (p.approve != null && p.approve >= p.view!);
@@ -100,6 +162,7 @@ export function journeyReport(db: DatabaseSync, start: number, now: number) {
   return {
     modes,
     real,
+    quality: qualityReport(db, start, now, byMode.live),
     entry: db
       .prepare(
         `SELECT COUNT(DISTINCT CASE WHEN name='visit' THEN visitor END) visits,

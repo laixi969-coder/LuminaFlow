@@ -28,11 +28,13 @@ import {
   sourceStamp,
   type Artwork,
   type ArtLayer,
+  type PosterReview,
   type Point,
 } from "@/lib/artwork/layout";
 import { ProductVersions } from "./ProductVersions";
 import { exportArtwork } from "@/lib/artwork/export";
 import { measureCanvasRegion, measureTextLayerReadability } from "@/lib/artwork/spaceMeasure";
+import { auditArtwork } from "@/lib/artwork/poster";
 
 export function artSource(project: CanvasProject, node: StudioNode) {
   const stored = node.data.artwork,
@@ -46,7 +48,7 @@ export function artSource(project: CanvasProject, node: StudioNode) {
   return { source: node, layout: newArtwork() };
 }
 const labelOf = (l: ArtLayer) =>
-  l.region?l.text.slice(0,18):l.kind === "text"
+  l.kind === "logo" ? "品牌标志" : l.region?l.text.slice(0,18):l.kind === "text"
     ? l.text.slice(0, 20) || "文字"
     : l.kind === "rect"
       ? "矩形"
@@ -91,6 +93,7 @@ export function ArtworkEditor({
   const [err, setErr] = useState("");
   const [versions, setVersions] = useState(false);
   const [viewMode, setViewMode] = useState<"color" | "gray" | "thumb">("color");
+  const [quality, setQuality] = useState<PosterReview | undefined>(layout.review);
   const [exporting, setExporting] = useState(false);
   const [format, setFormat] = useState("png");
   const [undo, setUndo] = useState<Artwork[]>([]),
@@ -130,6 +133,7 @@ export function ArtworkEditor({
       layout.light,
       layout.saturation,
       layout.removeCorner,
+      layout.frame,
     ],
   );
   useEffect(() => {
@@ -143,6 +147,12 @@ export function ArtworkEditor({
     if (!base || !selectedLayer || selectedLayer.kind !== "text" || selectedLayer.hidden) return null;
     return measureTextLayerReadability(base, layout.layers, selectedLayer.id);
   }, [base, layout.layers, selectedLayer]);
+  useEffect(() => {
+    setQuality(undefined);
+    if (!base || !layout.layers.some(l => l.kind === "text" && !l.hidden)) return;
+    const timer = window.setTimeout(() => setQuality(auditArtwork(base, layout.layers, "编辑稿")), 180);
+    return () => window.clearTimeout(timer);
+  }, [base, layout.layers]);
   useEffect(() => {
     setDetections([]);
   }, [base]);
@@ -363,7 +373,9 @@ export function ArtworkEditor({
         p = s.projects.find((p) => p.id === project.id && !p.deleted);
       if (!p || !p.nodes.some((n) => n.id === node.id))
         throw new Error("原节点已移除");
-      const url = composite(base, layout.layers).toDataURL("image/png");
+      const output = im ? renderBase(im, layout, 4096) : base;
+      const review = auditArtwork(output, layout.layers, "编辑稿");
+      const url = composite(output, layout.layers).toDataURL("image/png");
       const version: StudioNode = {
         id: crypto.randomUUID(),
         type: "studioNode",
@@ -389,7 +401,7 @@ export function ArtworkEditor({
           artwork: {
             sourceId: resolved.source.id,
             sourceStamp: sourceStamp(src),
-            layout,
+            layout: { ...layout, review },
           },
         },
       };
@@ -579,6 +591,15 @@ export function ArtworkEditor({
             )}
           </div>
           <aside className="skill-author space-y-3 p-4">
+            {quality && (
+              <div className="space-y-1 rounded border border-[var(--border)] p-2 text-xs" aria-live="polite">
+                <strong>原图、灰度与缩略图检查</strong>
+                <p>检查字框与重叠 · 最低 P10 对比度 {quality.minContrast == null ? "待复核" : quality.minContrast + "∶1"}</p>
+                <p>缩到 168px 宽时，标题约 {quality.thumbnailTitlePx}px</p>
+                {quality.warnings.map(message => <p key={message} className="text-[var(--down)]">{message}</p>)}
+                <p className="text-[var(--ink-2)]">请切换预览，复核包装、文字和主体遮挡。</p>
+              </div>
+            )}
             {(tool === "type" || tool === "split" || tool === "mark") && (
               <fieldset disabled={scan} className="space-y-2 text-xs">
                 <h3 className="text-sm font-semibold">
@@ -782,6 +803,19 @@ export function ArtworkEditor({
                           editLayer(selectedLayer.id, { text: e.target.value })
                         }
                       />
+                    </label>
+                    <label>
+                      字体
+                      <input className="studio-field" placeholder="系统无衬线" maxLength={100}
+                        value={selectedLayer.fontFamily || ""}
+                        onChange={e => editLayer(selectedLayer.id, { fontFamily: e.target.value })} />
+                    </label>
+                    <label>
+                      字重
+                      <select className="studio-field" value={selectedLayer.weight ?? 600}
+                        onChange={e => editLayer(selectedLayer.id, { weight: Number(e.target.value) })}>
+                        {[300, 400, 500, 600, 700, 800, 900].map(n => <option key={n} value={n}>{n}</option>)}
+                      </select>
                     </label>
                     {textAudit && base && (
                       <div className="space-y-1 rounded border border-[var(--border)] bg-[var(--page)] p-2 text-xs">
@@ -999,8 +1033,11 @@ export function ArtworkEditor({
               setExporting(true);
               setErr("");
               try {
+                const output = im ? renderBase(im, layout, 4096) : base;
+                const { warnings } = auditArtwork(output, layout.layers, "编辑稿");
+                if (warnings.length && !window.confirm([...warnings, "已人工复核，继续导出？"].join("\n"))) return;
                 await exportArtwork(format, node.data.label, [
-                  { base, layers: layout.layers, name: node.data.label },
+                  { base: output, layers: layout.layers, name: node.data.label },
                 ]);
                 activity("export", format, project.id, project.teamId ?? activeTeamId);
               } catch (e) {

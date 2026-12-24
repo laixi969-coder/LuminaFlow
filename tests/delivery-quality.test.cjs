@@ -1,0 +1,220 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const load = require("jiti").createJiti(__filename, { alias: { "@": path.resolve(__dirname, "../src") } });
+const { routeSkills } = load("@/lib/director/routing");
+const { makePlan, pricePlan, verifyPlan, signature, completed, cost } = load("@/lib/director/plan");
+const { readReview } = load("@/lib/director/run");
+const { qualityCheck, validateReview, validateOutcome, skuFindings, skuAreas, grade } =
+  load("@/lib/director/quality");
+const { readOffer, updateAmount } = load("@/lib/director/commerce");
+const { deliveryArchive } = load("@/lib/director/files");
+const { sourceStamp } = load("@/lib/artwork/layout");
+const { kitPlan } = load("@/lib/kit");
+const Zip = require("jszip");
+function plan(request, extra = {}) {
+  const p = {
+    id: "project",
+    name: "测试项目",
+    ...makePlan({ request, selection: routeSkills(request), mode: "live", strategy: "auto", ...extra }),
+  };
+  verifyPlan(p);
+  return p;
+}
+const node = (p, id) => p.nodes.find((n) => n.id === id).data;
+function done(p, copy = "春山乌龙") {
+  for (const s of p.director.steps) {
+    const data = node(p, s.id);
+    data.status = "done";
+    if (data.nodeType === "text") data.content = copy;
+    else {
+      data.outputUrl = "/" + s.id + ".png";
+      data.outputMediaType = s.action === "video" || s.action === "assemble" ? "video" : "image";
+    }
+    if (s.action === "layout")
+      data.artwork = {
+        sourceId: s.inputs[0],
+        sourceStamp: sourceStamp(node(p, s.inputs[0]).outputUrl),
+        layout: {
+          layers: [
+            { kind: "text", role: "title", text: p.director.title },
+            { kind: "text", role: "price", text: "¥" + p.director.price },
+          ],
+        },
+      };
+    data.inputStamp = signature(p, s);
+  }
+  return p;
+}
+test("copy-only requests constrain both local and model-selected plans, preserving genuine layout reviews", () => {
+  for (const request of [
+    "只写一条春山乌龙小红书发布文案，不要图片或视频",
+    "只要口播脚本，不要生图",
+    "纯文案，不用视频",
+    "只要小红书发布文案，不要图片，不要视频",
+  ]) {
+    for (const selection of [routeSkills(request), ["poster-production", "short-video-storyboard"]]) {
+      const p = plan(request, { selection });
+      assert.equal(cost(p.director.steps), 0);
+      assert.deepEqual(
+        p.director.steps.filter((s) => s.deliver).map((s) => s.action),
+        ["write"],
+      );
+    }
+  }
+  assert.deepEqual(routeSkills("纯文字海报重心失衡"), ["visual-layout"]);
+});
+test("confirmed offers distinguish discounts, exclusions, duplicate claims and ambiguous amounts", () => {
+  assert.equal(readOffer("原价 39 元，活动价 29 元，仅显示活动价").display, "29");
+  const offer = readOffer("满 100 元减 20 元，到手价 28 元");
+  assert.deepEqual([offer.threshold, offer.discount, offer.display], ["100", "20", "28"]);
+  assert.equal(readOffer("满100减20").display, "");
+  assert.equal(readOffer("售价28元，不显示价格").display, "");
+  assert.throws(() => readOffer("售价39元，售价29元"), /多个金额/);
+  assert.throws(() => readOffer("29元、39元"), /多个金额/);
+  assert.equal(
+    updateAmount("28瓶，满128元，活动价28元，¥28.00", "28", "19.90"),
+    "28瓶，满128元，活动价19.90元，¥19.90",
+  );
+});
+test("ordered pixel dimensions and file formats survive planning and cannot drift", () => {
+  const p = plan(
+    "给春山乌龙做一张上新海报，尺寸1080×1920，原价39元，活动价29元，仅显示活动价，交付可编辑PSD，不要PNG",
+  );
+  const out = p.director.manifest[0];
+  assert.deepEqual([out.width, out.height, out.ratio, out.formats], [1080, 1920, "9:16", ["PSD"]]);
+  out.width = 1024;
+  assert.throws(() => verifyPlan(p));
+  assert.throws(() => plan("做一张1:1海报，尺寸1080×1920"), /画幅/);
+  assert.throws(() => plan("做一张海报，交付PDF"), /PDF/);
+  assert.deepEqual(plan("做一张1080x1440海报，输出 PNG、SVG 和 PSD").director.manifest[0].formats, [
+    "PNG",
+    "SVG",
+    "PSD",
+  ]);
+});
+test("home repricing validates product, amount and selected sizes and never buys another image", () => {
+  const p = done(
+    plan("给春山乌龙做1张1:1海报和1张9:16海报，售价28元，副标题「仅28元」", { productKey: "TEA28" }),
+  );
+  const prompt = "只把春山乌龙所有海报的价格从28元改为19.90元";
+  for (const invalid of [
+    prompt.replace("春山乌龙", "龙井茶"),
+    prompt.replace("28元", "38元"),
+    "只把所有龙井茶海报价格改为19.90元",
+  ])
+    assert.throws(() => pricePlan(invalid, [p], ""), /不匹配/);
+  assert.throws(() => pricePlan(prompt, [p], "project", "TEA38"), /不匹配/);
+  const next = pricePlan(prompt, [p], "project", "TEA28");
+  const d = verifyPlan(next);
+  assert.deepEqual(
+    d.manifest.map((x) => x.ratio),
+    ["1:1", "9:16"],
+  );
+  assert.equal(d.design.subtitle, "仅19.90元");
+  assert.equal(cost(d.steps), 0);
+  assert.equal(p.director.price, "28");
+  assert.deepEqual(
+    pricePlan(prompt.replace("所有", "9:16"), [p], "").director.manifest.map((x) => x.ratio),
+    ["9:16"],
+  );
+});
+test("visual and subtitle dependencies have different revision scopes", () => {
+  const p = done(plan("拍一条15秒竖屏广告，3个镜头，分别3秒、4秒、8秒，配字幕"));
+  const d = p.director;
+  const script = node(p, d.steps.find((s) => s.purpose === "script").id);
+  const lines = d.cut.seconds.map((n, i) => ({ visual: "产品" + i, voice: "", caption: "28元" }));
+  script.content = JSON.stringify(lines);
+  const media = d.steps.filter((s) => s.shot !== undefined);
+  const edit = d.steps.find((s) => s.action === "assemble");
+  for (const s of [...media, edit]) node(p, s.id).inputStamp = signature(p, s);
+  lines[1].caption = "19元";
+  script.content = JSON.stringify(lines);
+  assert.ok(media.every((s) => completed(p, s)));
+  assert.equal(completed(p, edit), false);
+  lines[1].visual = "更换镜头";
+  script.content = JSON.stringify(lines);
+  assert.deepEqual([...new Set(media.filter((s) => !completed(p, s)).map((s) => s.shot))], [1]);
+});
+test("a client bundle requires current approval, facts and resolved comments, even after caching", async () => {
+  const p = done(
+    plan("只写通勤杯小红书发布文案", {
+      facts: { verified: "一键锁扣｜包装", pending: "24小时不漏", forbidden: "全网第一", audience: "通勤" },
+    }),
+    "一键锁扣",
+  );
+  const item = node(p, p.director.steps.find((s) => s.deliver).id);
+  await assert.rejects(deliveryArchive(p), /人工验收/);
+  const draft = await Zip.loadAsync(await (await deliveryArchive(p, true)).arrayBuffer());
+  assert.ok(draft.files["制作计划.json"]);
+  const report = {
+    decision: "accept",
+    stamp: qualityCheck(p).stamp,
+    edition: 1,
+    reviewer: "设计",
+    at: new Date().toISOString(),
+    note: "核对实物与包装",
+    scores: [5, 4, 4, 4, 4, 4],
+  };
+  assert.equal(grade(report.scores), 85);
+  assert.throws(() => validateReview({ ...report, scores: [4, 5, 5, 5, 5, 5] }), /商品/);
+  p.director.qualityReports = [report];
+  const file = await deliveryArchive(p);
+  const z = await Zip.loadAsync(await file.arrayBuffer());
+  assert.equal(Object.keys(z.files).length, 1);
+  assert.equal(await Object.values(z.files)[0].async("string"), "一键锁扣");
+  p.nodes.push({ id: "feedback", data: { label: "净含量不一致", reviewState: "open" } });
+  await assert.rejects(deliveryArchive(p), /未解决/);
+  p.nodes.at(-1).data.reviewPriority = "suggestion";
+  assert.equal(qualityCheck(p).errors.length, 0);
+  assert.equal(qualityCheck(p).warnings.length, 1);
+  p.nodes.pop();
+  const n = p.nodes.find((n) => n.data === item);
+  n.data = { ...item, content: "倒放24小时不漏，全网第一" };
+  assert.equal(qualityCheck(p).approved, false);
+  await assert.rejects(deliveryArchive(p), /待核实/);
+  n.data = { ...item, content: "细看锁扣" };
+  await assert.rejects(deliveryArchive(p), /人工验收/);
+  assert.throws(
+    () =>
+      validateOutcome({
+        channel: "测试",
+        edition: 1,
+        stamp: "a",
+        lessons: "",
+        impressions: 15,
+        clicks: 20,
+        orders: 0,
+      }),
+    /曝光/,
+  );
+});
+test("vague verdicts and mismatched package quantities require human verification", () => {
+  assert.equal(readReview('{"decision":"pass","reason":"可以"}').decision, "manual");
+  const fields = skuAreas.map((area) => ({
+    area,
+    position: "正面",
+    original: "净含量 120ml",
+    candidate: "净含量 120ml",
+    result: "一致",
+  }));
+  assert.match(skuFindings(fields), /120ml/);
+  fields[2].candidate = "净含量 150ml";
+  assert.equal(skuFindings(fields), undefined);
+  assert.equal(skuFindings(fields.slice(1)), undefined);
+});
+test("batch outputs cannot be treated as approved or silently resubmitted", () => {
+  const slots = ["白底主图", "卖点图 #1"];
+  const tasks = slots.map((slot, i) => ({
+    id: String(i),
+    kit: { slot, trial: !i, signature: "sku", decision: i ? "review" : "accepted", accepted: !i },
+    outputUrl: "/out",
+    status: "succeeded",
+  }));
+  const batch = () => kitPlan(slots, tasks, "sku", slots[0]);
+  assert.equal(batch().review.length, 1);
+  assert.equal(batch().saved.length, 1);
+  assert.equal(batch().remaining.length, 0);
+  tasks[1].kit.decision = "rejected";
+  assert.deepEqual(batch().remaining, [slots[1]]);
+});

@@ -1,3 +1,4 @@
+import { assertRelease, qualityCheck } from "./quality";
 import {
   composite,
   loadImage,
@@ -7,9 +8,8 @@ import {
   sourceStamp,
   toBlob,
   toSvg,
-  type ArtLayer,
 } from "@/lib/artwork/layout";
-import { parseProof } from "@/lib/artwork/typeProof";
+import { posterArtwork } from "@/lib/artwork/poster";
 import type { CanvasProject, StudioNode } from "@/types/studio";
 import { completed, verifyPlan, type DirectorPlan } from "./plan";
 import { shots, subtitles, scriptText } from "./film";
@@ -20,31 +20,50 @@ function ratioMatches(width: number, height: number, ratio: string) {
   const [a, b] = ratio.split(":").map(Number);
   return Math.abs(width * b - height * a) <= Math.max(a, b);
 }
-export async function fitRatio(url: string, ratio: string) {
-  const im = await loadImage(url);
-  if (ratioMatches(im.naturalWidth, im.naturalHeight, ratio)) return;
+export async function fitRatio(url: string, ratio: string, width?: number, height?: number) {
   const [a, b] = ratio.split(":").map(Number);
+  if (
+    ![a, b].every((n) => Number.isSafeInteger(n) && n >= 1 && n <= 4096) ||
+    ((width !== undefined || height !== undefined) &&
+      (!width ||
+        !height ||
+        !Number.isSafeInteger(width) ||
+        !Number.isSafeInteger(height) ||
+        Math.max(width, height) > 4096 ||
+        Math.min(width, height) < 1 ||
+        width * b !== height * a))
+  )
+    throw Error("交付画幅与像素不一致，请检查图片规格");
+  const im = await loadImage(url);
+  const padded = !ratioMatches(im.naturalWidth, im.naturalHeight, ratio);
+  if (!padded && (!width || (width === im.naturalWidth && height === im.naturalHeight))) return;
   const unit = Math.min(
     Math.floor(4096 / Math.max(a, b)),
     Math.ceil(Math.max(im.naturalWidth / a, im.naturalHeight / b)),
   );
-  const c = newCanvas(a * unit, b * unit),
-    ctx = c.getContext("2d")!;
-  const scale = Math.min(1, c.width / im.naturalWidth, c.height / im.naturalHeight),
-    w = im.naturalWidth * scale,
-    h = im.naturalHeight * scale;
-  ctx.filter = "blur(35px)";
-  ctx.drawImage(im, -120, -120, c.width + 240, c.height + 240);
-  ctx.filter = "none";
+  const c = newCanvas(width ?? a * unit, height ?? b * unit);
+  const ctx = c.getContext("2d")!;
+  ctx.imageSmoothingQuality = "high";
+  const scale = Math.min(c.width / im.naturalWidth, c.height / im.naturalHeight, width ? Infinity : 1);
+  if (padded) {
+    ctx.filter = "blur(35px)";
+    ctx.drawImage(im, -120, -120, c.width + 240, c.height + 240);
+    ctx.filter = "none";
+  }
+  const w = padded ? im.naturalWidth * scale : c.width,
+    h = padded ? im.naturalHeight * scale : c.height;
   ctx.drawImage(im, (c.width - w) / 2, (c.height - h) / 2, w, h);
-  return c.toDataURL();
+  return { url: c.toDataURL(), padded, upscaled: scale > 1 };
 }
 
 export async function sample(d: DirectorPlan, node: StudioNode, reference?: string) {
   const [x, y] = (node.data.aspectRatio || "3:4").split(":").map(Number);
   if (!x || !y || !Number.isFinite(x / y) || x / y < 0.25 || x / y > 4) throw Error("预览画幅不支持");
-  const w = Math.round((1440 * x) / Math.max(x, y)),
-    h = Math.round((1440 * y) / Math.max(x, y));
+  const spec = d.steps.find((s) => s.id === node.id);
+  const w = spec?.width ?? Math.round((1440 * x) / Math.max(x, y)),
+    h = spec?.height ?? Math.round((1440 * y) / Math.max(x, y));
+  if (!Number.isSafeInteger(w) || !Number.isSafeInteger(h) || Math.min(w, h) < 1 || Math.max(w, h) > 4096)
+    throw Error("预览像素超出支持范围");
   const c = newCanvas(w, h),
     ctx = c.getContext("2d")!;
   const version = Number(node.data.label.match(/ (\d+)(?: ·|$)/)?.[1] || 1) - 1;
@@ -127,48 +146,13 @@ export async function sample(d: DirectorPlan, node: StudioNode, reference?: stri
   return c.toDataURL("image/jpeg", 0.92);
 }
 
-// Reserve a solid title band rather than relying on an image model to spell prices.
 export async function composePoster(d: DirectorPlan, source: StudioNode, typesetting?: string) {
   const url = source.data.outputUrl!;
-  const layout = newArtwork(),
-    base = renderBase(await loadImage(url), layout, 4096);
-  const { width: w, height: h } = base;
-  const ctx = base.getContext("2d")!;
-  const measure = (text: string, size: number) => {
-    ctx.font = "600 " + size + "px sans-serif";
-    return ctx.measureText(text).width;
-  };
   const title = d.title.trim(),
     price = d.price ? "¥" + d.price : "";
   if (!title || (price && !/^¥\d+(\.\d{1,2})?$/.test(price))) throw Error("请核对海报标题和金额");
-  const ink = "#17372e",
-    background = "#fbf5e8";
-  function line(text: string, x: number, width: number) {
-    const size = Math.floor(
-      Math.min(w * 0.081, h * 0.095, ((width * w) / Math.max(1, measure(text, 100))) * 99),
-    );
-    if (size < 12) throw Error("文字过长或底图过小，无法安全排样");
-    return { text, x: x * w, w: width * w, size, y: h * 0.1 - size * 0.6, color: ink };
-  }
-  const priceFirst = price && (d.priceFirst || /^「?价格优先/.test(typesetting?.trim() ?? ""));
-  const layers = priceFirst
-    ? [line(price, 0.05, 0.28), line(title, 0.38, 0.57)]
-    : [line(title, 0.05, price ? 0.61 : 0.9), ...(price ? [line(price, 0.71, 0.25)] : [])];
-  const { art } = parseProof(
-    JSON.stringify({ width: w, height: h, layers, background, avoid: [[0, h * 0.2, w, h * 0.79]] }),
-    measure,
-  );
-  const band: ArtLayer = {
-    kind: "rect",
-    id: "title-band",
-    x: 0,
-    y: 0,
-    width: 1,
-    height: 0.2,
-    color: background,
-    text: "",
-  };
-  layout.layers = [band, ...art];
+  const priceFirst = !!price && (d.priceFirst ?? /^「?价格优先/.test(typesetting?.trim() ?? ""));
+  const { base, layout } = await posterArtwork(await loadImage(url), title, price, priceFirst, d.design);
   return {
     outputUrl: composite(base, layout.layers).toDataURL(),
     outputMediaType: "image" as const,
@@ -196,6 +180,7 @@ export function preparedDelivery(p?: CanvasProject) {
   return ready.file;
 }
 export async function deliveryArchive(p: CanvasProject, internal = false) {
+  if (!internal) assertRelease(p);
   const ready = preparedDelivery(p);
   if (ready && !internal) return ready;
   const d = verifyPlan(p),
@@ -256,7 +241,13 @@ export async function deliveryArchive(p: CanvasProject, internal = false) {
     }
     if (item.outputMediaType === "video") {
       const f = await videoBlob(item.outputUrl!);
-      await verifyClip(f, item.duration, s.expectedRatio);
+      await verifyClip(
+        f,
+        item.duration,
+        s.expectedRatio,
+        undefined,
+        s.action === "assemble" ? d.cut : undefined,
+      );
       zip.file(
         name + (f.type.includes("webm") ? ".webm" : f.type.includes("quicktime") ? ".mov" : ".mp4"),
         f,
@@ -266,13 +257,45 @@ export async function deliveryArchive(p: CanvasProject, internal = false) {
     const image = await loadImage(item.outputUrl!);
     if (s.expectedRatio && !ratioMatches(image.naturalWidth, image.naturalHeight, s.expectedRatio))
       throw Error(item.label + " 与计划画幅不符，请重新校验");
+    if (
+      (s.width !== undefined && s.width !== image.naturalWidth) ||
+      (s.height !== undefined && s.height !== image.naturalHeight)
+    )
+      throw Error(item.label + " 与交付像素不符，请重新校验");
+    const formats =
+      preview && (item.nodeType === "video" || item.nodeType === "video-compose")
+        ? ["PNG"]
+        : (s.formats ?? (item.artwork ? ["PNG", "SVG"] : ["PNG"]));
+    if (!formats.length || formats.some((f) => !["PNG", "JPEG", "SVG", "PSD"].includes(f)))
+      throw Error(item.label + " 的图片交付格式无效");
     const raster = renderBase(image, newArtwork(), Math.max(image.naturalWidth, image.naturalHeight));
-    zip.file(name + ".png", await toBlob(raster));
+    if (formats.includes("PNG")) zip.file(name + ".png", await toBlob(raster));
+    if (formats.includes("JPEG")) {
+      const jpeg = newCanvas(raster.width, raster.height);
+      const ctx = jpeg.getContext("2d")!;
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, jpeg.width, jpeg.height);
+      ctx.drawImage(raster, 0, 0);
+      zip.file(name + ".jpg", await toBlob(jpeg, "image/jpeg"));
+    }
+    let base = raster;
     if (item.artwork) {
       const art = item.artwork,
         src = p.nodes.find((n) => n.id === art.sourceId)?.data.outputUrl;
       if (!src || sourceStamp(src) !== art.sourceStamp) throw Error("海报底图已修改，请重新排样");
-      zip.file(name + ".svg", toSvg(renderBase(await loadImage(src), art.layout, 4096), art.layout.layers));
+      if (formats.includes("SVG") || formats.includes("PSD")) {
+        base = renderBase(await loadImage(src), art.layout, 4096);
+        if (base.width !== raster.width || base.height !== raster.height)
+          throw Error(item.label + " 的可编辑底图与成品像素不符");
+      }
+    }
+    if (formats.includes("SVG")) {
+      if (!item.artwork) throw Error(item.label + " 缺少可编辑图层，无法交付 SVG");
+      zip.file(name + ".svg", toSvg(base, item.artwork.layout.layers));
+    }
+    if (formats.includes("PSD")) {
+      const { artworkPsd } = await import("@/lib/artwork/export");
+      zip.file(name + ".psd", await artworkPsd([{ name, base, layers: item.artwork?.layout.layers ?? [] }]));
     }
   }
   if (!items.length) throw Error("没有可交付的文件");
@@ -283,6 +306,14 @@ export async function deliveryArchive(p: CanvasProject, internal = false) {
       JSON.stringify(
         {
           edition: d.edition ?? 1,
+          productKey: d.productKey,
+          productName: d.productName,
+          facts: d.facts,
+          offer: d.offer,
+          quality: qualityCheck(p),
+          qualityReports: d.qualityReports,
+          outcomes: d.outcomes,
+          choice: d.choice,
           request: d.request,
           steps: d.steps,
           title: d.title,
@@ -312,9 +343,28 @@ async function videoBlob(url: string) {
   return f;
 }
 
-// Check the same encoded file that will be exported. The image API accepts at most
-// four JPEGs. Each sheet has up to three rows of three time samples per shot.
-async function verifyClip(blob: Blob, duration?: string, ratio?: string, seconds?: number[]) {
+// Keep at most four bounded JPEGs. The original product occupies its own slot
+// so an image of a keyframe cannot pass as evidence of the delivered product.
+function reviewJpeg(canvas: HTMLCanvasElement) {
+  for (const quality of [0.84, 0.69, 0.52]) {
+    const url = canvas.toDataURL("image/jpeg", quality);
+    if (url.length <= 360000) return url;
+  }
+  const smaller = newCanvas(canvas.width * 0.75, canvas.height * 0.75);
+  smaller.getContext("2d")!.drawImage(canvas, 0, 0, smaller.width, smaller.height);
+  const jpeg = smaller.toDataURL("image/jpeg", 0.55);
+  if (jpeg.length > 360000) throw Error("成片抽帧过大，请人工检查");
+  return jpeg;
+}
+
+async function verifyClip(
+  blob: Blob,
+  duration?: string,
+  ratio?: string,
+  seconds?: number[],
+  cut?: DirectorPlan["cut"],
+  productUrl?: string,
+) {
   const v = document.createElement("video"),
     url = URL.createObjectURL(blob);
   const wait = (event: "loadedmetadata" | "seeked") =>
@@ -345,35 +395,61 @@ async function verifyClip(blob: Blob, duration?: string, ratio?: string, seconds
       !v.videoWidth ||
       !v.videoHeight ||
       (ratio && !ratioMatches(v.videoWidth, v.videoHeight, ratio)) ||
+      (cut?.width !== undefined && v.videoWidth !== cut.width) ||
+      (cut?.height !== undefined && v.videoHeight !== cut.height) ||
       !Number.isFinite(v.duration) ||
       v.duration <= 0 ||
-      (duration && Math.abs(v.duration - parseFloat(duration)) > 0.5)
+      (duration && Math.abs(v.duration - parseFloat(duration)) > 2 / 24)
     )
       throw Error("视频实际时长或画面不符合计划，请核对原片");
     const referenceImages: string[] = [];
     if (seconds) {
-      const scale = 288 / Math.max(v.videoWidth, v.videoHeight);
+      if (productUrl) {
+        const product = await loadImage(productUrl);
+        const scale = Math.min(1, 800 / Math.max(product.naturalWidth, product.naturalHeight));
+        const photo = newCanvas(product.naturalWidth * scale, product.naturalHeight * scale);
+        const ctx = photo.getContext("2d")!;
+        ctx.fillStyle = "white";
+        ctx.fillRect(0, 0, photo.width, photo.height);
+        ctx.drawImage(product, 0, 0, photo.width, photo.height);
+        referenceImages.push(reviewJpeg(photo));
+      }
+      const perSheet = Math.ceil(seconds.length / (4 - referenceImages.length));
+      const longSide = perSheet <= 2 ? 360 : 288;
+      const scale = longSide / Math.max(v.videoWidth, v.videoHeight);
       const w = Math.max(1, Math.round(v.videoWidth * scale)),
         h = Math.max(1, Math.round(v.videoHeight * scale));
       let time = 0;
-      for (let first = 0; first < seconds.length; first += 3) {
-        const rows = Math.min(3, seconds.length - first);
-        const sheet = newCanvas(w * 3, h * rows),
+      for (let first = 0; first < seconds.length; first += perSheet) {
+        const rows = Math.min(perSheet, seconds.length - first);
+        const sheet = newCanvas(w * 6, h * rows),
           ctx = sheet.getContext("2d")!;
         for (let row = 0; row < rows; row++) {
           const length = seconds[first + row];
-          for (const [column, fraction] of [0.15, 0.5, 0.85].entries()) {
+          // Seek inside the first and last frames of the 24fps edit, on both sides of each cut.
+          const edge = 1 / 48;
+          const times = [edge, length * 0.15, length * 0.5, length * 0.85, length - edge];
+          for (const [column, offset] of times.entries()) {
             const seek = wait("seeked");
-            v.currentTime = Math.min(v.duration - 0.02, time + length * fraction);
+            v.currentTime = Math.min(v.duration - edge, time + offset);
             await seek;
             ctx.drawImage(v, column * w, row * h, w, h);
+            if (column === 2)
+              ctx.drawImage(
+                v,
+                v.videoWidth / 4,
+                v.videoHeight / 4,
+                v.videoWidth / 2,
+                v.videoHeight / 2,
+                5 * w,
+                row * h,
+                w,
+                h,
+              );
           }
           time += length;
         }
-        let jpeg = sheet.toDataURL("image/jpeg", 0.83);
-        if (jpeg.length > 360000) jpeg = sheet.toDataURL("image/jpeg", 0.55);
-        if (jpeg.length > 360000) throw Error("成片抽帧过大，请人工检查");
-        referenceImages.push(jpeg);
+        referenceImages.push(reviewJpeg(sheet));
       }
     }
     return {
@@ -387,11 +463,19 @@ async function verifyClip(blob: Blob, duration?: string, ratio?: string, seconds
   }
 }
 
-export async function filmEvidence(data: StudioNode["data"], cut?: DirectorPlan["cut"]) {
+export async function filmEvidence(data: StudioNode["data"], cut?: DirectorPlan["cut"], productUrl?: string) {
   const file = await videoBlob(data.outputUrl!);
   const seconds = cut?.seconds ?? [parseFloat(data.duration!)];
-  const result = await verifyClip(file, data.duration, data.aspectRatio, seconds);
-  result.evidence += " · " + seconds.length + " 镜共抽取 " + seconds.length * 3 + " 帧";
+  const result = await verifyClip(file, data.duration, data.aspectRatio, seconds, cut, productUrl);
+  result.evidence +=
+    " · " +
+    seconds.length +
+    " 镜共抽取 " +
+    seconds.length * 5 +
+    " 帧。" +
+    (productUrl ? "图 1 是商品原图，从图 2 开始是成片。" : "未提供商品原图，不能核实与实物一致。") +
+    "成片按图片顺序从上到下每行一镜。前五列依次是镜头起始、15%、50%、85%、结尾。第六列是中帧中心区域两倍放大，并非下一镜。" +
+    "请对照商品外形、包装和标识，比较前一行末帧与下一行首帧的动作、光色和空间衔接。";
   if (cut?.narration || cut?.music) {
     const audio = await new OfflineAudioContext(1, 1, 16000).decodeAudioData(await file.arrayBuffer());
     if (!audio.getChannelData(0).some((v) => Math.abs(v) > 0.0001))

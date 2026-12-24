@@ -85,6 +85,7 @@ export function CanvasReview({
   const [decision, decide] = useState("");
   const batch = reviewBatch(project, ids);
   const instructions = batch.conflicts.length ? decision : batch.comments.join("\n");
+  const [suggestion,suggest]=useState(false);
   const [comment, setComment] = useState("");
   const [url, setUrl] = useState("");
   const [title, setTitle] = useState("");
@@ -141,7 +142,7 @@ export function CanvasReview({
         content,
         status: "done",
         ...(isNote
-          ? { reviewState: "open" as const }
+          ? { reviewState: "open" as const,reviewPriority:suggestion?"suggestion" as const:"blocking" as const,reviewEdition:project.director?.edition??1 }
           : { referenceLink: link }),
       },
     );
@@ -299,6 +300,7 @@ export function CanvasReview({
                 {tab === "修改意见" ? "保存意见" : "加入参考"}
               </button>
             </form>
+            {tab==="修改意见"&&<label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={suggestion} onChange={e=>suggest(e.target.checked)}/>普通建议，保留记录但允许验收</label>}
             {tab === "修改意见" && ids.length > 0 && (
               <section className="space-y-2 text-xs">
                 <strong>
@@ -380,8 +382,9 @@ export function CanvasReview({
                       </label>
                       {note && (
                         <span>
+                          {node.data.reviewEdition && "V"+node.data.reviewEdition+" · "}
                           {node.data.reviewState === "open"
-                            ? "待处理"
+                            ? node.data.reviewPriority==="suggestion"?"建议":"待处理"
                             : "已解决"}
                         </span>
                       )}

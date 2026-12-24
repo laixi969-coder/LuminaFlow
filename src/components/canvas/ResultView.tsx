@@ -258,7 +258,24 @@ export function ResultView({
                   ? "同步所有海报的标题与价签。"
                   : ""}
                 沿用底图 · 新增 0 媒体积分。
-                {needsCheck ? "重新验收会调用视觉模型，费用另计。" : "本地排样，不调用模型。"}
+                <br />
+                影响范围 ·{" "}
+                {plan.steps
+                  .filter(
+                    (s) =>
+                      s.action === "layout" ||
+                      ((s.deliver || s.purpose === "script") &&
+                        s.action === "write" &&
+                        plan.price &&
+                        p.nodes.find((n) => n.id === s.id)?.data.content?.includes(plan.price)),
+                  )
+                  .map((s) =>
+                    [p.nodes.find((n) => n.id === s.id)?.data.label, s.expectedRatio]
+                      .filter(Boolean)
+                      .join(" "),
+                  )
+                  .join("、")}
+                。{needsCheck ? "重新验收会调用视觉模型，费用另计。" : "本地排样，不调用模型。"}
               </p>
               {changed && !before && (
                 <div className="flex gap-2">
@@ -332,7 +349,11 @@ export function ResultView({
             </>
           )}
           {!before && scope.locked && (
-            <p>{data.approved ? "当前作品已定稿，请先解除定稿再修改。" : "相关作品已定稿，请在所有作品中解除锁定后再修改。"}</p>
+            <p>
+              {data.approved
+                ? "当前作品已定稿，请先解除定稿再修改。"
+                : "相关作品已定稿，请在所有作品中解除锁定后再修改。"}
+            </p>
           )}
           {error && (
             <p role="alert" className="text-[var(--down)]">

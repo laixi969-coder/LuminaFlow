@@ -2,12 +2,27 @@ import type { ApiProviderConfig, CanvasProject, GenerationTask, StudioNode } fro
 import { referenceLimit } from "./skills/references";
 import { sourceStamp } from "./artwork/layout";
 
-const media = (n: StudioNode) => ["image", "video"].includes(n.data.nodeType);
+const media = (n: StudioNode) => ["image", "video", "video-compose"].includes(n.data.nodeType);
+export function checkTimelineInputs(parents: StudioNode[], scheduled = new Set<string>()) {
+  const clips = parents.filter(({ data }) =>
+    ["video", "video-compose"].includes(data.nodeType) ||
+    (data.nodeType === "upload" && data.outputMediaType === "video"));
+  if (!clips.length) throw Error("请先连接视频片段再合成");
+  for (const { id, data } of clips)
+    if (!scheduled.has(id) && (data.status !== "done" || !data.outputUrl || data.outputMediaType !== "video"))
+      throw Error("请先完成视频片段「" + data.label + "」");
+  for (const { data } of parents)
+    if (data.nodeType === "audio" && !Object.values(data.timeline?.tracks ?? {}).some(t => t?.url))
+      throw Error("请在「" + data.label + "」中添加音轨");
+}
 
 // Match the inputs read by runSingleNode. Ignore changes to position, selection,
 // UI status, and the result of the node itself. Never store raw provider settings.
 export function mediaInputStamp(node: StudioNode, parents: StudioNode[], api: ApiProviderConfig, accent: string) {
   const d = node.data;
+  if (d.nodeType === "video-compose")
+    return sourceStamp(JSON.stringify([d.aspectRatio, d.timeline, parents.map(({ id, data }) =>
+      [id, data.outputUrl && sourceStamp(data.outputUrl), data.duration, data.timeline, data.content])]));
   const video = d.nodeType === "video";
   const protocol = video ? api.videoProtocol : api.imageProtocol;
   return sourceStamp(JSON.stringify([
@@ -54,6 +69,15 @@ export function affectedPlan(project: CanvasProject, api: ApiProviderConfig, acc
         continue;
       }
       if (d.remake) throw new Error(`${d.label} 属于同款流程，请使用同款运行`);
+      if (d.nodeType === "video-compose") {
+        checkTimelineInputs(inputs, changed);
+        const stamp = mediaInputStamp(node, inputs, api, accent);
+        if (!downstream && d.status === "done" && d.outputUrl && d.inputStamp === stamp) continue;
+        changed.add(node.id);
+        steps.push({ id: node.id, label: d.label, stamp, credits: 0,
+          reason: downstream ? "上游将更新" : "按时间线合成" });
+        continue;
+      }
       if (d.outputUrl && !d.inputStamp) throw new Error(`${d.label} 缺少上次输入记录，请先单独运行`);
       for (const parent of inputs) {
         const p = parent.data;
@@ -65,7 +89,7 @@ export function affectedPlan(project: CanvasProject, api: ApiProviderConfig, acc
       const limit = d.nodeType === "video" ? 1 : referenceLimit(api.imageProtocol, d.model || api.imageModel);
       if (
         inputs.filter((n) => ["upload", "image"].includes(n.data.nodeType)).length > limit ||
-        inputs.some((n) => n.data.nodeType === "video")
+        inputs.some((n) => ["video", "video-compose"].includes(n.data.nodeType))
       )
         throw new Error(`${d.label} 最多支持 ${limit} 张参考图，请检查连线`);
       if (!d.prompt?.trim() && !inputs.length && !d.inputStamp)

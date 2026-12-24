@@ -1,17 +1,8 @@
 import type { DatabaseSync } from "node:sqlite";
-import { applicable, date, rated } from "./pricing";
+import { date, expenses, rated } from "./pricing";
 
 const dayMs = 86400000;
 const iso = (at: number) => new Date(at).toISOString().slice(0, 10);
-
-// Keep the model charge and the business API's own request fee as distinct ledger items.
-const expenses =
-  rated +
-  `, expenses AS (
-  SELECT at,visitor,team,'模型' category,provider,model item,currency,cost FROM rated WHERE payer='deployment'
-  UNION ALL
-  SELECT q.at,q.visitor,q.team,'API 接口费','luminaflow',q.route,rate.currency,rate.price
-  FROM requests q ${applicable("q", "at", "'luminaflow'", "q.route")} WHERE q.at>=? AND q.at<?)`;
 
 type Totals = { n: number; known: number; missing: number };
 type Window = {

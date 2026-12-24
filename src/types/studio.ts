@@ -135,12 +135,15 @@ export interface StudioNodeData extends Record<string, unknown> {
   outputNote?: string;
   shots?: ScriptShot[];
   lights?: LightSourceConfig[];
+  timeline?: import("@/lib/remake/timeline").Timeline;
   voiceTone?: string;
   voiceSpeed?: string;
   editMode?: string;
   referenceRole?: import("@/lib/skills/references").ReferenceRole;
   approved?: boolean;
   revisionNoteIds?: string[];
+  reviewPriority?: "blocking" | "suggestion";
+  reviewEdition?: number;
   reviewState?: "open" | "resolved";
   referenceLink?: string;
   artwork?: { sourceId: string; sourceStamp: string; layout: Artwork };
@@ -174,6 +177,7 @@ export interface ChatSession {
 }
 
 export interface CanvasSnapshot {
+  detachedPlan?: CanvasProject["director"];
   director?: CanvasProject["director"];
   id: string;
   label: string;
@@ -183,6 +187,7 @@ export interface CanvasSnapshot {
 }
 
 export interface CanvasProject {
+  detachedPlan?: import("@/lib/director/plan").DirectorPlan;
   director?: import("@/lib/director/plan").DirectorPlan;
   id: string;
   name: string;
@@ -301,7 +306,15 @@ export interface GenerationTask {
   outputMediaType?: "image" | "video";
   outputText?: string;
   outputs?: string[];
-  kit?: { signature: string; slot: string; trial: boolean; accepted: boolean; productId?: string };
+  kit?: {
+    signature: string;
+    slot: string;
+    trial: boolean;
+    accepted: boolean;
+    productId?: string;
+    decision?: "review" | "accepted" | "rejected";
+    reason?: string;
+  };
   origin?: { projectId: string; nodeId: string; teamId?: string };
   remake?: boolean;
   externalPoll?: ExternalPollRef;

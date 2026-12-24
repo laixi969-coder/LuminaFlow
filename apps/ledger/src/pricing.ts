@@ -16,3 +16,12 @@ export const rated = `WITH rated AS (
         WHEN 'second' THEN c.seconds*rate.price END
     END AS cost FROM calls c JOIN requests q ON q.id=c.request_id
     ${applicable("c", "at", "c.provider", "c.model")} WHERE c.at>=? AND c.at<?)`;
+
+// Keep the model charge and the business API's own request fee as distinct ledger items.
+export const expenses =
+  rated +
+  `, expenses AS (
+  SELECT at,visitor,team,project,route,'模型' category,provider,model item,currency,cost FROM rated WHERE payer='deployment'
+  UNION ALL
+  SELECT q.at,q.visitor,q.team,q.project,q.route,'API 接口费','luminaflow',q.route,rate.currency,rate.price
+  FROM requests q ${applicable("q", "at", "'luminaflow'", "q.route")} WHERE q.at>=? AND q.at<?)`;

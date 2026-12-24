@@ -1,4 +1,5 @@
 import type { CanvasProject } from "@/types/studio";
+import { qualityCheck } from "./quality";
 import { completed, cost, mediaCost, verifyPlan, type DirectorPlan } from "./plan";
 import { dependentIds } from "./revision";
 
@@ -34,7 +35,7 @@ export function projectTitle(p: CanvasProject) {
 export function packageName(p: CanvasProject, internal: boolean) {
   const d = verifyPlan(p);
   const name = [
-    d.mode === "preview" ? "预演样稿" : "交付",
+    d.mode === "preview" ? "预演样稿" : internal && !qualityCheck(p).approved ? "内部草稿" : "交付",
     projectTitle(p).slice(0, 48),
     hasPoster(d) && d.price && "¥" + d.price,
     editionLabel(d),
@@ -71,7 +72,7 @@ export function deliveryItems(p: CanvasProject) {
           ? ["TXT", ...(subtitles ? ["SRT"] : [])]
           : format === "video"
             ? ["视频原格式"]
-            : ["PNG", ...(data.artwork ? ["SVG"] : [])];
+            : (step.formats ?? ["PNG", ...(data.artwork ? ["SVG"] : [])]);
       return { step, node, stem, formats, subtitles };
     });
 }

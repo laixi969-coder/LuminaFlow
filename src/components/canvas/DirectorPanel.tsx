@@ -33,6 +33,7 @@ function RememberBrand({ project: p }: { project: CanvasProject }) {
   const team = useStudioStore((s) => s.activeTeamId);
   const saved = useStudioStore((s) => memoryFor(s.directorMemories, team, p.brandKitId));
   const [text, setText] = useState(saved?.text ?? "");
+  const [channel, setChannel] = useState(saved?.channel ?? "");
   const [status, setStatus] = useState("");
   if (!kit || team !== p.teamId) return null;
   return (
@@ -41,6 +42,14 @@ function RememberBrand({ project: p }: { project: CanvasProject }) {
       <p className="my-2 text-[var(--ink-2)]">
         只保存可复用的风格、构图和禁忌。下次同团队使用此品牌时自动带入，可在首页关闭。
       </p>
+      <input
+        value={channel}
+        maxLength={60}
+        onChange={(e) => setChannel(e.target.value)}
+        aria-label="品牌记忆适用渠道"
+        placeholder="适用渠道，留空表示通用"
+        className={field + " mb-2 w-full"}
+      />
       <textarea
         className={field + " w-full min-h-20 resize-y"}
         aria-label="品牌记忆内容"
@@ -64,11 +73,17 @@ function RememberBrand({ project: p }: { project: CanvasProject }) {
         </button>
         <button
           className="studio-secondary"
-          disabled={!text.trim() || saved?.text === text.trim()}
+          disabled={
+            !text.trim() ||
+            (saved?.text === text.trim() &&
+              saved?.channel === channel.trim() &&
+              saved?.projectId === p.id &&
+              saved.edition === (p.director?.edition ?? 1))
+          }
           onClick={() => {
             try {
               useStudioStore.setState((state) => ({
-                directorMemories: remember(state.directorMemories, state.activeTeamId, p, text),
+                directorMemories: remember(state.directorMemories, state.activeTeamId, p, text, channel),
               }));
               setStatus("已保存品牌记忆");
             } catch (e) {
@@ -150,7 +165,7 @@ export function DirectorPanel({
         <p className="my-3 break-words text-sm leading-relaxed">{plan.request}</p>
         {steps.some((s) => s.purpose === "film") && (
           <p className="mb-2 text-xs text-[var(--ink-2)]">
-            成片每镜抽取 3 帧送视觉模型检查，连续动作和声音细节请播放复核。
+            成片每镜抽取 5 个时间点送视觉模型检查，连续动作和声音细节请播放复核。
           </p>
         )}
         {plan.cut && (
@@ -164,14 +179,25 @@ export function DirectorPanel({
         {plan.cut && (
           <p className="mb-2 text-xs text-[var(--ink-2)]">
             {preview ? "仅预演分镜" : "合成 MP4"} ·{" "}
-            {[plan.cut.narration && "中文旁白", plan.cut.captions && "字幕", plan.cut.music && "合成配乐"]
+            {[plan.cut.narration && "自备旁白", plan.cut.captions && "字幕", plan.cut.music && "自备配乐"]
               .filter(Boolean)
-              .join(" / ") || "原片音轨"}
+              .join(" / ") || (/静音|无声|去掉原声|不要原声/.test(plan.request) ? "静音" : "原片音轨")}
           </p>
         )}
         <p className="text-xs leading-relaxed text-[var(--ink-2)]">
           交付 ·{" "}
-          {results.map((s) => [get(s.id).data.label, s.expectedRatio].filter(Boolean).join(" ")).join("、")}
+          {results
+            .map((s) =>
+              [
+                get(s.id).data.label,
+                s.expectedRatio,
+                s.width && s.width + "×" + s.height,
+                s.formats?.join("+"),
+              ]
+                .filter(Boolean)
+                .join(" "),
+            )
+            .join("、")}
         </p>
         <div className="mt-4 flex items-center justify-between text-xs">
           <b>制作进度</b>
