@@ -9,9 +9,9 @@ import { ProjectList } from "@/components/ProjectList";
 import { productionName, projectTitle } from "@/lib/director/delivery";
 import { visualLayout } from "@/data/designReviewSkills";
 import { wantsLayoutReview } from "@/data/visualLayout";
-import { memoryFor } from "@/lib/director/memory";
+import { brandHints, memoryInputs, undoMemory, type BrandMemory } from "@/lib/director/memory";
 import { startDirector } from "@/store/directorSessions";
-import { chosenDirection, makePlan, planSummary, pricePlan, revisedPrice } from "@/lib/director/plan";
+import { chosenDirection, makePlan, planSummary, pricePlan, isPriceRevision } from "@/lib/director/plan";
 import { directorExamples, routeSkills, isReviewOnly, skills as directorSkills } from "@/lib/director/routing";
 import { submissionNotice } from "@/lib/api/taskProgress";
 import { operationHeaders } from "@/lib/operations/activity";
@@ -38,7 +38,7 @@ import {
 } from "lucide-react";
 import { TaskStarts, starterText } from "@/components/skills/TaskStarts";
 import { ReferenceRoles } from "@/components/skills/ReferenceRoles";
-import { referenceInstructions, referenceLimit, type InputImage } from "@/lib/skills/references";
+import { productReference, referenceInstructions, referenceLimit, type InputImage } from "@/lib/skills/references";
 import {
   getWorkflow,
   searchSkills,
@@ -100,8 +100,13 @@ export default function HomePage() {
   const [choice,choose]=useState<DirectorPlan["choice"]>();
   const [facts,setFacts]=useState<CopyFacts>({audience:"",verified:"",pending:"",forbidden:""});
   const [memoryId,setMemoryId] = useState("");
-  const [skipBrandMemory,setSkipBrandMemory] = useState(false);
-  React.useEffect(()=>{ setSkipBrandMemory(false); setMemoryId(""); },[activeTeamId,activeBrandKitId]);
+  const [omittedHints, setOmittedHints] = useState<string[]>([]);
+  const [forgotten, setForgotten] = useState<BrandMemory>();
+  React.useEffect(() => {
+    setOmittedHints([]);
+    setForgotten(undefined);
+    setMemoryId("");
+  }, [activeTeamId, activeBrandKitId]);
   const [creationMode, setCreationMode] = useState<CreationMode>("agent");
   const [refMenuOpen, setRefMenuOpen] = useState(false);
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
@@ -192,24 +197,28 @@ export default function HomePage() {
   const activeBrandKit = brandKits.find((b) => b.id === activeBrandKitId) || null;
   const comparing=compareIdeas(prompt)&&!onlyText(prompt)&&!isReviewOnly(prompt);
   React.useEffect(()=>{choose(undefined);setFacts({audience:"",verified:"",pending:"",forbidden:""})},[activeTeamId,activeBrandKitId,productInfo?.id]);
-  const newPrice=directing&&revisedPrice(prompt);
+  const reprice=directing&&isPriceRevision(prompt);
   const routed=useMemo(()=>directing&&prompt.trim()?routeSkills(prompt):[],[directing,prompt]);
   const spec=useMemo(()=>{
-    if(!directing||newPrice||isReviewOnly(prompt))return {};
+    if(!directing||reprice||isReviewOnly(prompt))return {};
     try{return {summary:planSummary(prompt,routed,livePlan,planMode==="auto"?autoBudget:undefined)}}catch(e){return {error:e instanceof Error?e.message:"请核对制作要求"}}
-  },[prompt,routed,directing,newPrice,livePlan,planMode,autoBudget]);
-  const brandMemory=memoryFor(directorMemories,activeTeamId,activeBrandKit?.id);
-  const applies=!!brandMemory&&(!brandMemory.channel||prompt.includes(brandMemory.channel));
+  },[prompt,routed,directing,reprice,livePlan,planMode,autoBudget]);
   const scopedProjects=projects.filter(p=>(p.teamId??"team-personal")===activeTeamId&&(!activeBrandKit||p.brandKitId===activeBrandKit.id));
-  const memories=scopedProjects.filter(p=>!p.deleted && (newPrice
+  const memories=scopedProjects.filter(p=>!p.deleted && (reprice
     ? p.director?.steps.some(s=>s.action==="layout"&&p.nodes.some(n=>n.id===s.id&&n.data.status==="done"))
     : chosenDirection(p)));
   const memory=memories.find(p=>p.id===memoryId);
+  const hints = useMemo(
+    () => reprice || !directing ? [] :
+      brandHints(directorMemories, projects, activeTeamId, activeBrandKit?.id, prompt, memory?.id),
+    [reprice, directing, directorMemories, projects, activeTeamId, activeBrandKit, prompt, memory],
+  );
+  const applied = hints.filter((hint) => !omittedHints.includes(hint.id));
   const changes=useMemo(()=>{
-    if(!newPrice)return;
+    if(!reprice)return;
     try{return {director:pricePlan(prompt.trim(),scopedProjects,memory?.id??"",productInfo?.sku).director}}
     catch(e){return {error:(e as Error).message}}
-  },[newPrice,prompt,projects,memory,productInfo,activeTeamId,activeBrandKit]);
+  },[reprice,prompt,projects,memory,productInfo,activeTeamId,activeBrandKit]);
   const activeProducts = products.filter((p) => !p.deleted);
   const activeAssets = assets.filter((a) => !a.deleted);
   const recentWork=projects.filter(p=>!p.deleted&&p.id!=="proj-starter"&&(p.teamId??"team-personal")===activeTeamId);
@@ -293,7 +302,7 @@ export default function HomePage() {
 
     try {
       if(directing){
-        if(newPrice){
+        if(reprice){
           const {nodes,edges,director,brandKitId}=pricePlan(prompt.trim(),scopedProjects,memory?.id??"",productInfo?.sku);
           const p=createProject(productionName(director),nodes,edges,director,brandKitId);
           void startDirector(p.id);
@@ -322,17 +331,18 @@ export default function HomePage() {
         if(!selection.length)throw Error("请说明需要的成品，例如海报、商品套图、图文或广告短片");
         if(controller.signal.aborted)return;
         const latest=useStudioStore.getState()
+        const currentHints = brandHints(latest.directorMemories, latest.projects, activeTeamId, activeBrandKit?.id, prompt, memory?.id);
         if(latest.activeTeamId!==activeTeamId||latest.activeBrandKitId!==activeBrandKitId||
-          memoryFor(latest.directorMemories,activeTeamId,activeBrandKit?.id)!==brandMemory)
+          (memory && latest.projects.find((p) => p.id === memory.id) !== memory) ||
+          JSON.stringify(currentHints) !== JSON.stringify(hints))
           throw Error("团队、品牌或记忆已变更，请重新提交需求");
         const {nodes,edges,director}=makePlan({
           request:prompt.trim(),references:images,selection,shotCount,guides,budget:planMode==="auto"?autoBudget:undefined,brand:activeBrandKit,preference:designPreference,
           productKey:productInfo?.sku,productName:productInfo?.name,
           choice:comparing?choice:undefined,facts:Object.values(facts).some(v=>v.trim())?facts:undefined,
           product:productInfo&&[productInfo.name,productInfo.sku,productInfo.sellingPoints].join(" · "),
-          brandMemory:!applies||skipBrandMemory||memory?undefined:brandMemory?.text,
-          variant:memory?.director?.design?.variant??(applies&&!skipBrandMemory?brandMemory?.variant:undefined),
-          memory:memory&&[memory.director?.outcomes?.at(-1)?.lessons,chosenDirection(memory)].filter(Boolean).join("\n"),mode:livePlan?"live":"preview",strategy:planMode==="live"?"confirm":"auto",
+          ...memoryInputs(applied, memory),
+          mode:livePlan?"live":"preview",strategy:planMode==="live"?"confirm":"auto",
         });
         if(livePlan&&planMode==="auto"){
           const expected=makePlan({request:prompt.trim(),references:images,selection:routed,budget:autoBudget,mode:"live",strategy:"auto"});
@@ -835,43 +845,72 @@ export default function HomePage() {
                     {more ? "收起示例" : "更多示例"}
                   </button>
                 </div>
-                {changes&&<p className="text-xs text-[var(--accent)]">{changes.error||[changes.director?.title,"¥"+newPrice,...(changes.director?.manifest??[]).map(s=>s.name+" "+(s.ratio??"")),"仅更新以上海报，沿用底图"].join(" · ")}</p>}
-                {!newPrice&&<details className="text-xs leading-relaxed text-[var(--ink-2)]">
+                {changes && (
+                  <p className="text-xs" aria-live="polite">
+                    {changes.error ? (
+                      <span role="alert" className="text-[var(--down)]">{changes.error}</span>
+                    ) : changes.director && (
+                      <span className="text-[var(--accent)]">
+                        {[
+                          changes.director.title,
+                          "¥" + changes.director.price,
+                          ...(changes.director.manifest ?? []).map(s => s.name + " " + (s.ratio ?? "")),
+                          "仅更新以上海报，沿用底图",
+                        ].join(" · ")}
+                      </span>
+                    )}
+                  </p>
+                )}
+                {!reprice&&<details className="text-xs leading-relaxed text-[var(--ink-2)]">
                   <summary className="cursor-pointer">受众、商品证据与禁用说法{Object.values(facts).some(Boolean)?" · 已填写":""}</summary>
                   <div className="mt-2 grid gap-2 sm:grid-cols-2">{(["audience","verified","pending","forbidden"] as const).map((k,i)=><label key={k}>
                     {["受众、渠道与购买顾虑","已核实的卖点，每行按「卖点｜来源」填写","待核实，逐条填写关键词","禁止使用的词句，每行一条"][i]}
                     <textarea rows={2} className="studio-field" maxLength={500} value={facts[k]} placeholder={["通勤时担心包里漏水","一键锁扣｜产品说明书第 2 页","倒放 24 小时不漏","全网第一"][i]} onChange={e=>setFacts({...facts,[k]:e.target.value})}/>
                   </label>)}</div>
                 </details>}
-                {!newPrice&&activeBrandKit&&<p className="text-xs text-[var(--ink-2)]">沿用 {activeBrandKit.name} · {activeBrandKit.updatedAt?.slice(0,10)} · {[activeBrandKit.fontFamily,activeBrandKit.logoImage?"标志原件":activeBrandKit.logoText||"无标志",activeBrandKit.fixedModelImage&&(images.some(i=>i.role==="角色")?"改用本次角色":"固定模特")].filter(Boolean).join(" · ")}。请确认本次渠道授权、商品与价格。</p>}
-                {!newPrice&&memory&&<p className="text-xs">沿用 V{memory.director?.edition??1} 视觉方向 · 本次商品、优惠与素材需重新指定。{memory.director?.outcomes?.at(-1)?.lessons}</p>}
-                {!newPrice&&comparing&&<ConceptProofs request={prompt} brand={activeBrandKit} url={images.find(i=>!i.role||i.role==="商品外观")?.url} choice={choice} onChoose={choose}/>}
-                {!newPrice && brandMemory && !memory && (
-                  <div className="flex items-start gap-3 text-xs leading-relaxed text-[var(--ink-2)]">
-                    <label className="flex min-w-0 flex-1 items-start gap-2">
-                      <input
-                        type="checkbox"
-                        className="mt-1"
-                        disabled={!applies||submitting}
-                        checked={applies&&!skipBrandMemory}
-                        onChange={(e) => setSkipBrandMemory(!e.target.checked)}
-                      />
-                      <span className="break-words">{applies?"沿用品牌记忆":"未沿用，渠道不匹配"} · {brandMemory.channel||"通用"} · {scopedProjects.find(p=>p.id===brandMemory.projectId)?.name||"原项目"} V{brandMemory.edition??1} · {brandMemory.text}</span>
-                    </label>
-                    <button
-                      disabled={submitting}
-                      type="button"
-                      className="shrink-0 hover:text-[var(--accent)]"
-                      onClick={() => {
-                        useStudioStore.setState((s) => ({
-                          directorMemories: s.directorMemories.filter((m) => m !== brandMemory),
-                        }));
-                        setSkipBrandMemory(false);
-                      }}
-                    >
-                      忘记此条
-                    </button>
-                  </div>
+                {!reprice&&activeBrandKit&&<p className="text-xs text-[var(--ink-2)]">沿用 {activeBrandKit.name} · {activeBrandKit.updatedAt?.slice(0,10)} · {[activeBrandKit.fontFamily,activeBrandKit.logoImage?"标志原件":activeBrandKit.logoText||"无标志",activeBrandKit.fixedModelImage&&(images.some(i=>i.role==="角色")?"改用本次角色":"固定模特")].filter(Boolean).join(" · ")}。请确认本次渠道授权、商品与价格。</p>}
+                {!reprice&&memory&&<p className="text-xs">沿用 V{memory.director?.edition??1} 视觉方向 · 本次商品、优惠与素材需重新指定。</p>}
+                {!reprice&&comparing&&<ConceptProofs request={prompt} brand={activeBrandKit} url={productReference(images)} choice={choice} onChoose={choose}/>}
+                {!reprice && (!!hints.length || forgotten) && (
+                  <details className="text-xs leading-relaxed text-[var(--ink-2)]">
+                    <summary className="cursor-pointer">
+                      品牌记忆与渠道复盘 · 本次沿用 {applied.length} 条
+                      {applied.length > 0 && " · " + [...new Set(applied.map((h) => h.channel || "通用"))].join("、")}
+                    </summary>
+                    {hints.map(({ id, channel, text, projectId, edition, saved }) => (
+                      <div key={id} className="mt-2 flex items-start gap-3">
+                        <label className="flex min-w-0 flex-1 items-start gap-2">
+                          <input
+                            type="checkbox" className="mt-1" disabled={submitting}
+                            checked={!omittedHints.includes(id)}
+                            onChange={(e) => setOmittedHints(e.target.checked ? omittedHints.filter((key) => key !== id) : [...omittedHints, id])}
+                          />
+                          <span className="break-words">
+                            {channel || "通用"} · {saved ? "品牌约定" : "已验收项目的复盘建议"} · {scopedProjects.find((p) => p.id === projectId)?.name || "原项目"} V{edition}
+                            <br />{text || "原记忆仅含金额，本次已移除"}
+                          </span>
+                        </label>
+                        {saved && (
+                          <button disabled={submitting} type="button" className="shrink-0 hover:text-[var(--accent)]"
+                            onClick={() => {
+                              useStudioStore.setState((s) => ({ directorMemories: s.directorMemories.filter((m) => m !== saved) }));
+                              setForgotten(saved);
+                            }}>
+                            忘记此条
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                    {forgotten && forgotten.teamId === activeTeamId && forgotten.brandKitId === activeBrandKit?.id && (
+                      <button type="button" disabled={submitting} className="mt-2 text-[var(--accent)]"
+                        onClick={() => {
+                          useStudioStore.setState((s) => ({ directorMemories: undoMemory(s.directorMemories, forgotten) }));
+                          setForgotten(undefined);
+                        }}>
+                        撤销忘记「{forgotten.channel || "通用"}」
+                      </button>
+                    )}
+                  </details>
                 )}
                 <p className="text-xs leading-relaxed text-[var(--ink-2)]" aria-live="polite">
                   {spec.error ? (
@@ -881,12 +920,10 @@ export default function HomePage() {
                   ) : spec.summary ? (
                     <span className="text-[var(--accent)]">{spec.summary}。 </span>
                   ) : null}
-                  {newPrice
-                    ? "沿用原海报，另存价签 ¥" + newPrice + "。"
-                    : !spec.summary && !spec.error && routed.length > 0
+                  {!reprice && !spec.summary && !spec.error && routed.length > 0
                       ? "本地推荐 · " + routed.map((id) => directorSkills.get(id)?.name).join(" / ") + "。 "
                       : ""}
-                  {newPrice
+                  {reprice
                     ? "仅本地排样，不调用模型。"
                     : planMode === "auto"
                       ? autoBudget === 0
@@ -992,6 +1029,7 @@ export default function HomePage() {
                     {memories.length > 0 && (
                       <select
                         aria-label="沿用创意方向"
+                        disabled={submitting}
                         className="min-h-10 max-w-40 rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-2 text-xs"
                         value={memory?.id ?? ""}
                         onChange={(e) => setMemoryId(e.target.value)}
@@ -1165,12 +1203,12 @@ export default function HomePage() {
                   </button>
                 ) : (
                   <button
-                    disabled={!prompt.trim() || images.length > limit || !!spec.error}
+                    disabled={!prompt.trim() || images.length > limit || !!spec.error || !!changes?.error}
                     onClick={handleSubmit}
                     className="lf-btn-primary flex min-h-10 items-center justify-center gap-2 whitespace-nowrap rounded-lg px-5 text-sm max-sm:w-full"
                   >
                     {directing
-                      ? newPrice
+                      ? reprice
                         ? "另存改价稿"
                         : planMode === "auto"
                           ? autoBudget === 0

@@ -13,8 +13,10 @@ import {
 import { journey } from "@/lib/operations/activity";
 import { scriptText, shots } from "@/lib/director/film";
 import { useStudioStore } from "@/store/useStudioStore";
-import { reviseStep, startDirector, useDirectorSessions } from "@/store/directorSessions";
+import { currentPriority, reviseStep, startDirector, useDirectorSessions } from "@/store/directorSessions";
 import type { CanvasProject } from "@/types/studio";
+import { FilmCuts } from "./FilmCuts";
+import { PosterChoices, usePosterChoices } from "./PosterChoices";
 
 type Props = {
   initialOutput: string;
@@ -63,7 +65,12 @@ export function ResultView({
     !!plan.cut && (step.action === "assemble" || (step.shot !== undefined && step.action === "video"));
   const clip = film ? clips[step.shot ?? shotIndex] : undefined;
   const target = clip ?? step;
-  const scope = revisionScope(p, target.id, poster);
+  const choices = usePosterChoices(p, step, title, price, poster && !before);
+  const current = currentPriority(data);
+  const copyChanged = poster && (title.trim() !== plan.title || price.trim() !== plan.price);
+  const changed = copyChanged || (poster && !!choices.priority && choices.priority !== current);
+  const scope = revisionScope(p, target.id, copyChanged);
+  const copyLocked = poster && (copyChanged ? scope.locked : revisionScope(p, target.id, true).locked);
   const snapshot = p.historySnapshots?.find(
     (s) => s.director && (s.director.edition ?? 1) < (plan.edition ?? 1),
   );
@@ -72,7 +79,7 @@ export function ResultView({
   const original =
     previous?.data.outputUrl && previous.data.outputUrl !== data.outputUrl ? previous.data : undefined;
   const shown = before && original ? original : data;
-  const changed = poster && (title.trim() !== plan.title || price.trim() !== plan.price);
+  const proof = !before && changed ? choices.selected : undefined;
   const needsCheck = !preview && scope.steps.some((s) => s.action === "check");
   const [loaded, setLoaded] = useState("");
   const text = data.nodeType === "text";
@@ -89,6 +96,7 @@ export function ResultView({
     return () => document.removeEventListener("visibilitychange", viewed);
   }, [p, node.id, loaded, text, before, state.ready, covered]);
   function choose(id: string) {
+    choices.reset();
     select(id);
     compare(false);
     setError("");
@@ -100,7 +108,17 @@ export function ResultView({
       if (clip) {
         if (!preview && !confirmBudget) throw Error("请先核对新增预算");
         reviseStep(p.id, clip.id, { kind: "clip", reason, budget: Math.max(plan.budget, scope.required) });
-      } else reviseStep(p.id, step.id, { kind: "poster", price, title });
+      } else {
+        if (choices.priority && !proof) throw Error("请等待当前样张完成，或取消版式选择");
+        reviseStep(p.id, step.id, { kind: "poster", price, title, proof });
+        choices.reset();
+        setError("");
+        const saved = useStudioStore.getState().projects.find((item) => item.id === p.id)?.director;
+        if (saved) {
+          setTitle(saved.title);
+          setPrice(saved.price);
+        }
+      }
       void startDirector(p.id);
     } catch (e) {
       setError(e instanceof Error ? e.message : "无法修改");
@@ -165,7 +183,7 @@ export function ResultView({
                 {before ? "查看当前版" : "对比上一版"}
               </button>
             )}
-            <span className="shrink-0">{before ? "上一版" : item.formats.join(" + ")}</span>
+            <span className="shrink-0">{before ? "上一版" : proof && changed ? "未保存样张" : item.formats.join(" + ")}</span>
           </div>
           <div className="lf-frame">
             {text ? (
@@ -187,7 +205,7 @@ export function ResultView({
               />
             ) : (
               <img
-                src={shown.outputUrl}
+                src={proof?.output.outputUrl ?? shown.outputUrl}
                 alt={shown.label}
                 onLoad={() => setLoaded(node.id)}
                 onError={() => setError("图片不可用，请检查原始素材。")}
@@ -218,6 +236,7 @@ export function ResultView({
                   onClick={() => choose(n.id)}
                 >
                   {film && n.id === clips[0]?.id ? (preview ? "分镜静帧" : "片段") : n.data.label}
+                  {n.data.nodeType === "image-editor" && <small>{plan.steps.find((s) => s.id === n.id)?.expectedRatio}</small>}
                 </button>
               ))}
             </div>
@@ -237,7 +256,7 @@ export function ResultView({
                 <label>
                   海报标题
                   <input
-                    disabled={busy || before || scope.locked}
+                    disabled={busy || before || copyLocked}
                     maxLength={60}
                     value={priorPlan?.title ?? title}
                     onChange={(e) => setTitle(e.target.value)}
@@ -246,14 +265,27 @@ export function ResultView({
                 <label>
                   价签（元）
                   <input
-                    disabled={busy || before || scope.locked}
+                    disabled={busy || before || copyLocked}
                     inputMode="decimal"
                     value={priorPlan?.price ?? price}
-                    onChange={(e) => setPrice(e.target.value)}
+                    onChange={(e) => {
+                      setPrice(e.target.value);
+                      if (!e.target.value.trim()) choices.select(undefined);
+                    }}
                   />
                 </label>
               </div>
+              {!before && (
+                <PosterChoices
+                  choices={choices}
+                  current={current}
+                  hasPrice={!!price.trim()}
+                  disabled={busy || scope.locked}
+                />
+              )}
               <p>
+                {copyLocked && !scope.locked && "其他画幅已定稿，标题和金额暂不可改。"}
+                {choices.priority && "版式只用于当前画幅。"}
                 {scope.steps.filter((s) => s.action === "layout").length > 1
                   ? "同步所有海报的标题与价签。"
                   : ""}
@@ -263,8 +295,8 @@ export function ResultView({
                 {plan.steps
                   .filter(
                     (s) =>
-                      s.action === "layout" ||
-                      ((s.deliver || s.purpose === "script") &&
+                      (s.action === "layout" && (copyChanged || s.id === step.id)) ||
+                      (price.trim() !== plan.price && (s.deliver || s.purpose === "script") &&
                         s.action === "write" &&
                         plan.price &&
                         p.nodes.find((n) => n.id === s.id)?.data.content?.includes(plan.price)),
@@ -282,6 +314,7 @@ export function ResultView({
                   <button
                     className="studio-secondary"
                     onClick={() => {
+                      choices.reset();
                       setPrice(plan.price);
                       setTitle(plan.title);
                       setError("");
@@ -291,10 +324,10 @@ export function ResultView({
                   </button>
                   <button
                     className="lf-btn-primary flex-1 rounded-lg"
-                    disabled={busy || before || scope.locked}
+                    disabled={busy || before || scope.locked || (!!choices.priority && !proof)}
                     onClick={change}
                   >
-                    {needsCheck ? "排样并送审" : "应用修改"}
+                    {needsCheck ? "应用并送审 · 视觉另计" : "应用修改"}
                   </button>
                 </div>
               )}
@@ -309,6 +342,15 @@ export function ResultView({
                 媒体积分。保留关键帧和其他镜头。
                 {preview ? "预演会保存意见并复用静帧，不会生成新视频。" : "随后合片和复核，视觉评审另计。"}
               </p>
+              {!before && step.action === "assemble" && clips.length > 1 && data.outputUrl && (
+                <FilmCuts
+                  key={node.id + "-" + plan.edition}
+                  url={data.outputUrl}
+                  seconds={plan.cut!.seconds}
+                  selected={shotIndex}
+                  jump={jump}
+                />
+              )}
               {!before && latest?.target === clip.id && <p>本次返修 · {latest.reason}</p>}
               <label>
                 本镜修改意见
@@ -383,7 +425,7 @@ export function ResultView({
           <div className="lf-proof-cta">
             <button
               disabled={busy || before || changed}
-              className="lf-btn-primary flex min-h-11 w-full items-center justify-center gap-2 rounded-lg"
+              className="lf-btn-primary flex min-h-11 w-full items-center justify-center gap-2 rounded-lg disabled:opacity-40"
               onClick={exportFiles}
             >
               <Download size={16} />

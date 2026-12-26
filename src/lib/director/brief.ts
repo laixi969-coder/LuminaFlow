@@ -1,4 +1,5 @@
 import { filmSpec } from "@/lib/remake/format";
+import type { PrintSettings } from "@/lib/artwork/print";
 // A repeated output is a separate obligation, even when the skill is the same.
 export type ImageOrder = {
   skill: string;
@@ -85,7 +86,70 @@ function aspect(t: string, fallback: string) {
     (/横屏|横版/.test(t) ? "16:9" : /竖屏/.test(t) ? "9:16" : /正?方形/.test(t) ? "1:1" : fallback)
   );
 }
-export type ImageFormat = "PNG" | "JPEG" | "SVG" | "PSD";
+const formats = ["PNG", "JPEG", "SVG", "PSD", "PDF"] as const;
+export type ImageFormat = (typeof formats)[number];
+export const isImageFormat = (s: string): s is ImageFormat => formats.some((f) => f === s);
+
+function pdfReference(prior: string, after: string) {
+  const clause = prior.split(/[,;。!]/).at(-1)!;
+  if (/交付|导出|输出|下载|另存|打包|转成|制作成/.test(clause)) return false;
+  return (
+    /参考|附件|上传|手册|资料|原稿|已有|给定|提供的|根据|参照|读取|阅读|对照|基于|\.$/.test(clause) ||
+    /^(?:参考|中|里|内|上|附件|素材|作为|作参考|为准|提取|文档中)/.test(after)
+  );
+}
+
+// One proof per delivered image. A3/A4 use the same minimum margin on both
+// orientations. Never silently substitute a raster proof for a press file.
+export function printSettings(request: string): PrintSettings {
+  const input = request
+    .normalize("NFKC")
+    .toUpperCase()
+    .split(/[,;。!]/)
+    .filter((clause) => {
+      const i = clause.lastIndexOf("PDF");
+      return i < 0 || !pdfReference(clause.slice(0, i), clause.slice(i + 3).trim());
+    })
+    .join(",");
+  const t = normalized(input).replace(
+    /(?:无|不要|不用|无需|不需要|不含)(?:加|做|转)?(?:CMYK|矢量|出血|裁切线|可编辑)/g,
+    "",
+  );
+  if (
+    /CMYK|四色印刷|出血|裁切线|专色|PDF\/[AX]|合并(?:成|为)?(?:一份|一个)?PDF/.test(t) ||
+    /(?:可编辑|矢量|分层|多页|可搜索|印刷级)(?:文字|文本|格式|文件|版|的|A[34]){0,3}PDF/.test(t) ||
+    /PDF(?:需|要|可|格式|文件|必须|支持|为|版|\(){0,3}(?:可编辑|矢量|分层|多页|可搜索)/.test(t)
+  )
+    throw Error("仅支持每图一份 RGB 位图 PDF 校样，不支持可编辑、矢量、合并多页、印刷分色或出血要求");
+  // "B5 修护精华" and product codes are not requests for B5 paper.
+  const papers = [
+    ...new Set(
+      Array.from(input.matchAll(/(?<![A-Z0-9-])[AB]\d(?![0-9-])/g))
+        .filter((m) => {
+          const prior = input.slice(0, m.index).trimEnd();
+          const after = input.slice(m.index + 2).trimStart();
+          if (/(?:型号|货号|SKU)\s*:?$/.test(prior)) return false;
+          return (
+            /^(?:PDF|纸|印刷|打印|校样|版|横|竖|海报|幅面|尺寸|[,、/()]|$)/.test(after) ||
+            /(?:纸张|纸型|打印|校样|尺寸|PDF)[为:（(]?$/.test(prior)
+          );
+        })
+        .map((m) => m[0]),
+    ),
+  ];
+  if (papers.length > 1 || (papers.length && !["A3", "A4"].includes(papers[0])))
+    throw Error("请为整批 PDF 选一种纸张，仅支持 A3 或 A4");
+  const paper = papers[0] === "A3" ? "A3" : papers[0] === "A4" ? "A4" : "native";
+  const margin = paper === "native" ? 0 : 5;
+  const margins = t.matchAll(
+    /(?:边距|留白)[:为各]?([-−]?\d+(?:\.\d+)?)(MM|毫米|CM|厘米)|([-−]?\d+(?:\.\d+)?)(MM|毫米|CM|厘米)(?:边距|留白)/g,
+  );
+  if ([...margins].some((m) => Number(m[1] || m[3]) * (/CM|厘米/.test(m[2] || m[4]) ? 10 : 1) !== margin))
+    throw Error("原图 PDF 无边距，A3 和 A4 最小边距固定为 5 mm。自定义边距请用自选节点导出");
+  if ([...t.matchAll(/(\d+)(?:DPI|PPI)/g)].some((m) => paper !== "native" || Number(m[1]) !== 300))
+    throw Error("原图 PDF 按 300 ppi 排版。A3 和 A4 按实际像素计算，不保证指定分辨率");
+  return { paper, margin };
+}
 
 export function imageFormats(request: string): ImageFormat[] | undefined {
   const include = new Set<ImageFormat>(),
@@ -94,15 +158,16 @@ export function imageFormats(request: string): ImageFormat[] | undefined {
   for (const m of text.matchAll(/PNG|JPEG|SVG|PSD|PPTX?|PDF|TIFF|WEBP|AI源文件/g)) {
     const prior = text.slice(0, m.index);
     const denied =
-      /(?:不要|不含|不需要|无需|不用|不交付|去掉|排除)(?:(?:PNG|JPEG|SVG|PSD)[和、及/+])*(?:可编辑)?$/.test(
+      /(?:不要|不含|不需要|无需|不用|不交付|去掉|排除)(?:(?:PNG|JPEG|SVG|PSD|PDF)[和、及/+])*(?:可编辑|A[34])?$/.test(
         prior,
       );
-    if (!/^(?:PNG|JPEG|SVG|PSD)$/.test(m[0])) {
+    if (m[0] === "PDF" && !denied && pdfReference(prior, text.slice(m.index + 3))) continue;
+    if (!isImageFormat(m[0])) {
       if (!denied && /交付|输出|导出|文件|格式/.test(prior.slice(-20)))
         throw Error("计划打包不支持 " + m[0] + "，请改用自选节点导出或调整格式");
       continue;
     }
-    (denied ? exclude : include).add(m[0] as ImageFormat);
+    (denied ? exclude : include).add(m[0]);
   }
   for (const f of exclude) if (include.has(f)) throw Error("同时要求和排除了 " + f + "，请确认交付格式");
   if (!include.size && exclude.size) throw Error("请明确需要的交付格式，例如仅交付 SVG");
@@ -131,7 +196,10 @@ export function imageOrders(request: string): ImageOrder[] {
     const m = text.match(new RegExp("(" + number + ")张", "g"));
     const count = m ? integer(m[0].slice(0, -1)) : 1;
     const name = text.match(/(?:电商|商品|店铺|小红书|抖音|短视频|视频)?(?:主图|首图|封面|海报)/)?.[0];
-    const pixels = text.match(/(\d+)[x×*](\d+)/i);
+    // A multipack such as 2×150mL can precede the actual pixel dimensions.
+    const pixels = text.match(
+      /(\d+)[x×*](\d+)(?!\d|[.]\d|毫升|毫克|升|公斤|千克|克|斤|ml|kg|mg|g|l|片|支|瓶|包|袋|盒|粒|罐|枚|件|卷|套)/i,
+    );
     if (!name || (!m && !pixels && !/\d+:\d+|抖音封面|视频封面|小红书封面|方形|横屏|竖屏|横版/.test(text)))
       continue;
     const width = pixels ? Number(pixels[1]) : undefined,

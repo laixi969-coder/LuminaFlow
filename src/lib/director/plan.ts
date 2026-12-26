@@ -1,10 +1,14 @@
-import { validateReview, validateOutcome, type Outcome } from "./quality";
+import { mediaStamp, posterBaseUrl, validateReview, validateOutcome, type Outcome } from "./quality";
 import { filmDimensions } from "@/lib/remake/format";
+import { printLabel, type PrintSettings } from "@/lib/artwork/print";
 import {
   changeOffer,
   changeDesign,
   updateAmount,
   readOffer,
+  mentionsOffer,
+  offerConflicts,
+  ungroupAmounts,
   posterDesign,
   copyGuidance,
   quantityConflict,
@@ -18,6 +22,8 @@ import {
   noImages,
   noFilm,
   imageFormats,
+  isImageFormat,
+  printSettings,
   type ImageFormat,
   nativeSeconds,
   planFilm,
@@ -60,6 +66,26 @@ export type Revision = {
   affected: number;
   seconds?: number[];
 };
+export const creativeDirections = [
+  {
+    id: "A",
+    label: "商品识别",
+    variant: "product",
+    action: "用商品轮廓或结构比例建立构图主轴，让观众缩小画面也能一眼认出商品。",
+  },
+  {
+    id: "B",
+    label: "情绪场景",
+    variant: "emotion",
+    action: "捕捉受众使用商品的一个关键瞬间，用动作、视线或场景前后景引导视线落到商品。",
+  },
+  {
+    id: "C",
+    label: "品牌识别",
+    variant: "brand",
+    action: "从已有品牌标志、包装或材质提取独有形态，用局部与整体的尺度反差组织画面，保留完整商品。",
+  },
+] as const;
 export type DirectorPlan = {
   edition?: number;
   design?: PosterDesign;
@@ -70,7 +96,7 @@ export type DirectorPlan = {
   startedAt?: string;
   outcomes?: Outcome[];
   qualityReports?: import("./quality").QualityReport[];
-  choice?: "A" | "B" | "C";
+  choice?: (typeof creativeDirections)[number]["id"];
   manualRevision?: boolean;
   request: string;
   mode: "preview" | "live";
@@ -78,6 +104,7 @@ export type DirectorPlan = {
   brief: string;
   steps: DirectorStep[];
   cut?: Cut;
+  print?: PrintSettings;
   planningNote?: string;
   revisions?: Revision[];
   manifest?: Array<{
@@ -107,10 +134,12 @@ const requestedProduct = (request: string) =>
       /(?:给|为)(?:一款)?([^，。；,\n]{2,24}?)(?:做|制作|设计|拍摄|拍(?=一?[条支]|\d)|写(?=一?[篇条]|小红书)|出一|规划|打造)/,
     )?.[1]
     ?.trim();
-export const initialTitle = (request: string) =>
-  (
+export function initialTitle(request: string) {
+  const specified =
     request.match(/(?<!副)(?:主标题|标题)\s*[:：为]?\s*[「“《"]([^」”》"]{1,60})[」”》"]/)?.[1] ||
-    request.match(/(?<!副)(?:主标题|标题)\s*[:：为]\s*([^，。；,\n]{1,60})/)?.[1] ||
+    request.match(/(?<!副)(?:主标题|标题)\s*[:：为]\s*([^，。；,\n]{1,60})/)?.[1];
+  if (specified?.trim()) return specified.trim();
+  return (
     (!/副标题|按钮|卖点文案/.test(request) && request.match(/[「“《]([^」”》]{1,38})[」”》]/)?.[1]) ||
     requestedProduct(request) ||
     request
@@ -121,6 +150,7 @@ export const initialTitle = (request: string) =>
   )
     .replace(/(?:售价|定价)?[¥￥]?\s*\d+(?:\.\d+)?\s*元(?:的)?/g, "")
     .trim();
+}
 type Inputs = {
   request: string;
   selection: string[];
@@ -155,6 +185,8 @@ export function makePlan(input: Inputs) {
 // Use the same plan as execution so reserved costs include other channels.
 export function planSummary(request: string, selection: string[], live: boolean, budget?: number) {
   if (onlyText(request)) {
+    if (/PDF/i.test(request) && imageFormats(request)?.includes("PDF"))
+      throw Error("PDF 校样需要图片交付物。文字稿请在自选节点中导出 PDF");
     const offer = readOffer(request);
     return (
       "只交付文字 · 不生成图片或视频 · 0 媒体积分" +
@@ -188,6 +220,7 @@ export function planSummary(request: string, selection: string[], live: boolean,
       .filter(Boolean),
   );
   parts.push(...specs);
+  if (d.print) parts.push(printLabel(d.print));
   const cut = d.cut;
   if (cut)
     parts.push(
@@ -427,10 +460,7 @@ function compilePlan(
 ) {
   if (!request.trim() || request.length > 2000) throw Error("请填写 1 至 2000 字的项目需求");
   const ids = readSelection(selection, request);
-  const offer =
-    ids.includes("poster-production") || /[¥￥]|\d\s*元|价签|售价|定价|原价|价格|活动价|到手价/.test(request)
-      ? readOffer(request)
-      : undefined;
+  const offer = ids.includes("poster-production") || mentionsOffer(request) ? readOffer(request) : undefined;
   productName ||= requestedProduct(request);
   if (!productName && onlyText(request)) {
     const subject = request
@@ -443,8 +473,12 @@ function compilePlan(
   const design = posterDesign(request, brand);
   const title = initialTitle(request);
   const fields = [title, design?.subtitle, design?.sellingPoint, design?.cta].join("\n");
-  const conflict = quantityConflict(fields, product) || quantityConflict(fields, facts?.verified);
-  if (conflict && ids.includes("poster-production")) throw Error(conflict);
+  if (ids.includes("poster-production")) {
+    const conflict = quantityConflict(fields, product) || quantityConflict(fields, facts?.verified);
+    if (conflict) throw Error(conflict);
+    const issue = offer && offerConflicts(fields, offer)[0];
+    if (issue) throw Error("指定海报文案" + issue + "，请核对金额或隐藏价格的要求");
+  }
   if (brand?.forbiddenRules?.trim()) {
     const literals = brand.forbiddenRules
       .split(/[，,、;；\n]/)
@@ -491,10 +525,6 @@ function compilePlan(
       facts && copyGuidance(facts),
       offer && "锁定价签 " + (offer.display ? "¥" + offer.display : "不显示金额"),
       brand &&
-        !memory &&
-        brandMemory &&
-        "品牌记忆（仅沿用视觉风格，以本次商品、价格和要求为准） " + brandMemory.slice(0, 400),
-      brand &&
         [
           "品牌",
           brand.name,
@@ -511,7 +541,13 @@ function compilePlan(
           .filter(Boolean)
           .join(" · "),
       preference && "创作偏好 " + preference,
-      memory && "沿用方向 " + memory.slice(0, 1000),
+      // Keep optional guidance behind current facts, the offer and all brand prohibitions.
+      memory && "沿用方向 " + memory.slice(0, 3100),
+      brand &&
+        !memory &&
+        brandMemory &&
+        "品牌记忆（以本次商品、价格和要求为准。渠道约定优先于通用约定，仅适用对应交付物。复盘仅供参考）\n" +
+          brandMemory.slice(0, 3100),
     ]
       .filter(Boolean)
       .join("\n"),
@@ -562,12 +598,13 @@ function compilePlan(
       specialists.push(source);
     }
     if (compareIdeas(request)) {
-      const candidates = ["结构秩序与产品识别", "情绪叙事与使用场景", "品牌识别与材质细节"].map((theme, i) =>
+      const candidates = creativeDirections.map(({ id, label, action }) =>
         step(
           "aesthetic-direction",
           "write",
-          "方案 " + String.fromCharCode(65 + i) + " · " + theme,
-          "只设计一个方向，以" + theme + "为出发点，说明核心创意、镜头、光色、品牌识别与局限，120 字内。",
+          "方案 " + id + " · " + label,
+          action +
+            "只交付这一案。把购买顾虑转化为能拍到的证据。去掉文案、换成竞品仍然成立时，改用本品独有的细节或动作。不得虚构卖点或标志，160 字内。",
           [source, ...refs],
           false,
           undefined,
@@ -578,7 +615,9 @@ function compilePlan(
         "creative-brainstorm",
         "write",
         "比稿决策",
-        "按品牌匹配、渠道可读性、执行风险比较三案，选出一个最优方案。",
+        choice
+          ? "直接采用用户指定的方案 " + choice + "。"
+          : "对照商品事实、受众需求和渠道，分别比较三案在缩略图下的轮廓、第一眼焦点、品牌辨识度和制作风险。指出只换色或可套用竞品的弱点，选出一案。",
         candidates,
         false,
         undefined,
@@ -589,7 +628,8 @@ function compilePlan(
         "aesthetic-direction",
         "write",
         "创意方向",
-        "确定统一的创意概念、主体、构图、光色和禁忌，控制在 200 字内。" + copyGuidance(),
+        "从实物细节或典型使用动作出发，构思一个能回应受众需求的画面。换成竞品仍成立时，重新选择细节。写明第一眼看到什么、视线如何回到商品、构图、光色和禁忌，200 字内。" +
+          copyGuidance(),
         [source, ...refs],
       );
     visual = step(
@@ -612,7 +652,8 @@ function compilePlan(
   }
   const ratio = request.match(/(?:^|\D)(1:1|3:4|4:3|9:16|16:9)(?!\d)/)?.[1];
   const orders = creative ? imageOrders(request) : [];
-  const files = creative ? imageFormats(request) : undefined;
+  const files = creative || /PDF/i.test(request) ? imageFormats(request) : undefined;
+  const print = files?.includes("PDF") ? printSettings(request) : undefined;
   if (
     orders.length > 1 &&
     files &&
@@ -859,11 +900,14 @@ function compilePlan(
   }
   if (steps.length > 80) throw Error("步骤过多，请分开制作");
   if (!steps.some((s) => s.deliver)) throw Error("未找到交付物，请具体说明所需成品");
+  if (print && !steps.some((s) => s.deliver && s.formats?.includes("PDF")))
+    throw Error("PDF 校样需要图片交付物。文字稿请在自选节点中导出 PDF");
   const director: DirectorPlan = {
     request,
     brief,
     steps,
     cut,
+    print,
     manifest: deliveryList(steps, nodes),
     mode,
     strategy,
@@ -941,7 +985,7 @@ export function verifyPlan(p: CanvasProject) {
   if (
     (d.qualityReports !== undefined && !Array.isArray(d.qualityReports)) ||
     (d.outcomes !== undefined && !Array.isArray(d.outcomes)) ||
-    (d.choice !== undefined && !["A", "B", "C"].includes(d.choice)) ||
+    (d.choice !== undefined && !creativeDirections.some((direction) => direction.id === d.choice)) ||
     (d.facts !== undefined &&
       (!d.facts ||
         [d.facts.verified, d.facts.pending, d.facts.forbidden, d.facts.audience].some(
@@ -989,7 +1033,8 @@ export function verifyPlan(p: CanvasProject) {
       (s.formats !== undefined &&
         (!Array.isArray(s.formats) ||
           !s.formats.length ||
-          s.formats.some((f) => !["PNG", "JPEG", "SVG", "PSD"].includes(f)))) ||
+          s.formats.some((f) => !isImageFormat(f)) ||
+          (s.formats.includes("PDF") && (!s.deliver || !["layout", "image"].includes(s.action))))) ||
       (node.data.directorRepair !== undefined &&
         (s.action !== "check" ||
           typeof node.data.directorRepair !== "string" ||
@@ -1013,6 +1058,16 @@ export function verifyPlan(p: CanvasProject) {
       throw Error("计划节点或依赖已改变，请还原连线或重新规划");
     seen.add(s.id);
   }
+  const pdf = d.steps.some((s) => s.formats?.includes("PDF"));
+  if (
+    pdf !== (d.print !== undefined) ||
+    (pdf &&
+      (!d.print ||
+        !["native", "A3", "A4"].includes(d.print.paper) ||
+        d.print.margin !== (d.print.paper === "native" ? 0 : 5) ||
+        (d.steps.some((s) => s.action === "image") && d.print.paper !== printSettings(d.request).paper)))
+  )
+    throw Error("PDF 校样纸张或边距与计划不符，请重新规划");
   const guides = d.steps.filter((s) => s.purpose === "guide");
   if (
     guides.length > 3 ||
@@ -1143,17 +1198,6 @@ function hasResult(n: StudioNode, mode: DirectorPlan["mode"]) {
       ((d.nodeType === "video" || d.nodeType === "video-compose") && mode === "live" ? "video" : "image"),
   );
 }
-// Canvas selection and movement leave the immutable data object unchanged.
-const stamps = new WeakMap<StudioNode["data"], string>();
-function mediaStamp(data: StudioNode["data"]) {
-  if (!data.outputUrl) return;
-  let hash = stamps.get(data);
-  if (!hash) {
-    hash = sourceStamp(data.outputUrl);
-    stamps.set(data, hash);
-  }
-  return hash;
-}
 export function signature(p: CanvasProject, s: DirectorStep) {
   const d = p.director!,
     n = node(p, s.id);
@@ -1211,35 +1255,66 @@ export function completed(p: CanvasProject, s: DirectorStep) {
 
 // A price change can be derived entirely from a completed editable poster.
 // Keep the old project intact and carry only its clean base into the new one.
+// Keep malformed price edits in the local flow, away from paid production.
+const priceEdit = (text: string) => ungroupAmounts(text).normalize("NFKC").replace(/\s+/g, "");
+const priceTarget = /(?:改价|换价|改|调整?|换)(?:成|为|到|至|是)?¥?(\d+(?:\.\d+)?)/g;
+export function isPriceRevision(request: string) {
+  const t = priceEdit(request);
+  if (/另做|重新设计|(?:和|以及|再做|还要|并制作).{0,10}(?:主图|视频|图文|海报)/.test(t)) return false;
+  return /改价|换价|(?:价格|售价|价签|金额|定价)[^,。;]{0,28}?(?:改|调整?|换)(?:成|为|到|至|是|[¥$\d-])/.test(
+    t,
+  );
+}
 export function revisedPrice(request: string) {
-  if (/另做|重新设计|(?:和|以及|再做|还要|并制作).{0,10}(?:主图|视频|图文|海报)/.test(request)) return;
-  if (!/改价|换价|(?:价格|售价|价签|金额|定价).{0,28}(?:改|调|换)/.test(request)) return;
-  return request.match(
-    /(?:改价|换价|改|调|换)(?:成|为|到|至|是)?\s*[¥￥]?\s*(\d+(?:\.\d{1,2})?)(?![\d.])\s*元?/,
-  )?.[1];
+  if (!isPriceRevision(request)) return;
+  const text = priceEdit(request);
+  const changes = [...text.matchAll(priceTarget)];
+  if (changes.length !== 1 || !/^\d{1,10}(?:\.\d{1,2})?$/.test(changes[0][1])) return;
+  const target = changes[0];
+  const before = text.slice(0, target.index);
+  if (/(?:不(?:要|用|需要|必)?|别|无需|禁止)[^,。;]{0,18}$/.test(before) || /保持原价|价格不变/.test(text))
+    return;
+  const rest = text.slice(target.index! + target[0].length);
+  if (
+    !/^(?:元|块|人民币|[,;。!？?]|\.(?!\d)|$)/.test(rest) ||
+    /^(?:元|块)\d/.test(rest) ||
+    /^(?:元|块)?(?:或(?:者)?|到|至|和|、|[,~\-/.+])¥?\d(?!\d*:)/.test(rest) ||
+    /(?:¥\d|\d+(?:\.\d+)?(?:元|块|角|毛|分(?!钟))|(?:或|或者)\d)/.test(rest)
+  )
+    return;
+  return target[1];
 }
 export function pricePlan(request: string, projects: CanvasProject[], memoryId: string, sku?: string) {
   const price = revisedPrice(request);
-  if (!price || !/^\d{1,10}(?:\.\d{1,2})?$/.test(price)) throw Error("请提供新价格，例如只把价格改为 25 元");
-  const t = request.normalize("NFKC").replace(/\s+/g, "");
-  const prior = t.match(/(?:从|由|原价)¥?(\d+(?:\.\d+)?)/)?.[1];
-  const subject = t
-    .replace(/所有的?|全部|各个|每张/g, "")
-    .split(/(?:的?海报|的?价签|的?价格|的?售价|的?金额|改价|换价)/)[0]
-    .replace(/^(?:请|帮我|只|给|为|把|将|这张|原来|上次|之前|原|的)+/, "")
-    .replace(/的$/, "")
-    .replace(/\d+:\d+/g, "");
+  if (!price || !/^\d{1,10}(?:\.\d{1,2})?$/.test(price))
+    throw Error("请只填写一个明确的新价格，最多两位小数，例如只把价格改为 25 元");
+  const t = priceEdit(request);
+  // A product can appear on either side of “海报”. Preserve every constraint,
+  // including a trailing SKU, even when just one previous project is available.
+  const skuToken = /SKU[:#]?([A-Z0-9][A-Z0-9._-]*)/gi;
+  const keys = Array.from(t.matchAll(skuToken), (m) => m[1]);
+  const prior: string[] = [];
+  const subjects = t
+    .slice(0, t.search(priceTarget))
+    .replace(skuToken, "")
+    .replace(/所有的?|全部|各个|每张|\d+:\d+/g, "")
+    .replace(
+      /(?:(?:从|由|原价)¥?|¥)(\d+(?:\.\d+)?)(?:元|块)?|(\d+(?:\.\d+)?)(?:元|块)/g,
+      (_, tagged, amount) => {
+        prior.push(tagged ?? amount);
+        return "";
+      },
+    )
+    .split(/海报(?:上|中|里)?|价签|价格|售价|定价|金额|[,;。]/)
+    .map((s) => s.replace(/^(?:请|帮我|只|给|为|把|将|这张|原来|上次|之前|原|的)+/, "").replace(/的$/, ""))
+    .filter(Boolean);
   const matches = projects.filter((p) => {
     const d = p.director;
     if (p.deleted || !d || (memoryId && p.id !== memoryId) || (sku && d.productKey !== sku)) return false;
-    if (
-      subject &&
-      !(d.productName ? [d.productName, d.productKey] : [d.title, d.productKey]).some(
-        (x) => x && subject === x,
-      )
-    )
-      return false;
-    if (prior && (!d.price || Number(prior) !== Number(d.price))) return false;
+    if (keys.some((key) => key !== d.productKey)) return false;
+    const names = [d.productName || d.title, d.productKey].filter(Boolean).map((name) => priceEdit(name!));
+    if (subjects.some((subject) => !names.includes(subject))) return false;
+    if (prior.some((value) => !d.price || Number(value) !== Number(d.price))) return false;
     return d.steps.some((s) => s.action === "layout" && completed(p, s));
   });
   if (matches.length !== 1) throw Error("商品、原价或来源不匹配，请核对 SKU 并选择唯一的原海报项目");
@@ -1259,9 +1334,8 @@ export function pricePlan(request: string, projects: CanvasProject[], memoryId: 
   const { add, step } = stepBuilder(nodes, edges, steps, false);
   const sources = layouts.map((layout, i) => {
     const art = node(p, layout.id).data.artwork;
-    const base = node(p, layout.inputs[0]).data.outputUrl;
-    if (!completed(p, layout) || !base || !art || art.sourceStamp !== sourceStamp(base))
-      throw Error("原海报尚未完成或底图已修改，请重新校样");
+    const base = posterBaseUrl(p, layout);
+    if (!completed(p, layout) || !base || !art) throw Error("原海报尚未完成或底图已修改，请重新校样");
     const source = add({
       label: "沿用底图 " + (i + 1),
       nodeType: "upload",
@@ -1302,6 +1376,7 @@ export function pricePlan(request: string, projects: CanvasProject[], memoryId: 
     title: updateAmount(old.title, old.price, price),
     price,
     offer: changeOffer(old.offer, old.price, price),
+    print: steps.some((s) => s.formats?.includes("PDF")) ? old.print : undefined,
     productKey: old.productKey,
     productName: old.productName,
     design: changeDesign(old.design, old.price, price),

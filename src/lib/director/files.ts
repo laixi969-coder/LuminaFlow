@@ -1,4 +1,7 @@
-import { assertRelease, qualityCheck } from "./quality";
+import { stripOffer } from "./commerce";
+import { isImageFormat } from "./brief";
+import { artworkPdf, preparePrintPage, printLabel } from "@/lib/artwork/print";
+import { assertRelease, qualityCheck, proofStamp, posterBaseUrl } from "./quality";
 import {
   composite,
   loadImage,
@@ -9,10 +12,12 @@ import {
   toBlob,
   toSvg,
 } from "@/lib/artwork/layout";
-import { posterArtwork, posterBand } from "@/lib/artwork/poster";
+import { imageCrop, samplePixels, isolateSubject } from "@/lib/artwork/subject";
+import { inkFor, posterArtwork, posterPlan, photoBox } from "@/lib/artwork/poster";
 import type { CanvasProject, StudioNode } from "@/types/studio";
 import { completed, verifyPlan, type DirectorPlan } from "./plan";
 import { shots, subtitles, scriptText } from "./film";
+import { halfFrame } from "./filmReview";
 import { deliveryItems, projectTitle, editionLabel } from "./delivery";
 import { skills } from "./routing";
 
@@ -80,6 +85,153 @@ export function previewCrop(reference: string, aspect: number, shot?: number) {
   return { x: Math.max(0, Math.min(1 - width, center - width / 2)), y: (1 - height) / 2, width, height };
 }
 
+// Use the original colour of the product in every proof. Only the surrounding
+// paper picks up a tint, and explicit brand colours always take precedence.
+function samplePaper(image: HTMLImageElement, dark: boolean) {
+  const { rgba, width, height } = samplePixels(image, 42);
+  let weight = 0;
+  const color = [0, 0, 0];
+  for (let i = 0; i < rgba.length; i += 4) {
+    const [r, g, b, a] = rgba.subarray(i, i + 4);
+    // Favour a coloured accent near the product over warm studio lighting.
+    const chroma = 15 + Math.max(r, g, b) - Math.min(r, g, b);
+    const x = (((i / 4) % width) + 0.5) / width - 0.5;
+    const y = (Math.floor(i / 4 / width) + 0.5) / height - 0.5;
+    const k = a * chroma ** (dark ? 3 : 1) * Math.exp(-12 * (x * x + y * y));
+    for (let j = 0; j < 3; j++) color[j] += rgba[i + j] * k;
+    weight += k;
+  }
+  const mean = color.reduce((sum, v) => sum + v, 0) / 3;
+  const spread = Math.max(weight, ...color.map((c) => Math.abs(c - mean) / 40)) || 1;
+  return (
+    "#" +
+    color
+      .map((c) => {
+        const channel = dark ? 48 + ((c - mean) * 0.9) / spread : 226 + ((c - mean) * 0.48) / spread;
+        return Math.max(12, Math.min(248, Math.round(channel)))
+          .toString(16)
+          .padStart(2, "0");
+      })
+      .join("")
+  );
+}
+
+export function posterSample(
+  canvas: HTMLCanvasElement,
+  d: Pick<DirectorPlan, "title" | "price" | "priceFirst" | "design">,
+  ratio: string,
+  reference?: string,
+  image?: HTMLImageElement,
+) {
+  const { width: w, height: h } = canvas;
+  const ctx = canvas.getContext("2d")!;
+  const { zones } = posterPlan(ctx, w, h, d.title, d.price ? "¥" + d.price : "", !!d.priceFirst, d.design);
+  const area = photoBox(zones[0]);
+  const mood = d.design?.variant === "emotion",
+    brand = d.design?.variant === "brand";
+  const unit = Math.min(w, h);
+  const inset = unit * (brand ? 0.046 : 0.014),
+    footer = unit * 0.064;
+  const left = area.x * w + (brand || area.width < 1 ? inset : 0);
+  const width = area.width * w - (brand || area.width < 1 ? 2 * inset : 0);
+  const top = area.y * h + inset;
+  const height = area.height * h - inset - footer;
+  const paper =
+    d.design?.background ||
+    (mood ? "#231f1e" : image ? samplePaper(image, brand) : brand ? "#183531" : "#faf9f5");
+  ctx.fillStyle = paper;
+  ctx.fillRect(0, 0, w, h);
+  ctx.imageSmoothingQuality = "high";
+  if (image) {
+    const iw = image.naturalWidth,
+      ih = image.naturalHeight;
+    const subject = isolateSubject(samplePixels(image));
+    const crop =
+      (subject && imageCrop(image, width / height, subject)) ?? previewCrop(reference ?? "", width / height);
+    const sw = iw * crop.width,
+      sh = ih * crop.height;
+    const scale = Math.min(width / sw, height / sh);
+    const dw = sw * scale,
+      dh = sh * scale;
+    const extra = height - dh;
+    const split =
+      brand &&
+      extra > unit * 0.2 &&
+      area.width === 1 &&
+      crop.width === 1 &&
+      crop.height === 1 &&
+      !subject &&
+      !d.design?.protect?.length;
+    const x = left + (width - dw) / 2;
+    const y = top + (split ? 0 : extra * (mood ? 0.42 : 0.5));
+    if (mood && !d.design?.background && area.width === 1 && extra > 0) {
+      const tint = newCanvas(12, 12);
+      tint.getContext("2d")!.drawImage(image, 0, 0, 12, 12);
+      const ph = Math.floor(area.height * h);
+      ctx.drawImage(tint, 0, 0, w, ph);
+      const shade = ctx.createLinearGradient(0, 0, 0, ph);
+      shade.addColorStop(0, "#231f1e99");
+      shade.addColorStop(0.45, "#231f1e70");
+      shade.addColorStop(0.93, "#231f1e");
+      ctx.fillStyle = shade;
+      ctx.fillRect(0, 0, w, ph);
+    }
+    ctx.drawImage(image, crop.x * iw, crop.y * ih, sw, sh, x, y, dw, dh);
+    if (split) {
+      // The full photograph remains visible. Pair it with two close details
+      // from that same shot when a portrait canvas has enough room.
+      const gap = unit * 0.014;
+      const bottom = top + dh + gap;
+      const eh = extra - gap;
+      const parts = [0.34, 0.66];
+      let dx = left;
+      for (const [i, part] of parts.entries()) {
+        const ew = part * (width - gap);
+        const zoom = Math.max(ew / (sw * 0.28), eh / (sh * 0.46));
+        const cw = ew / zoom,
+          ch = eh / zoom;
+        ctx.drawImage(
+          image,
+          crop.x * iw + (sw - cw) * (i === 0 ? 0.16 : 0.63),
+          crop.y * ih + (sh - ch) * (i === 0 ? 0.88 : 0.68),
+          cw,
+          ch,
+          dx,
+          bottom,
+          ew,
+          eh,
+        );
+        dx += ew + gap;
+      }
+    }
+  } else {
+    const size = Math.min(width, height);
+    ctx.fillStyle = mood ? "#daac88" : brand ? "#b1bc9e" : "#657968";
+    ctx.beginPath();
+    ctx.roundRect(
+      left + width / 2 - size * 0.19,
+      top + height / 2 - size * 0.34,
+      size * 0.38,
+      size * 0.68,
+      size * 0.04,
+    );
+    ctx.fill();
+  }
+  const labelInset = brand ? 0 : unit * 0.046;
+  ctx.fillStyle = inkFor(paper);
+  ctx.textBaseline = "middle";
+  ctx.font = "500 " + unit * 0.024 + "px sans-serif";
+  ctx.textAlign = mood ? "center" : "left";
+  ctx.fillText(
+    "本地预演   /   " + ratio + (image ? "" : "   /   商品占位"),
+    mood ? left + width / 2 : left + labelInset,
+    top + height + footer / 2,
+    width - labelInset * 2,
+  );
+  ctx.textAlign = "start";
+  return canvas.toDataURL();
+}
+
 export async function sample(d: DirectorPlan, node: StudioNode, reference?: string) {
   const [x, y] = (node.data.aspectRatio || "3:4").split(":").map(Number);
   if (!x || !y || !Number.isFinite(x / y) || x / y < 0.25 || x / y > 4) throw Error("预览画幅不支持");
@@ -90,6 +242,15 @@ export async function sample(d: DirectorPlan, node: StudioNode, reference?: stri
     throw Error("预览像素超出支持范围");
   const c = newCanvas(w, h),
     ctx = c.getContext("2d")!;
+  if (d.steps.some((s) => s.action === "layout" && s.inputs[0] === node.id))
+    return posterSample(
+      c,
+      d,
+      node.data.aspectRatio || "3:4",
+      reference,
+      reference ? await loadImage(reference) : undefined,
+    );
+  const title = d.offer?.hidden || d.steps.some((s) => s.action === "layout") ? stripOffer(d.title) : d.title;
   const version = Number(node.data.label.match(/ (\d+)(?: ·|$)/)?.[1] || 1) - 1;
   const [paper, sun, line] = [
     ["#183531", "#eab564", "#a5c5ab"],
@@ -100,12 +261,8 @@ export async function sample(d: DirectorPlan, node: StudioNode, reference?: stri
   ctx.fillRect(0, 0, w, h);
   if (reference) {
     const img = await loadImage(reference);
-    const poster = d.steps.some((s) => s.action === "layout" && s.inputs[0] === node.id);
     const unit = Math.min(w, h);
-    const header =
-      poster && w <= h
-        ? Math.ceil(h * posterBand(w, h, d.design) + unit * 0.012)
-        : Math.min(h * 0.2, unit * (h > 1.5 * w ? 0.34 : 0.15));
+    const header = Math.min(h * 0.2, unit * (h > 1.5 * w ? 0.34 : 0.15));
     const footer = unit * 0.082;
     const room = h - header - footer;
     const crop = previewCrop(reference, w / room, spec?.shot);
@@ -130,26 +287,19 @@ export async function sample(d: DirectorPlan, node: StudioNode, reference?: stri
     );
     ctx.fillStyle = ink;
     ctx.textBaseline = "middle";
-    if (!poster) {
-      // Keep price-bearing lines on the editable poster so repricing cannot leave a stale cover.
-      const subtitle =
-        !dark && h > 1.5 * w && !/[¥￥]|\d\s*元|价签|售价|活动价|到手价/.test(d.design?.subtitle || "")
-          ? d.design?.subtitle
-          : undefined;
-      ctx.font = "600 " + Math.min(unit * (subtitle ? 0.112 : 0.087), header * 0.52) + "px sans-serif";
-      ctx.fillText(d.title, unit * 0.05, top * (subtitle ? 0.42 : 0.5), w - unit * 0.1);
-      if (subtitle) {
-        ctx.font = "500 " + unit * 0.045 + "px sans-serif";
-        ctx.fillText(subtitle, unit * 0.05, top * 0.68, w - unit * 0.1);
-      }
+    // Keep price-bearing lines on the editable poster so repricing cannot leave a stale cover.
+    const subtitle =
+      !dark && h > 1.5 * w && d.design?.subtitle && stripOffer(d.design.subtitle) === d.design.subtitle
+        ? d.design?.subtitle
+        : undefined;
+    ctx.font = "600 " + Math.min(unit * (subtitle ? 0.112 : 0.087), header * 0.52) + "px sans-serif";
+    ctx.fillText(title, unit * 0.05, top * (subtitle ? 0.42 : 0.5), w - unit * 0.1);
+    if (subtitle) {
+      ctx.font = "500 " + unit * 0.045 + "px sans-serif";
+      ctx.fillText(subtitle, unit * 0.05, top * 0.68, w - unit * 0.1);
     }
     ctx.font = "500 " + unit * 0.029 + "px sans-serif";
-    ctx.fillText(
-      "本地预演   /   " + (poster ? node.data.aspectRatio : node.data.label),
-      unit * 0.05,
-      h - footer / 2,
-      w - unit * 0.1,
-    );
+    ctx.fillText("本地预演   /   " + node.data.label, unit * 0.05, h - footer / 2, w - unit * 0.1);
     return c.toDataURL("image/png");
   } else {
     ctx.fillStyle = sun;
@@ -177,7 +327,7 @@ export async function sample(d: DirectorPlan, node: StudioNode, reference?: stri
   ctx.fillText("DEMO   /   " + node.data.label, w * 0.05, h * 0.95, w * 0.9);
   if (!node.data.label.endsWith("底图")) {
     ctx.font = "600 " + Math.min(w * 0.062, h * 0.094) + "px sans-serif";
-    ctx.fillText(d.title, w * 0.05, h * 0.14, w * 0.9);
+    ctx.fillText(title, w * 0.05, h * 0.14, w * 0.9);
   }
   return c.toDataURL("image/jpeg", 0.92);
 }
@@ -200,7 +350,7 @@ export async function composePoster(d: DirectorPlan, source: StudioNode, typeset
 // while the plan, its dependencies and all immutable node data still match.
 const deliveries = new WeakMap<
   DirectorPlan,
-  { name: string; data: Map<string, StudioNode["data"]>; file: Blob }
+  { name: string; stamp: string; data: Map<string, StudioNode["data"]>; file: Blob }
 >();
 export function preparedDelivery(p?: CanvasProject) {
   if (!p?.director) return;
@@ -212,7 +362,12 @@ export function preparedDelivery(p?: CanvasProject) {
     p.nodes.some((n) => ready.data.get(n.id) !== n.data)
   )
     return;
-  verifyPlan(p);
+  const plan = verifyPlan(p);
+  if (
+    ready.stamp !== proofStamp(p) ||
+    !plan.steps.every((s) => completed(p, s) && (s.action !== "layout" || posterBaseUrl(p, s)))
+  )
+    return;
   return ready.file;
 }
 export async function deliveryArchive(p: CanvasProject, internal = false) {
@@ -221,6 +376,7 @@ export async function deliveryArchive(p: CanvasProject, internal = false) {
   if (ready && !internal) return ready;
   const d = verifyPlan(p),
     preview = d.mode === "preview";
+  const stamp = proofStamp(p);
   const { default: Zip } = await import("jszip");
   const zip = new Zip(),
     report = [
@@ -290,6 +446,7 @@ export async function deliveryArchive(p: CanvasProject, internal = false) {
       );
       continue;
     }
+    if (s.action === "layout" && !posterBaseUrl(p, s)) throw Error("海报底图已修改，请重新排样");
     const image = await loadImage(item.outputUrl!);
     if (s.expectedRatio && !ratioMatches(image.naturalWidth, image.naturalHeight, s.expectedRatio))
       throw Error(item.label + " 与计划画幅不符，请重新校验");
@@ -302,10 +459,16 @@ export async function deliveryArchive(p: CanvasProject, internal = false) {
       preview && (item.nodeType === "video" || item.nodeType === "video-compose")
         ? ["PNG"]
         : (s.formats ?? (item.artwork ? ["PNG", "SVG"] : ["PNG"]));
-    if (!formats.length || formats.some((f) => !["PNG", "JPEG", "SVG", "PSD"].includes(f)))
+    if (!formats.length || formats.some((f) => !isImageFormat(f)))
       throw Error(item.label + " 的图片交付格式无效");
     const raster = renderBase(image, newArtwork(), Math.max(image.naturalWidth, image.naturalHeight));
     if (formats.includes("PNG")) zip.file(name + ".png", await toBlob(raster));
+    if (formats.includes("PDF")) {
+      // Use the accepted composite once, matching the PNG even when client fonts differ.
+      const proof = await preparePrintPage({ name, base: raster, layers: [] });
+      zip.file(name + ".pdf", await artworkPdf([proof], d.print!));
+      report.push(name + " · " + printLabel(d.print!));
+    }
     if (formats.includes("JPEG")) {
       const jpeg = newCanvas(raster.width, raster.height);
       const ctx = jpeg.getContext("2d")!;
@@ -355,6 +518,7 @@ export async function deliveryArchive(p: CanvasProject, internal = false) {
           title: d.title,
           price: d.price,
           manifest: d.manifest,
+          print: d.print,
           repairs: d.repairs,
           revisions: d.revisions,
           planningNote: d.planningNote,
@@ -366,7 +530,11 @@ export async function deliveryArchive(p: CanvasProject, internal = false) {
     );
   }
   const file = await zip.generateAsync({ type: "blob" });
-  if (!internal) deliveries.set(d, { name: p.name, data: new Map(p.nodes.map((n) => [n.id, n.data])), file });
+  if (d !== p.director || stamp !== proofStamp(p) || !d.steps.every((s) => completed(p, s)))
+    throw Error("制作内容已变化，请核对新版本后重新打包");
+  if (!internal) assertRelease(p);
+  if (!internal)
+    deliveries.set(d, { name: p.name, stamp, data: new Map(p.nodes.map((n) => [n.id, n.data])), file });
   return file;
 }
 
@@ -452,24 +620,44 @@ async function verifyClip(
       }
       const perSheet = Math.ceil(seconds.length / (4 - referenceImages.length));
       const longSide = perSheet <= 2 ? 360 : 288;
-      const scale = longSide / Math.max(v.videoWidth, v.videoHeight);
+      const scale = Math.min(longSide / Math.max(v.videoWidth, v.videoHeight), 288 / v.videoWidth);
       const w = Math.max(1, Math.round(v.videoWidth * scale)),
         h = Math.max(1, Math.round(v.videoHeight * scale));
+      const header = 28;
+      // Carry the outgoing frame across sheets, so the cut always appears side by side.
+      const previous = newCanvas(w, h);
       let time = 0;
       for (let first = 0; first < seconds.length; first += perSheet) {
         const rows = Math.min(perSheet, seconds.length - first);
-        const sheet = newCanvas(w * 6, h * rows),
+        const sheet = newCanvas(w * 7, (h + header) * rows),
           ctx = sheet.getContext("2d")!;
+        ctx.fillStyle = "#14181e";
+        ctx.fillRect(0, 0, sheet.width, sheet.height);
+        ctx.font = "600 16px sans-serif";
         for (let row = 0; row < rows; row++) {
-          const length = seconds[first + row];
-          // Seek inside the first and last frames of the 24fps edit, on both sides of each cut.
-          const edge = 1 / 48;
-          const times = [edge, length * 0.15, length * 0.5, length * 0.85, length - edge];
+          const index = first + row,
+            length = seconds[index];
+          const top = row * (h + header) + header;
+          const labels = [
+            index ? `${index} 末帧` : "开场",
+            `${index + 1} 首帧 · ${time}s`,
+            "15%",
+            "50%",
+            "85%",
+            `${index + 1} 末帧`,
+            "50% 局部 ×2",
+          ];
+          for (const [i, label] of labels.entries()) {
+            ctx.fillStyle = i < 2 ? "#88e5d0" : "#d0d6de";
+            ctx.fillText(label, i * w + 8, top - 7, w - 16);
+          }
+          if (index) ctx.drawImage(previous, 0, top);
+          const times = [halfFrame, length * 0.15, length * 0.5, length * 0.85, length - halfFrame];
           for (const [column, offset] of times.entries()) {
             const seek = wait("seeked");
-            v.currentTime = Math.min(v.duration - edge, time + offset);
+            v.currentTime = Math.min(v.duration - halfFrame, time + offset);
             await seek;
-            ctx.drawImage(v, column * w, row * h, w, h);
+            ctx.drawImage(v, (column + 1) * w, top, w, h);
             if (column === 2)
               ctx.drawImage(
                 v,
@@ -477,12 +665,13 @@ async function verifyClip(
                 v.videoHeight / 4,
                 v.videoWidth / 2,
                 v.videoHeight / 2,
-                5 * w,
-                row * h,
+                6 * w,
+                top,
                 w,
                 h,
               );
           }
+          previous.getContext("2d")!.drawImage(v, 0, 0, w, h);
           time += length;
         }
         referenceImages.push(reviewJpeg(sheet));
@@ -510,8 +699,7 @@ export async function filmEvidence(data: StudioNode["data"], cut?: DirectorPlan[
     seconds.length * 5 +
     " 帧。" +
     (productUrl ? "图 1 是商品原图，从图 2 开始是成片。" : "未提供商品原图，不能核实与实物一致。") +
-    "成片按图片顺序从上到下每行一镜。前五列依次是镜头起始、15%、50%、85%、结尾。第六列是中帧中心区域两倍放大，并非下一镜。" +
-    "请对照商品外形、包装和标识，比较前一行末帧与下一行首帧的动作、光色和空间衔接。";
+    "成片每行一镜。第一列复列上镜末帧（开场空白），第二至六列为本镜首帧、15%、50%、85%、末帧，末列放大中帧中心。每行最左两列对应同一切点两侧。";
   if (cut?.narration || cut?.music) {
     const audio = await new OfflineAudioContext(1, 1, 16000).decodeAudioData(await file.arrayBuffer());
     if (!audio.getChannelData(0).some((v) => Math.abs(v) > 0.0001))

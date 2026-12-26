@@ -1,3 +1,5 @@
+import { imageCrop, isolateSubject, samplePixels } from "./subject";
+import { balancedLines } from "./lineBreak";
 import {
   loadImage,
   newArtwork,
@@ -35,15 +37,14 @@ export type PosterDesign = {
 
 type Region = "top" | "bottom" | "left" | "right";
 const labels = { top: "上方", bottom: "下方", left: "左栏", right: "右栏" };
-const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(n, min));
 function hex(value?: string) {
   const rgb = value && parseHexColor(value);
   if (value && !rgb) throw Error("请以十六进制色值设置海报品牌色");
   return rgb ? "#" + rgb.map((n) => n.toString(16).padStart(2, "0")).join("") : undefined;
 }
 const luminance = (color: string) => srgbLuminance(...parseHexColor(color)!);
-function inkFor(color: string) {
-  return luminance(color) > 0.179 ? "#000000" : "#ffffff";
+export function inkFor(color: string) {
+  return luminance(hex(color)!) > 0.179 ? "#000000" : "#ffffff";
 }
 
 async function readLogo(url: string): Promise<LogoPatch> {
@@ -60,29 +61,21 @@ async function readLogo(url: string): Promise<LogoPatch> {
   return { width, height, rgba: btoa(binary) };
 }
 
-// Measure a bounded copy of the actual image once. This detects edges and changes
-// of tone, not object identity. Busy or uncertain zones get a separate photo frame.
-function sample(base: HTMLCanvasElement, longEdge: number) {
-  const k = Math.min(1, longEdge / Math.max(base.width, base.height));
-  const canvas = newCanvas(base.width * k, base.height * k);
-  const { width, height } = canvas;
-  const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
-  ctx.drawImage(base, 0, 0, width, height);
-  return { width, height, rgba: ctx.getImageData(0, 0, width, height).data };
-}
-
 export function posterPlacement(
-  image: ReturnType<typeof sample>,
+  image: ReturnType<typeof samplePixels>,
   zones: Array<{ side: Region; box: NormalizedBox }>,
   ink?: string,
   protect: NormalizedBox[] = [],
 ) {
   const { width, rgba } = image;
+  const subject = isolateSubject(image);
+  const locked = subject ? [...protect, subject.bounds] : protect;
   for (const zone of zones) {
-    const area = measureSpace({ ...image, box: zone.box, ink, protect });
+    const area = measureSpace({ ...image, box: zone.box, ink, protect: locked });
     if (area.blockedBy.length || area.clamped || area.hasTransparency || !area.readable) continue;
     const rect = area.pixelRect;
     let detail = 0;
+    const sum = [0, 0, 0];
     const min = [255, 255, 255],
       max = [0, 0, 0];
     for (let y = rect.y; y < rect.bottom; y++) {
@@ -90,6 +83,7 @@ export function posterPlacement(
         const start = (y * width + x) * 4;
         for (let c = 0; c < 3; c++) {
           const i = start + c;
+          sum[c] += rgba[i];
           min[c] = Math.min(min[c], rgba[i]);
           max[c] = Math.max(max[c], rgba[i]);
           if (
@@ -102,9 +96,20 @@ export function posterPlacement(
     }
     // Opaque lettering or a packaging edge should rule out even a bright zone.
     if (detail > rect.width * rect.height * 0.002 || max.some((v, i) => v - min[i] > 85)) continue;
-    return { ...zone, framed: false, ink: ink || area.recommendedInk! };
+    // The type sits directly on this quiet part of the photo. Preserve its
+    // actual tint when a different SKU replaces the photo with a framed one.
+    const tint =
+      "#" +
+      sum
+        .map((v) =>
+          Math.round(v / (rect.width * rect.height))
+            .toString(16)
+            .padStart(2, "0"),
+        )
+        .join("");
+    return { ...zone, framed: false as const, ink: ink || area.recommendedInk!, tint };
   }
-  return { ...zones[0], framed: true, ink };
+  return { ...zones[0], framed: true as const, ink };
 }
 
 const intersects = (a: NormalizedBox, b: NormalizedBox) =>
@@ -119,7 +124,10 @@ export function auditArtwork(base: HTMLCanvasElement, layers: ArtLayer[], placem
     : null;
   const ctx = base.getContext("2d")!;
   let minContrast: number | null = null;
-  if (text.length) {
+  const important = layers.filter(
+    (l) => !l.hidden && (l === title || l.role === "price" || l.kind === "logo"),
+  );
+  if (text.length || important.length) {
     // Full-size type metrics, local luminance contrast and 168px feed legibility.
     // Read a reduced backing surface once per text layer instead of allocating
     // several full-resolution canvases for each 4K render.
@@ -177,10 +185,9 @@ export function auditArtwork(base: HTMLCanvasElement, layers: ArtLayer[], placem
     const rendered = grayscale();
     scratch.clearRect(0, 0, width, height);
     scratch.drawImage(base, 0, 0, width, height);
-    for (const l of layers)
-      if (l !== title && l.role !== "price") paintLayer(scratch, l, width, height, base);
+    for (const l of layers) if (!important.includes(l)) paintLayer(scratch, l, width, height, base);
     const background = grayscale();
-    for (const l of text.filter((l) => l === title || l.role === "price")) {
+    for (const l of important) {
       const box = layerBounds(l);
       let visible = 0;
       for (
@@ -197,89 +204,64 @@ export function auditArtwork(base: HTMLCanvasElement, layers: ArtLayer[], placem
           if (Math.abs(rendered[i] - background[i]) >= 24) visible++;
         }
       }
-      if (visible < Math.max(4, l.text.trim().length * 2))
+      if (l.kind === "logo") {
+        if (box.x < 0 || box.y < 0 || box.x + box.width > 1 || box.y + box.height > 1)
+          warnings.add("品牌标志超出画布，请移入安全区");
+        if (visible < 4) warnings.add("缩略图中的品牌标志与底色难以区分，请检查遮挡并选用合适的标志版本");
+      } else if (visible < Math.max(4, l.text.trim().length * 2))
         warnings.add("缩略图「" + l.text.slice(0, 14) + "」灰度笔画不明显，请检查遮挡和字色");
     }
   }
   return { warnings: [...warnings], minContrast, thumbnailTitlePx, placement };
 }
 
-// The preview and the compositor must reserve the same text area.
-export function posterBand(w: number, h: number, design: PosterDesign = {}) {
-  const extra = Number(!!design.subtitle?.trim()) + Number(!!design.sellingPoint?.trim());
-  const block =
-    0.124 +
-    extra * 0.048 +
-    (design.logoUrl || design.logoText?.trim() ? 0.069 : 0) +
-    (design.cta?.trim() ? 0.072 : 0) +
-    1.6 * 0.046;
-  return Math.min(0.48, (block * Math.min(w, h)) / h);
+function composition(w: number, h: number, design: PosterDesign) {
+  const stacked = w > h * 1.16 || (design.variant === "brand" && w >= h);
+  const sides: Region[] = stacked ? ["left", "right"] : ["top", "bottom"];
+  if (design.variant === "emotion") sides.reverse();
+  return { stacked, sides, zoneWidth: design.variant === "brand" ? 0.45 : 0.42 };
 }
 
-export async function posterArtwork(
-  image: HTMLImageElement,
+export function posterSpaceHint(ratio: string, design: PosterDesign = {}) {
+  const [w, h] = ratio.split(":").map(Number);
+  const { sides, stacked, zoneWidth } = composition(w, h, design);
+  const extent = stacked ? "约占画宽 " + Math.round(zoneWidth * 100) + "%" : "贯穿画宽";
+  return (
+    "在画面" +
+    labels[sides[0]] +
+    "预留连续、明度平稳的低纹理净空（" +
+    extent +
+    "），将商品、脸部、包装文字及高光留在净空之外。"
+  );
+}
+
+// Type is measured before checking the image. Both the local proof and the
+// final composition use this same rectangle, including any extra title line.
+export function posterPlan(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
   title: string,
   price: string,
   priceFirst: boolean,
   design: PosterDesign = {},
+  logo?: LogoPatch,
 ) {
-  const layout: Artwork = newArtwork();
-  let base = renderBase(image, layout, 4096);
-  const { width: w, height: h } = base;
   const unit = Math.min(w, h);
   const variant = design.variant || "product";
   const fontFamily = design.fontFamily?.trim() || (variant === "emotion" ? "serif" : "sans-serif");
-  const ctx = base.getContext("2d")!;
-  const logo = design.logoUrl ? await readLogo(design.logoUrl) : undefined;
-  const logoText = !logo && design.logoText?.trim();
+  const { stacked, sides, zoneWidth } = composition(w, h, design);
+  const logoText = !design.logoUrl && design.logoText?.trim();
   const subtitle = design.subtitle?.trim(),
     selling = design.sellingPoint?.trim(),
     cta = design.cta?.trim();
-  const wide = w > h * 1.16;
-  const stacked = wide || (variant === "brand" && w >= h);
-  const pad = 0.046 * unit;
-  const zoneHeight = posterBand(w, h, design);
-  const zoneWidth = variant === "brand" ? 0.415 : 0.39;
-  const sides: Region[] = stacked
-    ? variant === "emotion"
-      ? ["right", "left"]
-      : ["left", "right"]
-    : variant === "emotion"
-      ? ["bottom", "top"]
-      : ["top", "bottom"];
-  const zones = sides.map((side) => ({
-    side,
-    box: stacked
-      ? { x: side === "left" ? 0 : 1 - zoneWidth, y: 0, width: zoneWidth, height: 1 }
-      : { x: 0, y: side === "top" ? 0 : 1 - zoneHeight, width: 1, height: zoneHeight },
-  }));
-  const ink = hex(design.ink);
-  const paper = hex(design.background) || (ink ? inkFor(ink) : variant === "emotion" ? "#201c20" : "#faf9f5");
-  const panel = variant === "brand" || !!design.background || !!logo;
-  const placement = posterPlacement(sample(base, 256), zones, panel ? undefined : ink, design.protect);
-  const framed = placement.framed;
-  const fg = framed || panel ? ink || inkFor(paper) : placement.ink!;
-  const accent = hex(design.accent) || fg;
-  const { side, box } = placement;
-  const photo = {
-    x: side === "left" ? zoneWidth : 0,
-    y: side === "top" ? zoneHeight : 0,
-    width: stacked ? 1 - zoneWidth : 1,
-    height: stacked ? 1 : 1 - zoneHeight,
-    color: paper,
-  };
-  if (framed) {
-    layout.frame = photo;
-    base = renderBase(image, layout, 4096);
-  } else {
-    layout.replacementFrame = photo;
-  }
-  const left = box.x * w + pad,
-    available = box.width * w - 2 * pad;
+  const left = 0.046 * unit,
+    available = (stacked ? w * zoneWidth : w) - 2 * left;
   const content: ArtLayer[] = [];
   const centered = variant === "emotion" || (variant === "brand" && !stacked);
   const align = (width: number) => left + (centered ? (available - width) / 2 : 0);
   const main = variant === "emotion" ? 500 : 700;
+  const sparse = !logo && !logoText && !subtitle && !selling && !cta;
   function line(
     role: NonNullable<ArtLayer["role"]>,
     text: string,
@@ -289,12 +271,24 @@ export async function posterArtwork(
   ) {
     if (/[\u0000-\u001f]/.test(text)) throw Error("请将海报文案按单行分层填写");
     ctx.font = textFont({ fontFamily, weight }, 100);
-    const size = Math.floor(
-      Math.min(unit * scale, (maxWidth * 98) / Math.max(1, ctx.measureText(text).width)),
-    );
+    const measure = (str: string) => ctx.measureText(str).width;
+    const target = unit * scale;
+    const fit = (width: number) => (maxWidth * 98) / Math.max(1, width);
+    let size = Math.min(target, fit(measure(text)));
+    if (role === "title" && size < target * 0.8) {
+      const rows = balancedLines(text, measure);
+      // Keep at least half the composition available for the photograph.
+      const cap = stacked ? target : Math.min(target, unit * (sparse ? 0.094 : 0.081));
+      const larger = Math.min(cap, fit(Math.max(...rows.map(measure))));
+      if (rows.length === 2 && larger > size) {
+        size = larger;
+        text = rows.join("\n");
+      }
+    }
+    size = Math.floor(size);
     if (size < 10) throw Error("「" + text.slice(0, 16) + "」过长或底图太小，请缩短文案或提高分辨率");
     ctx.font = textFont({ fontFamily, weight }, size);
-    const width = Math.min(maxWidth, Math.ceil(ctx.measureText(text).width) + 1);
+    const width = Math.min(maxWidth, Math.ceil(Math.max(...text.split("\n").map(measure))) + 1);
     const layer: ArtLayer = {
       id: "poster-" + role,
       kind: "text",
@@ -304,7 +298,7 @@ export async function posterArtwork(
       width,
       height: size,
       text,
-      color: fg,
+      color: "",
       fontFamily,
       weight,
     };
@@ -315,7 +309,7 @@ export async function posterArtwork(
   let y = 0;
   function row(layer: ArtLayer, gap: number) {
     layer.y = y;
-    y += layer.height * 1.2 + gap * unit;
+    y += layer.height * layer.text.split("\n").length * 1.2 + gap * unit;
   }
   if (logo) {
     const scale = Math.min((0.049 * unit) / logo.height, (0.46 * available) / logo.width);
@@ -330,14 +324,15 @@ export async function posterArtwork(
       y,
       width,
       height,
-      color: fg,
+      color: "",
       text: "品牌标志",
     });
-    y += height + unit * 0.021;
-  } else if (logoText) row(line("brand", logoText, available, 0.032, 600), 0.018);
+  }
+  if (design.logoUrl) y += unit * 0.07;
+  else if (logoText) row(line("brand", logoText, available, variant === "brand" ? 0.042 : 0.032, 600), 0.018);
   if (stacked) {
     if (price && priceFirst) row(line("price", price, available, 0.101, 700), 0.023);
-    row(line("title", title, available, priceFirst ? 0.068 : 0.091, main), 0.018);
+    row(line("title", title, available, priceFirst ? 0.086 : 0.096, main), 0.018);
   } else {
     const gap = 0.035 * unit;
     const money =
@@ -346,31 +341,31 @@ export async function posterArtwork(
       "title",
       title,
       available - (money ? money.width + gap : 0),
-      priceFirst ? 0.074 : 0.094,
+      priceFirst ? 0.074 : sparse && variant === "product" ? 0.119 : 0.094,
       main,
     );
-    const size = Math.max(heading.height, money ? money.height : 0);
+    const rows = heading.text.split("\n").length;
+    const size = Math.max(heading.height * rows, money ? money.height : 0);
     if (money) {
       const start = align(heading.width + money.width + gap);
       money.x = priceFirst ? start : centered ? start + heading.width + gap : left + available - money.width;
       heading.x = priceFirst ? start + money.width + gap : start;
-      money.y = y + (size - money.height) * 0.68;
+      money.y = y + (size - money.height) * (rows > 1 ? 0.6 : 0.68);
     }
-    heading.y = y + (size - heading.height) * 0.68;
+    heading.y = y + (size - heading.height * rows) * 0.68;
     y += size * 1.2 + unit * 0.01;
   }
   if (subtitle) row(line("subtitle", subtitle, available, 0.036, 500), 0.008);
   if (selling) row(line("sellingPoint", selling, available, 0.029, 400), 0.01);
   if (stacked && price && !priceFirst) {
     y += 0.02 * unit;
-    row(line("price", price, available, wide ? 0.087 : 0.071, 700), 0.014);
+    row(line("price", price, available, w > h ? 0.087 : 0.071, 700), 0.014);
   }
   if (cta) {
     y += unit * 0.012;
     const button = line("cta", cta, available - 0.05 * unit, 0.031, 600);
     const width = button.width + 0.05 * unit;
     const height = button.height * 1.2 + 0.019 * unit;
-    const color = contrastRatio(luminance(accent), luminance(fg)) >= 4.5 ? fg : inkFor(accent);
     content.unshift({
       id: "poster-button",
       kind: "rect",
@@ -379,18 +374,75 @@ export async function posterArtwork(
       width,
       height,
       text: "",
-      color: accent,
+      color: "",
     });
-    button.color = color;
     button.x = align(width) + unit * 0.025;
     button.y = y + 0.0095 * unit;
     y += height;
   }
-  const offset = box.y * h + (box.height * h - y) / 2;
-  if (offset < box.y * h) throw Error("当前文案超出预留区，请精简副标题或卖点");
+  const zoneHeight = Math.min(0.49, (y + unit * (sparse && h > w ? 0.145 : 0.084)) / h);
+  const zones = sides.map((side) => ({
+    side,
+    box: stacked
+      ? { x: side === "left" ? 0 : 1 - zoneWidth, y: 0, width: zoneWidth, height: 1 }
+      : { x: 0, y: side === "top" ? 0 : 1 - zoneHeight, width: 1, height: zoneHeight },
+  }));
+  if (zones[0].box.height * h < y) throw Error("当前文案超出预留区，请精简副标题或卖点");
+  return { zones, content, depth: y };
+}
+
+export function photoBox({ side, box }: { side: Region; box: NormalizedBox }) {
+  const column = side === "left" || side === "right";
+  return {
+    x: side === "left" ? box.width : 0,
+    y: side === "top" ? box.height : 0,
+    width: column ? 1 - box.width : 1,
+    height: column ? 1 : 1 - box.height,
+  };
+}
+
+export async function posterArtwork(
+  image: HTMLImageElement,
+  title: string,
+  price: string,
+  priceFirst: boolean,
+  design: PosterDesign = {},
+) {
+  const layout: Artwork = newArtwork();
+  let base = renderBase(image, layout, 4096);
+  const { width: w, height: h } = base;
+  const logo = design.logoUrl ? await readLogo(design.logoUrl) : undefined;
+  const { zones, content, depth } = posterPlan(
+    base.getContext("2d")!,
+    w,
+    h,
+    title,
+    price,
+    priceFirst,
+    design,
+    logo,
+  );
+  const ink = hex(design.ink);
+  const paper =
+    hex(design.background) || (ink ? inkFor(ink) : design.variant === "emotion" ? "#201c20" : "#faf9f5");
+  const panel = !!design.background || !!logo;
+  const pixels = samplePixels(base);
+  const placement = posterPlacement(pixels, zones, panel ? undefined : ink, design.protect);
+  const { side, box, framed } = placement;
+  const fg = framed || panel ? ink || inkFor(paper) : placement.ink;
+  const accent = hex(design.accent) || fg;
+  const buttonInk = contrastRatio(luminance(accent), luminance(fg)) >= 4.5 ? fg : inkFor(accent);
+  const photo = { ...photoBox(placement), color: panel || framed ? paper : placement.tint };
+  if (framed) {
+    const crop = imageCrop(image, (w * photo.width) / (h * photo.height), isolateSubject(pixels));
+    layout.frame = crop ? { ...photo, crop } : photo;
+    base = renderBase(image, layout, 4096);
+  } else layout.replacementFrame = photo;
+  const offset = box.y * h + (box.height * h - depth) / 2;
   layout.layers = content.map((l) => ({
     ...l,
-    x: l.x / w,
+    color: l.kind === "rect" ? accent : l.role === "cta" ? buttonInk : fg,
+    x: box.x + l.x / w,
     y: (offset + l.y) / h,
     width: l.width / w,
     height: l.height / h,

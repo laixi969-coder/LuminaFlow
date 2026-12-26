@@ -1,7 +1,10 @@
 import type { CanvasProject, StudioNode } from "@/types/studio";
-import { quantities, quantityConflict } from "../director/commerce";
+import { mentionsOffer, quantities, quantityConflict, ungroupAmounts } from "../director/commerce";
 import { composite, loadImage, renderBase, sourceStamp, textFont, type Artwork } from "./layout";
-import { auditArtwork } from "./poster";
+import { auditArtwork, inkFor } from "./poster";
+import { balancedLines } from "./lineBreak";
+import { imageCrop } from "./subject";
+import { contrastRatio, layerBounds, parseHexColor, srgbLuminance } from "./spaceMeasure";
 
 export type ProductVersion = {
   sku: string;
@@ -12,17 +15,19 @@ export type ProductVersion = {
 };
 
 export function productFields(template: Artwork, layerId: string) {
-  const previous = template.layers.find((l) => l.id === layerId)?.text.trim();
+  const plain = (s: string) => s.normalize("NFKC").replace(/\s+/g, "");
+  const previous = plain(template.layers.find((l) => l.id === layerId)?.text ?? "");
   return template.layers.filter(
     (l) =>
       l.id !== layerId &&
       l.kind === "text" &&
       ((l.role && ["price", "sellingPoint", "subtitle", "title"].includes(l.role)) ||
         quantities(l.text).length > 0 ||
-        /[¥￥$€£]|\d\s*(?:元|折|件|斤|袋|瓶|盒|包|%|％)|赠|送|满减|优惠|立减|买一|限时|专属|券|到手|特价|库存|保质期|规格|\bsku\b/i.test(
-          l.text,
+        mentionsOffer(l.text) ||
+        /[$€£]|\d(?:折|件|袋|瓶|盒|包|粒|片|支|罐|枚|卷|套|%)|赠|(?<!配)送|满减|优惠|立减|买[一二三四五六七八九十两\d]|半价|包邮|秒杀|限时|限量|专属|专享|券|库存|保质期|规格|型号|货号|\bsku\b|\b[a-z]{2,8}-\d/i.test(
+          plain(l.text),
         ) ||
-        (previous && l.text.includes(previous))),
+        (l.role !== "brand" && previous && plain(l.text).includes(previous))),
   );
 }
 
@@ -42,9 +47,13 @@ export function versionLayout(
     if (!fields.has(l.id)) return true;
     const value = Object.hasOwn(replacements, l.id) ? replacements[l.id].trim() : "";
     if (!value) return false;
-    if (l.role === "price" && !/^[¥￥]?\d{1,10}(?:\.\d{1,2})?$/.test(value))
-      throw Error("请填写本款价格，最多两位小数");
-    l.text = l.role === "price" ? "¥" + value.replace(/^[¥￥]/, "") : value;
+    if (l.role === "price") {
+      const amount = ungroupAmounts(value)
+        .normalize("NFKC")
+        .match(/^¥?\s*(\d{1,10}(?:\.\d{1,2})?)\s*元?$/);
+      if (!amount) throw Error("请填写本款价格，最多两位小数");
+      l.text = "¥" + amount[1];
+    } else l.text = value;
     return true;
   });
   if (!copy.layers.some((l) => l.role === "cta"))
@@ -53,6 +62,22 @@ export function versionLayout(
   if (copy.replacementFrame && !copy.frame) {
     copy.frame = copy.replacementFrame;
     delete copy.replacementFrame;
+    // Older photo-backed titles stored the default paper even when their
+    // actual background was dark. Keep the type and any explicit panel intact.
+    const titleLayer = copy.layers.find((l) => l.id === "poster-title" && !l.hidden);
+    const ink = titleLayer?.color && parseHexColor(titleLayer.color);
+    const paper = parseHexColor(copy.frame.color);
+    if (
+      ink &&
+      paper &&
+      !copy.layers.some((l) => l.id === "poster-paper" && !l.hidden) &&
+      contrastRatio(srgbLuminance(...ink), srgbLuminance(...paper)) < 4.5
+    )
+      copy.frame.color = inkFor(titleLayer!.color);
+  }
+  // Never transfer the old SKU's crop or zoom to a different cutout.
+  if (copy.frame) {
+    delete copy.frame.crop;
     copy.zoom = 1;
     copy.panX = copy.panY = 0;
   }
@@ -79,6 +104,13 @@ export async function previewVersion(
   const conflict = quantityConflict(text.map((l) => l.text).join("\n"), productDetails);
   if (conflict) throw Error(conflict);
   const image = await loadImage(source);
+  if (layout.frame) {
+    const [w, h] = layout.ratio.split(":").map(Number);
+    const aspect =
+      ((w / h || image.naturalWidth / image.naturalHeight) * layout.frame.width) / layout.frame.height;
+    const crop = imageCrop(image, layout.turns % 2 ? 1 / aspect : aspect);
+    if (crop) layout.frame.crop = crop;
+  }
   const base = renderBase(image, layout, 4096);
   // Canvas would squeeze long lines horizontally. Refit the stored type so SVG and PSD agree too.
   const ctx = base.getContext("2d")!;
@@ -86,28 +118,61 @@ export async function previewVersion(
     if (layer.id !== layerId && !Object.hasOwn(replacements ?? {}, layer.id)) continue;
     if (/[\r\n]/.test(layer.text)) throw Error("换款文案请按单行填写");
     ctx.font = textFont(layer, layer.height * base.height);
-    const natural = ctx.measureText(layer.text).width / base.width;
+    const measure = (s: string) => ctx.measureText(s).width / base.width;
+    let natural = measure(layer.text);
     if (natural <= layer.width) continue;
-    if (layer.id === "poster-title" && !layer.priority) {
-      const right = Math.min(
-        1 - layer.x,
-        ...text
-          .filter(
-            (l) => l.x > layer.x && l.y < layer.y + layer.height * 1.2 && layer.y < l.y + l.height * 1.2,
-          )
-          .map((l) => l.x - 0.035),
-      );
-      layer.width = Math.max(layer.width, Math.min(right - layer.x, natural));
-    }
     const old = layer.height;
-    layer.height *= layer.width / natural;
+    if (layer.id === "poster-title") {
+      // A photo isn't a text layer. Include its reserved frame when finding
+      // free space, even if the pixels next to the heading are a flat colour.
+      const source = template.layers.find((l) => l.id === layer.id)!;
+      const original = layerBounds(source);
+      const occupied = layout.layers
+        .filter((l) => l !== layer && !l.hidden && l.id !== "poster-paper")
+        .map(layerBounds);
+      if (layout.frame) occupied.push(layout.frame);
+      const gap = 0.03 * Math.min(1, base.height / base.width);
+      let left = gap,
+        right = 1 - gap;
+      let top = 0,
+        bottom = 1;
+      for (const b of occupied) {
+        if (b.y + b.height <= original.y) top = Math.max(top, b.y + b.height + 0.01);
+        else if (b.y >= original.y + original.height) bottom = Math.min(bottom, b.y - 0.01);
+        else if (b.x > original.x) right = Math.min(right, b.x - gap);
+        else left = Math.max(left, b.x + b.width + gap);
+      }
+      top = Math.min(top, original.y);
+      bottom = Math.max(bottom, original.y + original.height);
+      left = Math.min(left, original.x);
+      right = Math.max(right, original.x + original.width);
+      const width = right - left;
+      const single = Math.min(1, width / natural);
+      if (single < 0.8 || (old * single * base.height * 168) / base.width < 8) {
+        const lines = balancedLines(layer.text, measure);
+        const longest = Math.max(...lines.map(measure));
+        const fit = Math.min(1, width / longest, (bottom - top) / (2.4 * old));
+        if (lines.length === 2 && fit > single) {
+          layer.text = lines.join("\n");
+          natural = longest;
+          layer.height *= fit;
+        }
+      }
+      layer.width = Math.min(width, (natural * layer.height) / old);
+      layer.x = Math.max(left, Math.min(original.x, right - layer.width));
+      layer.height = Math.min(layer.height, (old * layer.width) / natural);
+      const height = layerBounds(layer).height;
+      layer.y = Math.max(top, Math.min(original.y + (original.height - height) / 2, bottom - height));
+    } else {
+      layer.height *= layer.width / natural;
+      layer.y += (old - layer.height) * 0.6;
+    }
     if (
       layer.height * base.height < 10 ||
       ((layer.role === "title" || layer.role === "price") &&
         (layer.height * base.height * 168) / base.width < 8)
     )
       throw Error("「" + layer.text.slice(0, 16) + "」过长，请缩短文字或加宽字框");
-    layer.y += (old - layer.height) * 0.6;
   }
   layout.review = auditArtwork(base, layout.layers, "同版换品");
   const preview = composite(base, layout.layers).toDataURL("image/webp", 0.92);

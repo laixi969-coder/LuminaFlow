@@ -33,6 +33,8 @@ import {
 } from "@/lib/artwork/layout";
 import { ProductVersions } from "./ProductVersions";
 import { exportArtwork } from "@/lib/artwork/export";
+import { preparePrintPage, type PrintPage } from "@/lib/artwork/print";
+import { PrintProof } from "./PrintProof";
 import { measureCanvasRegion, measureTextLayerReadability } from "@/lib/artwork/spaceMeasure";
 import { auditArtwork } from "@/lib/artwork/poster";
 
@@ -96,6 +98,7 @@ export function ArtworkEditor({
   const [quality, setQuality] = useState<PosterReview | undefined>(layout.review);
   const [exporting, setExporting] = useState(false);
   const [format, setFormat] = useState("png");
+  const [proof, setProof] = useState<PrintPage[]>();
   const [undo, setUndo] = useState<Artwork[]>([]),
     [redo, setRedo] = useState<Artwork[]>([]);
   const drawing = useRef<{ start: Point; layer: string; old: Artwork } | null>(
@@ -1010,6 +1013,11 @@ export function ArtworkEditor({
           </p>
         )}
         <footer className="flex flex-wrap justify-end gap-2 border-t border-[var(--border)] p-3">
+          {node.data.artwork && resolved.source === node && (
+            <p className="w-full text-xs text-[var(--warn)]">
+              原底图已更换或缺失，当前使用合成图。导出时仅新加的图层可编辑。
+            </p>
+          )}
           <button className="studio-secondary" disabled={!base || exporting || scan || !!detections.length} onClick={() => setVersions(true)}>
             同版换品
           </button>
@@ -1021,7 +1029,7 @@ export function ArtworkEditor({
           >
             {["png", "jpeg", "svg", "psd", "pptx", "html", "pdf"].map((f) => (
               <option key={f} value={f}>
-                {f === "pdf" ? "打印 / PDF" : f.toUpperCase()}
+                {f === "pdf" ? "打印校样 PDF" : f.toUpperCase()}
               </option>
             ))}
           </select>
@@ -1036,9 +1044,12 @@ export function ArtworkEditor({
                 const output = im ? renderBase(im, layout, 4096) : base;
                 const { warnings } = auditArtwork(output, layout.layers, "编辑稿");
                 if (warnings.length && !window.confirm([...warnings, "已人工复核，继续导出？"].join("\n"))) return;
-                await exportArtwork(format, node.data.label, [
-                  { base: output, layers: layout.layers, name: node.data.label },
-                ]);
+                const page = { base: output, layers: layout.layers, name: node.data.label };
+                if (format === "pdf") {
+                  setProof([await preparePrintPage(page, im ? { image: im, layout } : undefined)]);
+                  return;
+                }
+                await exportArtwork(format, node.data.label, [page]);
                 activity("export", format, project.id, project.teamId ?? activeTeamId);
               } catch (e) {
                 setErr(e instanceof Error ? e.message : "导出失败");
@@ -1048,7 +1059,7 @@ export function ArtworkEditor({
             }}
           >
             <Download size={14} />
-            导出文件
+            {format === "pdf" ? "预检 PDF" : "导出文件"}
           </button>
           <button
             className="lf-btn-primary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm"
@@ -1060,6 +1071,14 @@ export function ArtworkEditor({
             另存到画布
           </button>
         </footer>
+        {proof && (
+          <PrintProof
+            pages={proof}
+            name={node.data.label}
+            close={() => setProof(undefined)}
+            downloaded={() => activity("export", "pdf", project.id, project.teamId ?? activeTeamId)}
+          />
+        )}
       </section>
       {versions && base && (
         <ProductVersions projectId={project.id} template={layout} ratio={base.width + ":" + base.height}

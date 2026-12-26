@@ -4,7 +4,7 @@ import { Check, ChevronDown, Download, LoaderCircle, LocateFixed, Play, Square }
 import { useReactFlow } from "@xyflow/react";
 import type { CanvasProject } from "@/types/studio";
 import { skills } from "@/lib/director/routing";
-import { memoryFor, remember } from "@/lib/director/memory";
+import { memoryFor, remember, undoMemory, type BrandMemory } from "@/lib/director/memory";
 import {
   chosenDirection,
   completed,
@@ -31,25 +31,44 @@ const field =
 function RememberBrand({ project: p }: { project: CanvasProject }) {
   const kit = useStudioStore((s) => s.brandKits.find((b) => b.id === p.brandKitId));
   const team = useStudioStore((s) => s.activeTeamId);
-  const saved = useStudioStore((s) => memoryFor(s.directorMemories, team, p.brandKitId));
+  const records = useStudioStore((s) => s.directorMemories);
+  const [channel, setChannel] = useState("");
+  const saved = memoryFor(records, team, p.brandKitId, channel);
   const [text, setText] = useState(saved?.text ?? "");
-  const [channel, setChannel] = useState(saved?.channel ?? "");
+  const [custom, setCustom] = useState(false);
+  const [undo, setUndo] = useState<{ before?: BrandMemory; after: BrandMemory }>();
   const [status, setStatus] = useState("");
   if (!kit || team !== p.teamId) return null;
+  const channels = records.filter((m) => m.teamId === team && m.brandKitId === kit.id && m.channel);
   return (
     <details className="rounded-lg border border-[var(--border)] px-3 py-2 text-xs leading-relaxed">
       <summary className="cursor-pointer">品牌记忆 · {kit.name}</summary>
       <p className="my-2 text-[var(--ink-2)]">
-        只保存可复用的风格、构图和禁忌。下次同团队使用此品牌时自动带入，可在首页关闭。
+        通用规则和各渠道分别保存。下次提到渠道时会带入对应约定，可在首页逐条关闭。
       </p>
-      <input
-        value={channel}
-        maxLength={60}
-        onChange={(e) => setChannel(e.target.value)}
-        aria-label="品牌记忆适用渠道"
-        placeholder="适用渠道，留空表示通用"
-        className={field + " mb-2 w-full"}
-      />
+      <select
+        className={field + " mb-2 w-full"} aria-label="品牌记忆适用渠道"
+        value={custom ? "new" : "saved:" + channel}
+        onChange={(event) => {
+          const value = event.target.value;
+          const next = value.slice(6);
+          setCustom(value === "new");
+          setChannel(next);
+          setText(value === "new" ? "" : memoryFor(records, team, kit.id, next)?.text ?? "");
+          setStatus("");
+        }}
+      >
+        <option value="saved:">通用</option>
+        {channels.map((m) => <option key={m.channel} value={"saved:" + m.channel}>{m.channel}</option>)}
+        <option value="new">新增渠道…</option>
+      </select>
+      {custom && (
+        <>
+          <input className={field + " mb-2 w-full"} aria-label="新渠道名称" placeholder="例如小红书"
+            value={channel} maxLength={60} onChange={(e) => setChannel(e.target.value)} />
+          {channel.trim() && saved && <p>该渠道已有约定，请在上方选择后编辑。</p>}
+        </>
+      )}
       <textarea
         className={field + " w-full min-h-20 resize-y"}
         aria-label="品牌记忆内容"
@@ -75,6 +94,7 @@ function RememberBrand({ project: p }: { project: CanvasProject }) {
           className="studio-secondary"
           disabled={
             !text.trim() ||
+            (custom && (!channel.trim() || !!saved)) ||
             (saved?.text === text.trim() &&
               saved?.channel === channel.trim() &&
               saved?.projectId === p.id &&
@@ -82,17 +102,33 @@ function RememberBrand({ project: p }: { project: CanvasProject }) {
           }
           onClick={() => {
             try {
-              useStudioStore.setState((state) => ({
-                directorMemories: remember(state.directorMemories, state.activeTeamId, p, text, channel),
-              }));
-              setStatus("已保存品牌记忆");
+              const current = useStudioStore.getState();
+              const directorMemories = remember(current.directorMemories, current.activeTeamId, p, text, channel);
+              useStudioStore.setState({ directorMemories });
+              setUndo({ before: saved, after: directorMemories[0] });
+              setCustom(false);
+              setChannel(channel.trim());
+              setStatus("已保存 · " + (channel.trim() || "通用"));
             } catch (e) {
               setStatus(e instanceof Error ? e.message : "未能保存");
             }
           }}
         >
-          {saved ? "更新品牌记忆" : "保存品牌记忆"}
+          {saved && !custom ? "更新品牌记忆" : "保存品牌记忆"}
         </button>
+        {undo && saved === undo.after && !custom && (
+          <button className="studio-secondary" onClick={() => {
+            const next = undoMemory(useStudioStore.getState().directorMemories, undo.before, undo.after);
+            useStudioStore.setState({ directorMemories: next });
+            const restored = memoryFor(next, team, kit.id, channel) ?? memoryFor(next, team, kit.id);
+            setChannel(restored?.channel || "");
+            setText(restored?.text || "");
+            setUndo(undefined);
+            setStatus("已撤销上次保存");
+          }}>
+            撤销保存
+          </button>
+        )}
       </div>
       {status && (
         <p role="status" className="mt-1 text-[var(--accent)]">

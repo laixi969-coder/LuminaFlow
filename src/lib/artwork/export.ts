@@ -22,6 +22,8 @@ export async function exportArtwork(
 ) {
   if (!pages.length) throw new Error("请选择至少一张图像");
   const first = pages[0];
+  if (pages.length > 1 && ["png", "jpeg", "svg"].includes(format))
+    throw Error("该格式仅支持单页，未导出。请逐张导出或选择多页格式");
   if (format === "pptx") {
     const { default: Pptx } = await import("pptxgenjs");
     const ppt = new Pptx();
@@ -126,7 +128,7 @@ export async function exportArtwork(
     );
     return;
   }
-  if (format === "html" || format === "prototype" || format === "pdf") {
+  if (format === "html") {
     const doc =
       '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' +
       xml(name) +
@@ -142,59 +144,42 @@ export async function exportArtwork(
         )
         .join("") +
       "</html>";
-    if (format === "prototype") {
-      const links = pages
-        .map(
-          (p, i) => '<a href="#screen-' + (i + 1) + '">' + xml(p.name) + "</a>",
-        )
-        .join("");
-      const panels = pages
-        .map(
-          (p, i) =>
-            '<section id="screen-' +
-            (i + 1) +
-            '" aria-label="' +
-            xml(p.name) +
-            '">' +
-            toSvg(p.base, p.layers) +
-            "</section>",
-        )
-        .join("");
-      const css =
-        "*{box-sizing:border-box}body{margin:0;background:#13161b;color:white;font:15px system-ui}nav{display:flex;gap:1rem;overflow:auto;padding:1rem}a{color:#eed5a8;white-space:nowrap}section{display:none;padding:1rem}section:target,main:not(:has(:target)) section:first-child{display:block}svg{display:block;max-width:100%;max-height:85vh;margin:auto}";
-      downloadLocal(
-        '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' +
-          xml(name) +
-          "</title><style>" +
-          css +
-          '</style><nav aria-label="页面">' +
-          links +
-          "</nav><main>" +
-          panels +
-          "</main></html>",
-        name + "-原型.html",
-        "text/html;charset=utf-8",
-      );
-      return;
-    }
-    if (format === "html")
-      downloadLocal(doc, name + ".html", "text/html;charset=utf-8");
-    else {
-      const frame = document.createElement("iframe");
-      frame.title = "打印交付页";
-      frame.style.cssText =
-        "position:fixed;right:0;bottom:0;width:1px;height:1px;border:0";
-      frame.onload = () => {
-        const win = frame.contentWindow;
-        if (win) {
-          win.onafterprint = () => frame.remove();
-          win.focus();
-          win.print();
-        }
-      };
-      frame.srcdoc = doc;
-      document.body.appendChild(frame);
-    }
+    downloadLocal(doc, name + ".html", "text/html;charset=utf-8");
+    return;
+  }
+  if (format === "prototype") {
+    const links = pages
+      .map(
+        (p, i) => '<a href="#screen-' + (i + 1) + '">' + xml(p.name) + "</a>",
+      )
+      .join("");
+    const panels = pages
+      .map(
+        (p, i) =>
+          '<section id="screen-' +
+          (i + 1) +
+          '" aria-label="' +
+          xml(p.name) +
+          '">' +
+          toSvg(p.base, p.layers) +
+          "</section>",
+      )
+      .join("");
+    const css =
+      "*{box-sizing:border-box}body{margin:0;background:#13161b;color:white;font:15px system-ui}nav{display:flex;gap:1rem;overflow:auto;padding:1rem}a{color:#eed5a8;white-space:nowrap}section{display:none;padding:1rem}section:target,main:not(:has(:target)) section:first-child{display:block}svg{display:block;max-width:100%;max-height:85vh;margin:auto}";
+    downloadLocal(
+      '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' +
+        xml(name) +
+        "</title><style>" +
+        css +
+        '</style><nav aria-label="页面">' +
+        links +
+        "</nav><main>" +
+        panels +
+        "</main></html>",
+      name + "-原型.html",
+      "text/html;charset=utf-8",
+    );
     return;
   }
   if (format === "psd") {
@@ -205,7 +190,7 @@ export async function exportArtwork(
       name + ".svg",
       "image/svg+xml",
     );
-  else {
+  else if (format === "jpeg" || format === "png") {
     const result = composite(first.base, first.layers);
     if (format === "jpeg") {
       const ctx = result.getContext("2d")!;
@@ -217,7 +202,7 @@ export async function exportArtwork(
       await toBlob(result, format === "jpeg" ? "image/jpeg" : "image/png"),
       name + (format === "jpeg" ? ".jpg" : ".png"),
     );
-  }
+  } else throw Error("不支持此导出格式");
 }
 
 export async function artworkPsd(pages: ArtPage[]): Promise<Blob> {

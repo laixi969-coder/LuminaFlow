@@ -2,6 +2,9 @@ import type { ImageProviderProtocol, StudioNode } from "@/types/studio";
 export const roles = ["商品外观", "构图", "光色", "角色", "待审稿"] as const;
 export type ReferenceRole = (typeof roles)[number];
 export type InputImage = { name: string; url: string; productId?: string; role?: ReferenceRole };
+export const productReference = (images: InputImage[]) =>
+  images.find((i) => !i.role || i.role === "商品外观")?.url;
+
 export function referenceLimit(protocol: ImageProviderProtocol, model: string) {
   if (protocol === "openai-compat") return 4;
   if (protocol === "fal" && /^fal-ai\/flux-2(-pro)?(\/edit)?$/.test(model)) return 4;

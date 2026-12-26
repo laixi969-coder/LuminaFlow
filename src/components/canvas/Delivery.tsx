@@ -12,6 +12,7 @@ import {
   projectTitle,
 } from "@/lib/director/delivery";
 import { deliveryArchive } from "@/lib/director/files";
+import { printLabel, printLayout, proofPpi } from "@/lib/artwork/print";
 import { saveBlob } from "@/lib/download";
 import { activity, journey } from "@/lib/operations/activity";
 import { useStudioStore } from "@/store/useStudioStore";
@@ -23,6 +24,7 @@ export function Delivery({ project: p, onClose, choose }: Props) {
   const check = state?.ready ? qualityCheck(p) : undefined;
   const [internal, setInternal] = useState(false);
   const [packing, setPacking] = useState(false);
+  const [sheets, setSheets] = useState<Record<string, ReturnType<typeof printLayout>>>({});
   const [message, setMessage] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);
   const busy = useDirectorSessions((s) => !!s[p.id]?.controller);
@@ -112,19 +114,51 @@ export function Delivery({ project: p, onClose, choose }: Props) {
           {state.plan.mode === "preview" && (
             <p className="text-[var(--accent)]">本地预演 · 仅供看样，视频为静帧。</p>
           )}
+          {state.plan.print && (
+            <p className="my-2 text-xs leading-5 text-[var(--ink-2)]">
+              {printLabel(state.plan.print)}。透明区铺白，文字随图合成。按成品像素估算清晰度，不含出血或 CMYK
+              分色。
+            </p>
+          )}
           <div className="divide-y divide-[var(--border)]">
             {deliveryItems(p).map(({ node: n, step, formats, stem }) => (
               <div key={n.id} className="flex items-center gap-3 py-3">
                 {n.data.outputUrl && n.data.outputMediaType === "image" && (
-                  <img className="size-12 object-contain" src={n.data.outputUrl} alt={n.data.label} />
+                  <img
+                    className="size-12 shrink-0 object-contain"
+                    src={n.data.outputUrl}
+                    alt={n.data.label}
+                    onLoad={({ currentTarget: image }) => {
+                      if (!state.plan.print || !formats.includes("PDF")) return;
+                      const sheet = printLayout(
+                        { width: image.naturalWidth, height: image.naturalHeight, sourceScale: 1 },
+                        state.plan.print,
+                      );
+                      setSheets((prev) => ({ ...prev, [n.id]: sheet }));
+                    }}
+                  />
                 )}
                 <span className="min-w-0 flex-1 break-words">
                   {stem}{" "}
                   <small className="text-[var(--ink-3)]">
                     {step.expectedRatio} {step.width && step.width + "×" + step.height} {n.data.duration}
                   </small>
+                  <span className="mt-1 block text-xs text-[var(--ink-2)]">{formats.join(" · ")}</span>
+                  {formats.includes("PDF") && sheets[n.id] && (
+                    <small
+                      className={
+                        "mt-1 block text-xs leading-5 " +
+                        (sheets[n.id].ppi < proofPpi ? "text-[var(--warn)]" : "text-[var(--ink-2)]")
+                      }
+                    >
+                      <span className="inline-block">
+                        画面 {sheets[n.id].imageW.toFixed(1)} × {sheets[n.id].imageH.toFixed(1)} mm
+                      </span>{" "}
+                      <span className="inline-block">{Math.round(sheets[n.id].ppi)} ppi</span>
+                      {sheets[n.id].ppi < proofPpi && <span className="inline-block"> · 近看可能模糊</span>}
+                    </small>
+                  )}
                 </span>
-                <span className="text-xs">{formats.join(" + ")}</span>
               </div>
             ))}
           </div>

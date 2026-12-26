@@ -9,6 +9,7 @@ import {
   validateReview,
   type QualityReport,
 } from "@/lib/director/quality";
+import { PackageProof } from "./PackageProof";
 import { editPlan } from "@/lib/director/run";
 import { journey } from "@/lib/operations/activity";
 import { useStudioStore } from "@/store/useStudioStore";
@@ -75,7 +76,18 @@ export function QualityPanel({ p, check: q, busy }: Props) {
       setError((e as Error).message);
     }
   }
-  const proofs = p.nodes.filter((n) => n.data.artwork && d.steps.some((s) => s.id === n.id && s.deliver));
+  const proofs = p.nodes.filter(
+    (n) =>
+      n.data.outputMediaType === "image" &&
+      n.data.outputUrl &&
+      d.steps.some((s) => s.id === n.id && s.deliver && (s.action === "layout" || s.action === "image")),
+  );
+  const product = p.nodes.find((n) => n.data.nodeType === "upload" && n.data.referenceRole === "商品外观")
+    ?.data.outputUrl;
+  const reviews = d.steps
+    .filter((s) => s.action === "check" && proofs.some((n) => n.id === s.inputs[0]))
+    .map((s) => p.nodes.find((n) => n.id === s.id)?.data)
+    .filter((v) => v?.content);
   return (
     <section className="my-3 space-y-2 rounded-xl border border-[var(--border)] p-3 text-xs leading-relaxed">
       {q.errors.map((e) => (
@@ -116,18 +128,30 @@ export function QualityPanel({ p, check: q, busy }: Props) {
           保存来源并重新核对
         </button>
       </details>
+      {product && proofs.length > 0 && <PackageProof original={product} outputs={proofs} />}
+      {d.mode === "live" && reviews.length > 0 && (
+        <details>
+          <summary className="cursor-pointer">查看逐图评审依据</summary>
+          {reviews.map((r, i) => (
+            <div key={i} className="mt-2 break-words">
+              <strong>{r?.label}</strong>
+              <p className="whitespace-pre-wrap text-[var(--ink-2)]">{r?.content}</p>
+            </div>
+          ))}
+        </details>
+      )}
       <details open={d.mode === "live" && !q.approved}>
         <summary className="cursor-pointer font-semibold">
           人工验收 ·{" "}
           {q.current
-            ? (q.current.decision === "accept" ? "已通过" : "已退回") +
+            ? (q.current.decision === "reject" ? "已退回" : q.approved ? "已通过" : "需复核") +
               " " +
               grade(q.current.scores) +
               " / 100 · " +
               q.current.reviewer
             : "待核对"}
         </summary>
-        <fieldset disabled={busy} className="mt-3 grid gap-2">
+        <fieldset disabled={busy} className="mt-3 grid min-w-0 gap-2">
           <p className="whitespace-pre-line break-words">
             {[
               d.productName,
@@ -146,11 +170,16 @@ export function QualityPanel({ p, check: q, busy }: Props) {
               </label>
               <div className="flex gap-3 overflow-x-auto">
                 {proofs.map((n) => {
-                  const review = n.data.artwork!.layout.review;
+                  const review = n.data.artwork?.layout.review;
                   return (
-                    <figure key={n.id} className="w-40 shrink-0">
-                      <img className={gray ? "grayscale" : ""} src={n.data.outputUrl} alt={n.data.label} />
+                    <figure key={n.id} className="w-[168px] shrink-0">
+                      <img
+                        className={gray ? "w-full grayscale" : "w-full"}
+                        src={n.data.outputUrl}
+                        alt={n.data.label}
+                      />
                       <figcaption>
+                        <p>{n.data.label}</p>
                         {review &&
                           [
                             review.placement,
@@ -236,6 +265,11 @@ export function QualityPanel({ p, check: q, busy }: Props) {
       {d.mode === "live" && q.approved && (
         <details>
           <summary>渠道效果与下次建议</summary>
+          {p.brandKitId && (
+            <p className="my-2 text-[var(--ink-2)]">
+              每条填一个渠道。下次同品牌在该渠道创作时可沿用本版建议，首页可取消。建议中请省去活动金额。
+            </p>
+          )}
           {d.outcomes?.map((r, i) => (
             <p key={i}>
               V{r.edition} · {r.channel} · 曝光 {r.impressions} · 点击 {r.clicks} · 成交 {r.orders} · 点击率{" "}
@@ -250,7 +284,7 @@ export function QualityPanel({ p, check: q, busy }: Props) {
                 className="studio-field"
                 type={i > 0 && i < 4 ? "number" : "text"}
                 value={stats[k]}
-                placeholder={["渠道与日期", "曝光", "点击", "成交", "下次沿用建议"][i]}
+                placeholder={["渠道，如小红书", "曝光", "点击", "成交", "下次沿用建议"][i]}
                 maxLength={k === "channel" ? 80 : 400}
                 onChange={(e) => record({ ...stats, [k]: e.target.value })}
               />

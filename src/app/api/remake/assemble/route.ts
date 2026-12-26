@@ -13,7 +13,29 @@ const execute = promisify(execFile);
 const limit = 64 * 1024 * 1024;
 const local = ["-protocol_whitelist", "file,pipe"];
 const quiet = ["-v", "error", "-nostdin"];
+const reviewScale = "scale=32:18:flags=area";
 const inputArgs = (file: string, format: string) => [...local, "-f", format, "-i", file];
+
+type VideoStream = {
+  display_aspect_ratio?: string;
+  side_data_list?: { rotation?: number }[];
+};
+
+// Scale by display ratio (including non-square pixels). FFmpeg applies rotation before this filter.
+function frameClip(w: number, h: number, video: VideoStream) {
+  const [x, y] = (video.display_aspect_ratio || "").split(":").map(Number);
+  if (x > 0 && y > 0 && x * h === y * w && !video.side_data_list?.some((d) => d.rotation))
+    return `scale=${w}:${h}`;
+
+  // The entire product stays in view. Blur a small copy for the margins only.
+  const softW = Math.round(w / 12),
+    softH = Math.round(h / 12);
+  return (
+    `scale='max(2,round(min(${w},${h}*dar)/2)*2)':'max(2,round(min(${h},${w}/dar)/2)*2)',setsar=1,split[fg][bg];` +
+    `[bg]scale=${softW}:${softH}:flags=area,setsar=1,gblur=sigma=${Math.min(softW, softH) / 12},` +
+    `eq=contrast=0.72:brightness=-0.12:saturation=0.65,scale=${w}:${h}[soft];[soft][fg]overlay=(W-w)/2:(H-h)/2`
+  );
+}
 
 function numberField(form: FormData, key: string, fallback: number, max: number) {
   if (!form.has(key)) return fallback;
@@ -111,6 +133,8 @@ async function handlePOST(req: Request) {
     }
 
     const parts: string[] = [];
+    // Bright subtitles can hide a black shot. Sample the clean picture in the same encode.
+    const cleanPictures: Buffer[] | undefined = !frames && captions.length ? [] : undefined;
     let time = 0;
     for (const [i, input] of inputs.entries()) {
       let buffer: Buffer;
@@ -132,7 +156,10 @@ async function handlePOST(req: Request) {
         start = starts[i] || 0;
       await writeFile(file, buffer);
       const media = inputArgs(file, kind);
-      if (!frames) {
+      let filter: string;
+      if (frames) {
+        filter = `scale=${w}:${h},zoompan=z='min(zoom+0.0007,1.1)':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=${seconds * 24}:s=${w}x${h}:fps=24`;
+      } else {
         const { stdout } = await execute(
           "ffprobe",
           [
@@ -142,7 +169,7 @@ async function handlePOST(req: Request) {
             "-f",
             kind,
             "-show_entries",
-            "stream=codec_type,duration:format=duration",
+            "stream=codec_type,duration,display_aspect_ratio:stream_side_data=rotation:format=duration",
             "-of",
             "json",
             file,
@@ -171,13 +198,11 @@ async function handlePOST(req: Request) {
             },
             { status: 422 },
           );
+        filter = `fps=24,tpad=stop_mode=clone:stop_duration=${2 / 24},${frameClip(w, h, video)}`;
         if (sourceGain && meta.streams.some((s: { codec_type: string }) => s.codec_type === "audio"))
           tracks.push({ input: media, gain: sourceGain, offset: time, trim: start, duration: seconds });
       }
       const args = [...quiet, ...(start ? ["-ss", String(start)] : []), ...media];
-      const filter = frames
-        ? `scale=${w}:${h},zoompan=z='min(zoom+0.0007,1.1)':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=${seconds * 24}:s=${w}x${h}:fps=24`
-        : `scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2,fps=24,tpad=stop_mode=clone:stop_duration=${2 / 24}`;
       let video = "0:v:0";
       if (captions.length) {
         const caption = captions[i];
@@ -192,10 +217,12 @@ async function handlePOST(req: Request) {
           throw Error("字幕图层尺寸无效");
         const path = join(dir, "caption-" + i + ".png");
         await writeFile(path, png);
+        const base = cleanPictures ? `,split[base][clean];[clean]${reviewScale}[probe]` : "[base]";
+        const subtitleWidth = Math.floor(Math.min(w * 0.93, h * 1.18));
         args.push(
           ...inputArgs(path, "png_pipe"),
           "-filter_complex",
-          `[0:v]${filter},setsar=1[base];[1:v]scale=${Math.floor(Math.min(w * 0.93, h * 1.18))}:-1[sub];[base][sub]overlay=(W-w)/2:H-h-H*0.075[out]`,
+          `[0:v]${filter},setsar=1${base};[1:v]scale=${subtitleWidth}:-1[sub];[base][sub]overlay=(W-w)/2:H-h-H*0.075[out]`,
         );
         video = "[out]";
       } else args.push("-vf", filter + ",setsar=1");
@@ -215,7 +242,10 @@ async function handlePOST(req: Request) {
         "yuv420p",
         part,
       );
-      await execute("ffmpeg", args, { timeout: 90000 });
+      if (cleanPictures)
+        args.push("-map", "[probe]", "-frames:v", String(seconds * 24), "-pix_fmt", "gray", "-f", "rawvideo", "pipe:1");
+      const { stdout } = await execute("ffmpeg", args, { timeout: 90000, encoding: "buffer" });
+      cleanPictures?.push(stdout);
       parts.push("file 'part-" + i + ".mp4'");
       time += seconds;
     }
@@ -264,7 +294,7 @@ async function handlePOST(req: Request) {
           "-map",
           "0:v:0",
           "-vf",
-          "scale=32:18:flags=area",
+          reviewScale,
           "-fps_mode",
           "passthrough",
           "-pix_fmt",
@@ -275,9 +305,11 @@ async function handlePOST(req: Request) {
         ],
         { timeout: 30000, encoding: "buffer", maxBuffer: 2 * 1024 * 1024 },
       );
-      const warnings = inspectEdit(stdout, durations);
-      if (warnings.length && form.get("confirmVisual") !== "yes")
-        throw Error(warnings.join("，") + "。请检查原片。若为设计效果，可在合片节点确认后重试。");
+      const warnings = new Set(inspectEdit(stdout, durations));
+      if (cleanPictures)
+        for (const warning of inspectEdit(Buffer.concat(cleanPictures), durations)) warnings.add(warning);
+      if (warnings.size && form.get("confirmVisual") !== "yes")
+        throw Error([...warnings].join("，") + "。请检查原片。若为设计效果，可在合片节点确认后重试。");
     }
     return new Response(new Uint8Array(await readFile(final)), {
       headers: { "Content-Type": "video/mp4", "Cache-Control": "no-store" },

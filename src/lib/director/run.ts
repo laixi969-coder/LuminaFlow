@@ -1,5 +1,15 @@
 import { isReviewOnly } from "./routing";
-import { skuFindings } from "./quality";
+import { stripOffer } from "./commerce";
+import {
+  assertDistinct,
+  ballotFormat,
+  conceptFormat,
+  conceptVisual,
+  contrastBrief,
+  decisionNote,
+} from "./concepts";
+import { addFeedProof, visualAssessment, visualReviewBrief } from "./visualReview";
+import { skuFindings, concreteEvidence } from "./quality";
 import { dependentIds, invalidate, revise, applyRevision } from "./revision";
 import type { CanvasProject, StudioNode, StudioNodeData } from "@/types/studio";
 import { useStudioStore as store } from "@/store/useStudioStore";
@@ -8,6 +18,7 @@ import { operationHeaders } from "@/lib/operations/activity";
 import { refreshTask, submissionNotice } from "@/lib/api/taskProgress";
 import {
   inputImages,
+  productReference,
   referenceInstructions,
   referenceLimit,
   requireSupportedImages,
@@ -15,11 +26,15 @@ import {
 import { layoutMeasurements } from "@/lib/skills/designMeasurements";
 import { reviewImages } from "@/lib/skills/referenceStyle";
 import { loadImage } from "@/lib/artwork/layout";
+import { posterSpaceHint } from "@/lib/artwork/poster";
 import { ShortClipError } from "@/lib/remake/proof";
 import { assembleCut, shots, modelJSON, previewShots, requireCutAudio } from "./film";
 import { composePoster, sample, fitRatio, filmEvidence } from "./files";
+import { filmAssessment, filmReviewPrompt } from "./filmReview";
 import {
   completed,
+  chosenDirection,
+  creativeDirections,
   signature,
   cost,
   mediaCost,
@@ -77,9 +92,18 @@ export function readReview(raw: string) {
     (value.shot !== undefined && (!Number.isInteger(value.shot) || value.shot < 1 || value.shot > 12))
   )
     throw Error("未取得明确的验收结论，请重试评审");
+  if (
+    value.decision === "pass" &&
+    (value.fix !== undefined || value.shot !== undefined || value.frame != null)
+  )
+    return {
+      decision: "manual" as const,
+      reason: "通过结论与返修要求冲突。" + value.reason.trim().slice(0, 1100),
+    };
   const weak =
     value.decision === "pass" &&
-    /^(可以|通过|合格|没问题|没有问题|好的|ok)[。！!]*$/i.test(value.reason.trim());
+    (!concreteEvidence(value.reason) ||
+      /^(可以|通过|合格|没问题|没有问题|好的|ok)[。！!]*$/i.test(value.reason.trim()));
   return {
     decision: (weak ? "manual" : value.decision) as "pass" | "repair" | "manual" | "replan",
     scope: value.scope as RevisionScope | undefined,
@@ -138,6 +162,8 @@ export function planRepair(p: CanvasProject, check: DirectorStep, verdict: Retur
   return { target, credits, reason, required };
 }
 
+class RejectedSubmission extends Error {}
+
 async function post(path: string, body: object, p: CanvasProject) {
   const res = await fetch("/api/" + path, {
     method: "POST",
@@ -145,12 +171,49 @@ async function post(path: string, body: object, p: CanvasProject) {
     body: JSON.stringify({ ...body, apiConfig: store.getState().apiConfig }),
   });
   const data = await res.json();
+  // Only a definite request rejection frees the reservation. Even a 400 can
+  // be a provider policy error while validating an already submitted job.
+  if (
+    path === "generate" &&
+    ([403, 409, 413, 415, 422].includes(res.status) || (res.status === 400 && data?.submitted === false))
+  )
+    throw new RejectedSubmission(data.error || "提交被拒绝");
   if (!res.ok) throw Error(data.error || "调用失败");
   return data;
 }
+
+// Keep each fact or channel qualifier attached to its own text. Short sections
+// give their spare room to longer ones instead of losing the end of the brief.
+function compactBrief(brief: string, limit: number) {
+  if (brief.length <= limit) return brief;
+  const sections = brief.split(
+    /\n(?=受众与购买顾虑：|已核实资料（|待核实，禁止写作事实：|禁止使用：|锁定价签 |品牌 · |创作偏好 |品牌记忆（|沿用方向 |(?:仅用于.{1,60}|通用)(?:品牌约定|复盘建议) · )/,
+  );
+  const gap = "…（中段省略）…";
+  // A pasted document can contain more headings than the budget can hold.
+  if (sections.length * (gap.length + 4) > limit) sections.splice(0, sections.length, brief);
+  let available = limit - sections.length + 1;
+  const order = sections.map((_, i) => i).sort((a, b) => sections[a].length - sections[b].length);
+  for (const [index, i] of order.entries()) {
+    const size = Math.floor(available / (sections.length - index));
+    const text = sections[i];
+    if (text.length > size) {
+      const tail = Math.floor((size - gap.length) / 3);
+      const start = text.slice(0, size - gap.length - tail).replace(/[\uD800-\uDBFF]$/, "");
+      sections[i] = start + gap + text.slice(-tail).replace(/^[\uDC00-\uDFFF]/, "");
+    }
+    available -= sections[i].length;
+  }
+  return sections.join("\n");
+}
+
 async function textStep(p: CanvasProject, s: DirectorStep, inputs: StudioNode[], brief: string) {
   const d = p.director!,
     n = node(p, s.id);
+  if (s.purpose === "judge" && d.choice)
+    return JSON.stringify({ winner: d.choice, reason: "沿用指定的构图方向，未进行 AI 投票。" });
+  const judge = d.steps.find((step) => step.purpose === "judge");
+  const winner = inputs.find((i) => i.id === judge?.id);
   const images = inputImages(inputs);
   if (s.action === "check" && images[0]) {
     images[0].role = "待审稿";
@@ -161,10 +224,12 @@ async function textStep(p: CanvasProject, s: DirectorStep, inputs: StudioNode[],
     }
   }
   if (d.mode === "preview") {
-    if (s.purpose === "script") return JSON.stringify(previewShots(d.cut!, d.title, images[0]?.url), null, 2);
+    if (s.purpose === "script")
+      return JSON.stringify(previewShots(d.cut!, d.title, productReference(images)), null, 2);
     if (s.purpose === "judge")
       return JSON.stringify({ winner: "A", reason: "本地仅示范交接，未进行 AI 比稿。" });
-    if (s.purpose === "concept") return n.data.label + " · " + d.title + "（本地示意）";
+    if (s.purpose === "concept")
+      return d.title + "（本地示意） · " + creativeDirections[judge!.inputs.indexOf(s.id)].action;
     if (s.action === "check") {
       const im = await loadImage(images[0].url);
       return JSON.stringify({
@@ -208,6 +273,7 @@ async function textStep(p: CanvasProject, s: DirectorStep, inputs: StudioNode[],
     return [
       "预演 · " + n.data.label,
       brief,
+      winner?.data.content,
       s.instruction,
       images.length && (await reviewImages(images, true)).evidence,
     ]
@@ -222,12 +288,27 @@ async function textStep(p: CanvasProject, s: DirectorStep, inputs: StudioNode[],
     ? await filmEvidence(inputs[0].data, cut, product?.data.outputUrl)
     : await reviewImages(s.skill === "sku-check" && s.action === "check" ? images.slice(0, 2) : images, true);
   if (s.skill === "sku-check" && s.action === "check" && images.length >= 2) {
-    const { detailPair } = await import("./quality");
-    const pair = await detailPair(images[0].url, images[1].url);
-    refs.referenceImages = [...refs.referenceImages.slice(0, 2), ...pair];
+    const { packageDetail } = await import("./quality");
+    const art = inputs[0].data.artwork?.layout;
+    const [source, proof] = await Promise.all([
+      packageDetail(images[0].url),
+      packageDetail(images[1].url, art?.frame ?? art?.replacementFrame),
+    ]);
+    refs.referenceImages = [...refs.referenceImages.slice(0, 2), source.image, proof.image];
     refs.evidence +=
-      "\n图 3、4 为图 1、2 的原始像素局部，从上到下为上部、中部和下部的中心区域。未覆盖和不可辨认的区域不可判定通过。";
+      "\n图 3、4 分别从图 1、2 提取前景或纹理局部。局部可能不对应，须回看全图。不可辨认或缺证转人工。" +
+      "\n图 3 · " +
+      source.evidence +
+      "\n图 4 · " +
+      proof.evidence;
   }
+  const visual =
+    s.action === "check" &&
+    !film &&
+    images.length > 0 &&
+    (s.skill === "visual-layout" || s.skill === "critique-composition");
+  const review = inputs[0]?.data.artwork?.layout.review;
+  if (visual) await addFeedProof(images[0].url, refs);
   const script = cut
     ? shots(inputs[1].data.content!, cut)
         .map(
@@ -254,21 +335,43 @@ async function textStep(p: CanvasProject, s: DirectorStep, inputs: StudioNode[],
   );
   const geometry = layout && layoutMeasurements(brief);
   const upstream = inputs.filter((i) => !script && i.id !== d.brief && i.data.nodeType === "text");
+  // Sibling concepts are examples to avoid, never production dependencies.
+  const previous =
+    s.purpose === "concept" && judge
+      ? judge.inputs.flatMap((id, index) => {
+          const step = d.steps.find((candidate) => candidate.id === id)!;
+          return id !== s.id && completed(p, step)
+            ? [{ id: creativeDirections[index].id, text: node(p, id).data.content! }]
+            : [];
+        })
+      : [];
   // Reserve space for each collaborator even when a long brief approaches the agent limit.
   const perInput =
-    layout && upstream.length > 1 ? Math.floor(1800 / upstream.length) : s.purpose === "copy" ? 2400 : 1100;
-  const prompt = [
+    (layout || s.purpose === "judge") && upstream.length > 1
+      ? Math.floor(1800 / upstream.length)
+      : s.purpose === "copy"
+        ? 2400
+        : 1100;
+  const instructions = [
     s.action === "write" ? n.data.content || s.instruction : s.instruction,
+    s.purpose === "concept" && conceptFormat,
+    contrastBrief(previous),
+    s.purpose === "concept" &&
+      n.data.status === "error" &&
+      "重新构思这一案。保留指定的方向，改变主体与环境的关系、构图重心或视线走向，避免仅换色或改写措辞。",
+    winner &&
+      s.purpose !== "revision" &&
+      "比稿已结束。只落实入选方案的核心创意、构图和视觉焦点，按渠道适配，忽略简报中发散与比选的要求。",
     s.purpose === "script" &&
       '只返回 JSON 数组，每镜一项，格式为 [{"visual":"画面和运镜","voice":"","caption":""}]。根据本次音轨和字幕要求填写相应字段。',
-    s.purpose === "judge" &&
-      '只返回 JSON 对象，格式为 {"winner":"A","reason":"逐一对比三案的依据"}，winner 限 A、B、C。',
-    film && "按图例核对商品外观、切点连续性、动作和字幕可读性，证据不充分须人工复核。",
+    s.purpose === "judge" && ballotFormat,
+    visual && visualReviewBrief(review),
+    film && filmReviewPrompt(cut?.seconds.length ?? 1),
+    film && refs.evidence,
     script,
     s.action === "check" &&
       d.cut &&
       "已定镜头时长（秒） " + d.cut.seconds.join("、") + "。" + (d.planningNote || "保留镜头时长"),
-    film ? brief.slice(0, 2400) : brief.slice(0, 3100),
     titleLock,
     geometry && "网格与字宽核算\n" + geometry,
     s.action === "check" &&
@@ -276,8 +379,26 @@ async function textStep(p: CanvasProject, s: DirectorStep, inputs: StudioNode[],
       "当前稿有独立文字层。如果只需调整标题与价格的先后，请指定 fix 为 title-first 或 price-first。标题和金额必须保留。",
     !film &&
       referenceInstructions(s.skill === "sku-check" && s.action === "check" ? images.slice(0, 2) : images),
-    refs.evidence,
-    ...upstream.map((i) => i.data.label + " · " + i.data.content?.slice(0, perInput)),
+    !film && refs.evidence,
+  ]
+    .filter(Boolean)
+    .join("\n");
+  // The agent accepts 6000 characters. Budget before joining so an unusually
+  // long brief cannot truncate the last concept, cut or review evidence.
+  const remaining = 6000 - instructions.length - 2;
+  const share = Math.min(
+    perInput,
+    Math.floor((remaining - Math.min(1200, brief.length)) / Math.max(1, upstream.length)) - 1,
+  );
+  if (remaining < Math.min(1200, brief.length) || (upstream.length && share < 100))
+    throw Error("评审资料超出单次容量，请精简步骤说明或参考图名称");
+  const contributions = upstream
+    .map((i) => (i.data.label.slice(0, 60) + " · " + (i.data.content || "")).slice(0, share))
+    .join("\n");
+  const prompt = [
+    instructions,
+    compactBrief(brief, Math.min(film ? 2400 : 3100, remaining - contributions.length)),
+    contributions,
   ]
     .filter(Boolean)
     .join("\n");
@@ -294,10 +415,14 @@ async function textStep(p: CanvasProject, s: DirectorStep, inputs: StudioNode[],
   );
   if (res.providerMode !== "live" || typeof res.content !== "string" || !res.content.trim())
     throw Error("未取得真实文字结果");
+  if (visual)
+    return JSON.stringify(visualAssessment(readReview(res.content), modelJSON(res.content), review));
+  if (previous.length)
+    assertDistinct(res.content, previous, [brief, ...upstream.map((i) => i.data.content)].join("\n"));
   if (film) {
-    const verdict = readReview(res.content);
+    const seconds = cut?.seconds ?? [parseFloat(inputs[0].data.duration!)];
     return JSON.stringify(
-      verdict.decision !== "pass" ? verdict : { ...verdict, reason: refs.evidence + "。" + verdict.reason },
+      filmAssessment(readReview(res.content), modelJSON(res.content), seconds, refs.evidence),
     );
   }
   if (s.purpose === "script") return JSON.stringify(shots(res.content, d.cut!), null, 2);
@@ -318,13 +443,15 @@ export function mediaPrompt(p: CanvasProject, s: DirectorStep, inputs: StudioNod
   // Price, lettering and dialogue belong to editable layers or the final cut.
   const separate = base || !!shot;
   const campaignImage = !video && d.steps.some((step) => step.action === "layout");
-  const visual = (text: string) =>
-    separate || campaignImage || d.offer?.hidden
-      ? text.replace(
-          /(?:[¥￥]\s*\d+(?:\.\d+)?(?:\s*元)?|\d+(?:\.\d+)?\s*元|(?:原价|售价|活动价|到手价|现价|价签)[:：为]?\s*\d+(?:\.\d+)?)/g,
-          "",
-        )
-      : text;
+  const omitPrice = separate || campaignImage || d.offer?.hidden;
+  // A visual rewrite can lose the winning idea. Use only the selected concept,
+  // never the judge's comparison. A later art-direction revision takes precedence.
+  const selected =
+    !video &&
+    !shot &&
+    d.steps.some((step) => step.purpose === "judge") &&
+    !d.revisions?.some((revision) => revision.scope === "visual") &&
+    conceptVisual(chosenDirection(p)?.replace(/^[^\n]+ 入选\n/, "") ?? "").slice(0, 400);
   return [
     n.data.label,
     s.expectedRatio &&
@@ -334,28 +461,30 @@ export function mediaPrompt(p: CanvasProject, s: DirectorStep, inputs: StudioNod
         s.expectedRatio +
         "。简报内其他交付物由独立步骤处理。",
     separate && "保留实物包装原印刷，不新增标题、价签、角标、按钮或字幕。",
+    base && posterSpaceHint(s.expectedRatio || n.data.aspectRatio || "3:4", d.design),
+    selected && "只取入选方案的视觉创意，按本图净空与画幅执行，不绘制提案文字或拼图。入选构思：" + selected,
     !separate && campaignImage && "价签由可编辑海报承载。本图保留包装原样，不添加价格。",
     shot && d.cut?.captions && "画面下方留出字幕安全区，主体和标识不得被遮挡。",
     shot && video && "本镜时长 " + d.cut!.seconds[s.shot!] + " 秒。",
-    shot && visual(shot.visual),
+    shot && shot.visual,
     d.offer?.hidden && "本次所有输出禁止写入价格或金额，包括背景、角标与字幕。",
-    visual(n.data.prompt ?? ""),
+    n.data.prompt,
     referenceInstructions(images),
-    separate || campaignImage ? visual(d.productName ?? "") : visual(brief.slice(0, 2400)),
+    separate || campaignImage ? d.productName : compactBrief(brief, 2400),
     ...inputs
       .filter((i) => i.data.nodeType === "text" && i.id !== p.director!.brief && i !== script)
-      .map((i) => visual(i.data.content?.slice(0, 950) ?? "")),
+      .map((i) => i.data.content?.slice(0, 950)),
   ]
-    .filter(Boolean)
+    .filter((line): line is string => typeof line === "string" && !!line)
+    .map((line) => (omitPrice ? stripOffer(line) : line))
     .join("\n")
     .slice(0, 4000);
 }
 
-async function submitMedia(p: CanvasProject, s: DirectorStep, inputs: StudioNode[], brief: string) {
+async function submitMedia(p: CanvasProject, s: DirectorStep, inputs: StudioNode[], prompt: string) {
   const n = node(p, s.id),
     video = s.action === "video";
   const images = inputImages(inputs);
-  const prompt = mediaPrompt(p, s, inputs, brief);
   const appSlug = video ? "video-generate" : "image-generate";
   const result = await post(
     "generate",
@@ -527,9 +656,11 @@ export async function runDirector(id: string, signal: AbortSignal) {
           mismatch.width,
           mismatch.height,
         );
+        // Decoding can outlive an edit, a new approval or a pause. Re-read the
+        // graph before touching the source or reserving the next task.
+        if (signal.aborted || project(id) !== p) continue;
         if (fitted) {
-          if (node(project(id), src.id)?.data.outputUrl !== src.data.outputUrl)
-            throw Error("素材已变更，请继续制作");
+          if (src.data.approved) throw Error("请先解除定稿后再调整画幅");
           update(src.id, {
             outputUrl: fitted.url,
             outputNote: [
@@ -569,22 +700,59 @@ export async function runDirector(id: string, signal: AbortSignal) {
         );
       const runId = charge ? crypto.randomUUID() : undefined;
       const stamp = signature(p, s);
-      if (charge) editPlan(id, { spent: plan.spent + charge });
-      update(s.id, { status: "running", inputStamp: stamp, generationTaskId: runId, outputNote: "执行中" });
+      const commit = (current: CanvasProject, data: Partial<StudioNodeData>, change: Partial<DirectorPlan>) =>
+        editPlan(
+          id,
+          change,
+          current.nodes.map((item) =>
+            item.id === s.id ? { ...item, data: { ...item.data, ...data } } : item,
+          ),
+        );
+      // A snapshot must never contain a reservation without its corresponding task id.
+      commit(
+        p,
+        { status: "running", inputStamp: stamp, generationTaskId: runId, outputNote: "执行中" },
+        { spent: plan.spent + charge },
+      );
+      const release = (current: ReturnType<typeof project>, reason?: string) =>
+        commit(
+          current,
+          { status: reason ? "error" : "idle", generationTaskId: undefined, outputNote: reason },
+          { spent: Math.max(0, current.director.spent - charge) },
+        );
+      let attempted = false;
+      const ownsRun = (current: CanvasProject) => {
+        const latest = node(current, s.id)?.data;
+        return (
+          latest?.status === "running" && latest.generationTaskId === runId && latest.inputStamp === stamp
+        );
+      };
+      const currentRun = () => {
+        const current = project(id);
+        const step = current.director.steps.find((step) => step.id === s.id);
+        if (
+          !step ||
+          !ownsRun(current) ||
+          signature(current, step) !== stamp ||
+          (s.purpose === "judge" && current.director.design?.variant !== plan.design?.variant)
+        )
+          throw Error("任务已变更，停止写入");
+        return current;
+      };
       executed++;
       try {
         let patch: Partial<StudioNodeData> | undefined;
+        let variant: (typeof creativeDirections)[number]["variant"] | undefined;
         if (s.action === "assemble") {
           try {
             patch = await assembleCut(p, inputs);
           } catch (e) {
             if (!(e instanceof ShortClipError) || signal.aborted) throw e;
-            const current = project(id);
+            const current = currentRun();
             const check = current.director.steps.find(
               (step) => step.purpose === "film" && step.inputs[0] === s.id,
             );
-            if (!check || signature(current, s) !== stamp || node(current, s.id).data.inputStamp !== stamp)
-              throw e;
+            if (!check) throw e;
             const repair = planRepair(
               current,
               check,
@@ -601,24 +769,31 @@ export async function runDirector(id: string, signal: AbortSignal) {
             continue;
           }
         } else if (media) {
-          if (plan.mode === "preview")
+          if (plan.mode === "preview") {
+            const images = inputImages(inputs);
+            const reference =
+              productReference(images) ?? (s.skill === "poster-production" ? undefined : images[0]?.url);
             patch = {
               // A preview clip is the already framed still for that shot.
               outputUrl:
                 s.action === "video" && s.shot !== undefined
                   ? inputs[0].data.outputUrl
-                  : await sample(plan, n, inputImages(inputs)[0]?.url),
+                  : await sample(plan, n, reference),
               outputMediaType: "image",
               outputNote: "本地预演",
             };
-          else {
+          } else {
             await flushStudioStorage();
+            const current = currentRun();
             if (signal.aborted) {
-              editPlan(id, { spent: plan.spent });
-              update(s.id, { status: "idle", generationTaskId: undefined });
+              release(current);
               break;
             }
-            patch = await submitMedia(project(id), s, inputs, brief);
+            if (current.director.spent > current.director.budget)
+              throw Error("媒体积分上限已调整，请确认预算后继续");
+            const prompt = mediaPrompt(current, s, inputs, brief);
+            attempted = true;
+            patch = await submitMedia(current, s, inputs, prompt);
             if (!patch) continue;
           }
         } else if (s.action === "layout")
@@ -651,13 +826,7 @@ export async function runDirector(id: string, signal: AbortSignal) {
               verdict.reason = "评审没有说明具体的画面证据，请对照原稿核实。";
             }
             if (verdict.decision !== "pass") {
-              const current = project(id);
-              if (
-                node(current, s.id)?.data.status !== "running" ||
-                node(current, s.id).data.inputStamp !== stamp ||
-                signature(current, s) !== stamp
-              )
-                throw Error("评审期间素材已改变，请重新检查");
+              const current = currentRun();
               const d = current.director;
               const repair = planRepair(current, s, verdict);
               const subject = d.steps.find((step) => step.id === s.inputs[0]);
@@ -719,35 +888,44 @@ export async function runDirector(id: string, signal: AbortSignal) {
             patch = { content: verdict.reason, directorRepair: undefined };
           } else if (s.purpose === "judge") {
             const verdict = modelJSON(raw);
-            const selected = inputs[["A", "B", "C"].indexOf(plan.choice ?? verdict?.winner)];
+            const index = creativeDirections.findIndex((direction) => direction.id === verdict?.winner);
+            const selected = inputs[index];
             if (!selected || typeof verdict.reason !== "string" || !verdict.reason.trim())
               throw Error("比稿没有明确选项和依据，请重试");
-            const variant = ({ A: "product", B: "emotion", C: "brand" } as const)[
-              (plan.choice ?? verdict.winner) as "A" | "B" | "C"
-            ];
-            editPlan(id, { design: { ...plan.design, variant } });
+            variant = creativeDirections[index].variant;
             patch = {
               content: selected.data.label + " 入选\n" + selected.data.content,
-              outputNote:
-                (plan.choice ? "人工选择 " + plan.choice + " · " : "评选依据 · ") +
-                verdict.reason.trim().slice(0, 1200),
+              outputNote: plan.choice
+                ? "人工选择 " + plan.choice + " · " + verdict.reason
+                : plan.mode === "preview"
+                  ? verdict.reason
+                  : decisionNote(
+                      verdict.winner,
+                      verdict.reason,
+                      inputs.map((item, i) => ({ id: creativeDirections[i].id, text: item.data.content! })),
+                      verdict.evidence,
+                      verdict.overlap,
+                    ),
             };
           } else patch = { content: raw };
         }
-        const latest = node(project(id), s.id)?.data;
-        if (latest?.status !== "running" || latest.generationTaskId !== runId || latest.inputStamp !== stamp)
-          throw Error("任务已变更，停止写入");
-        update(s.id, { outputNote: undefined, ...patch, status: "done" });
+        const current = currentRun();
+        const result: Partial<StudioNodeData> = { outputNote: undefined, ...patch, status: "done" };
+        // Publish the winning idea and its layout together, retaining newer style edits.
+        if (variant) commit(current, result, { design: { ...current.director.design, variant } });
+        else update(s.id, result);
       } catch (error) {
-        const unknown =
-          runId && error instanceof TypeError && !store.getState().tasks.some((t) => t.id === runId);
+        const unsubmitted = runId && (!attempted || error instanceof RejectedSubmission);
+        const unknown = runId && !unsubmitted && !store.getState().tasks.some((t) => t.id === runId);
+        const detail = error instanceof Error ? error.message : "执行失败";
         const reason = unknown
-          ? "连接中断，无法确定是否受理。请先核对通道记录，避免重复生成。"
-          : error instanceof Error
-            ? error.message
-            : "执行失败";
-        if (node(project(id), s.id)?.data.inputStamp === stamp)
-          update(s.id, { status: unknown ? "running" : "error", outputNote: reason });
+          ? "连接中断或回执不完整，无法确定是否受理。请先核对通道记录，避免重复生成。" + detail
+          : detail;
+        const current = project(id);
+        if (ownsRun(current)) {
+          if (unsubmitted) release(current, reason);
+          else update(s.id, { status: unknown ? "running" : "error", outputNote: reason });
+        }
         throw Error(reason);
       }
     }

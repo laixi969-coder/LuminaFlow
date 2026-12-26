@@ -1,3 +1,5 @@
+import { sourceStamp } from "@/lib/artwork/layout";
+import type { CanvasProject, StudioNodeData } from "@/types/studio";
 import { qualityCheck } from "@/lib/director/quality";
 import { changeDesign, changeOffer, updateAmount } from "@/lib/director/commerce";
 import { shots } from "@/lib/director/film";
@@ -5,8 +7,8 @@ import { create } from "zustand";
 import { useStudioStore } from "./useStudioStore";
 import { journey } from "@/lib/operations/activity";
 import { editionLabel, revisionScope } from "@/lib/director/delivery";
-import { completed, verifyPlan, type DirectorPlan } from "@/lib/director/plan";
-import { deliveryArchive, preparedDelivery } from "@/lib/director/files";
+import { completed, verifyPlan, signature, type DirectorPlan, type DirectorStep } from "@/lib/director/plan";
+import { composePoster, deliveryArchive, preparedDelivery } from "@/lib/director/files";
 import { runDirector, editPlan, invalidate } from "@/lib/director/run";
 
 // Tab-local, deliberately excluded from workspace snapshots. Navigation is safe,
@@ -57,9 +59,70 @@ export async function startDirector(id: string) {
   }
 }
 
+export type PosterPriority = NonNullable<DirectorStep["layoutPriority"]>;
+export type PosterProof = {
+  id: string;
+  edition: number;
+  priority: PosterPriority;
+  stamp: string;
+  output: Awaited<ReturnType<typeof composePoster>>;
+};
+
+export function currentPriority(data: StudioNodeData): PosterPriority {
+  const price = data.artwork?.layout.layers.find(
+    (l) => l.kind === "text" && (l.role === "price" || (!l.role && l.text.startsWith("¥"))),
+  );
+  return price && (price.priority ?? price.x < 0.5) ? "price-first" : "title-first";
+}
+
+function posterCopy(plan: DirectorPlan, title: string, price: string) {
+  if (!title || title.length > 60 || (price && !/^\d{1,10}(?:\.\d{1,2})?$/.test(price)))
+    throw Error("请填写标题，价签可留空或输入最多两位小数的金额");
+  if (price === plan.price) return { title, price, offer: plan.offer, design: plan.design };
+  return {
+    title: updateAmount(title, plan.price, price),
+    price,
+    offer: changeOffer(plan.offer, plan.price, price),
+    design: changeDesign(plan.design, plan.price, price),
+  };
+}
+
+function posterSource(p: CanvasProject, target: DirectorStep) {
+  const source = p.nodes.find((n) => n.id === target.inputs[0]);
+  const art = p.nodes.find((n) => n.id === target.id)?.data.artwork;
+  if (
+    target.action !== "layout" ||
+    !completed(p, target) ||
+    !source?.data.outputUrl ||
+    source.data.status !== "done" ||
+    source.id !== art?.sourceId ||
+    sourceStamp(source.data.outputUrl) !== art.sourceStamp
+  )
+    throw Error("海报底图已改变或不可用，请重新校样");
+  return source;
+}
+
+// Render without touching the graph. A saved choice must still match the exact draft and base.
+export async function previewPoster(
+  p: CanvasProject,
+  step: DirectorStep,
+  title: string,
+  price: string,
+  priority: PosterPriority,
+): Promise<PosterProof> {
+  const plan = verifyPlan(p);
+  const source = posterSource(p, step);
+  const director = { ...plan, ...posterCopy(plan, title.trim(), price.trim()) };
+  if (!director.price) throw Error("填写价签后可对照两种版式");
+  const target = { ...step, layoutPriority: priority };
+  const stamp = signature({ ...p, director }, target);
+  const output = await composePoster({ ...director, priceFirst: priority === "price-first" }, source);
+  return { id: step.id, edition: plan.edition ?? 1, priority, stamp, output };
+}
+
 // Commit the draft once. Typing, cancelling and re-downloading never advance the edition.
 type Change =
-  | { kind: "poster"; title: string; price: string }
+  | { kind: "poster"; title: string; price: string; proof?: PosterProof }
   | { kind: "clip"; reason: string; budget: number }
   | { kind: "reset" };
 
@@ -73,24 +136,43 @@ export function reviseStep(id: string, stepId: string, change: Change) {
   if (!target) throw Error("找不到修改对象");
   const ready = plan.steps.every((s) => completed(p, s));
   const patch: Partial<DirectorPlan> = { checkpoint: undefined, manualRevision: change.kind !== "reset" };
+  const proof = change.kind === "poster" ? change.proof : undefined;
+  let sharedCopy = false;
   if (change.kind === "poster") {
-    const title = change.title.trim(),
-      price = change.price.trim();
+    if (target.action !== "layout") throw Error("请选择可编辑海报");
+    const copy = posterCopy(plan, change.title.trim(), change.price.trim());
+    sharedCopy = copy.title !== plan.title || copy.price !== plan.price;
     if (
-      target.action !== "layout" ||
-      !title ||
-      title.length > 60 ||
-      (price && !/^\d{1,10}(?:\.\d{1,2})?$/.test(price))
+      !sharedCopy &&
+      (!proof || proof.priority === currentPriority(p.nodes.find((n) => n.id === stepId)!.data))
     )
-      throw Error("请填写标题，价签可留空或输入最多两位小数的金额");
-    if (title === plan.title && price === plan.price) throw Error("标题和价签未修改");
+      throw Error("标题、价签和版式未修改");
     if (!ready) throw Error("请等待当前海报完成后再改稿");
-    Object.assign(patch, {
-      title: updateAmount(title, plan.price, price),
-      price,
-      offer: changeOffer(plan.offer, plan.price, price),
-      design: changeDesign(plan.design, plan.price, price),
-    });
+    if (sharedCopy) {
+      for (const s of plan.steps) {
+        if (
+          s.action === "layout" &&
+          (!proof || s.id !== target.id) &&
+          p.nodes.find((n) => n.id === s.id)?.data.artwork
+        )
+          posterSource(p, s);
+      }
+      Object.assign(patch, copy);
+    }
+    if (proof) {
+      const source = posterSource(p, target);
+      const next = { ...target, layoutPriority: proof.priority };
+      if (
+        !copy.price ||
+        proof.id !== target.id ||
+        proof.edition !== (plan.edition ?? 1) ||
+        proof.output.artwork.sourceId !== source.id ||
+        proof.output.artwork.sourceStamp !== sourceStamp(source.data.outputUrl!) ||
+        proof.stamp !== signature({ ...p, director: { ...plan, ...patch } }, next)
+      )
+        throw Error("版式或底图已变化，请重新选择样张");
+      patch.steps = plan.steps.map((s) => (s === target ? next : s));
+    }
   }
   if (change.kind === "clip") {
     if (
@@ -113,7 +195,7 @@ export function reviseStep(id: string, stepId: string, change: Change) {
     ];
   }
   let nodes = invalidate(p, stepId, change.kind === "clip" ? change.reason.trim() : undefined);
-  if (change.kind === "poster") {
+  if (sharedCopy) {
     if (patch.price !== plan.price && plan.price) {
       for (const step of plan.steps.filter(
         (s) => s.action === "write" && (s.deliver || s.purpose === "script"),
@@ -145,6 +227,14 @@ export function reviseStep(id: string, stepId: string, change: Change) {
     }
     for (const other of plan.steps)
       if (other.action === "layout" && other.id !== stepId) nodes = invalidate({ ...p, nodes }, other.id);
+  }
+  if (proof) {
+    // Reuse the selected pixels. Checks stay invalidated and the existing review policy still applies.
+    nodes = nodes.map((n) =>
+      n.id === stepId
+        ? { ...n, data: { ...n.data, ...proof.output, status: "done", inputStamp: proof.stamp } }
+        : n,
+    );
   }
   if (ready) patch.edition = (plan.edition ?? 1) + 1;
   verifyPlan({ ...p, nodes, director: { ...plan, ...patch } });

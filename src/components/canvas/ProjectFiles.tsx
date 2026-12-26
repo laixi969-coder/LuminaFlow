@@ -14,6 +14,8 @@ import {
 } from "@/lib/artwork/layout";
 import { artSource } from "./ArtworkEditor";
 import { exportArtwork, type ArtPage } from "@/lib/artwork/export";
+import { preparePrintPage, type PrintPage } from "@/lib/artwork/print";
+import { PrintProof } from "./PrintProof";
 import { downloadLocal } from "@/lib/download";
 
 function wrapText(
@@ -35,11 +37,12 @@ function wrapText(
   }
   return lines;
 }
-function textPages(n: StudioNode): ArtPage[] {
-  const base = newCanvas(1200, 675),
+function textPages(n: StudioNode, print: boolean): ArtPage[] {
+  // Preserve the existing line breaks. Draw at 3x for a 300 ppi A4 landscape proof.
+  const base = print ? newCanvas(3600, 2025) : newCanvas(1200, 675),
     ctx = base.getContext("2d")!;
-  ctx.fillStyle = "#161b24";
-  ctx.fillRect(0, 0, 1200, 675);
+  ctx.fillStyle = print ? "#ffffff" : "#161b24";
+  ctx.fillRect(0, 0, base.width, base.height);
   ctx.font = "600 21.6px sans-serif";
   const lines = wrapText(
     n.data.content || n.data.prompt || n.data.label,
@@ -56,7 +59,7 @@ function textPages(n: StudioNode): ArtPage[] {
       height: 0.058,
       x: 0.06,
       y: 0.07,
-      color: "#e5a03b",
+      color: print ? "#704108" : "#e5a03b",
     };
     const body: ArtLayer = {
       ...title,
@@ -64,7 +67,7 @@ function textPages(n: StudioNode): ArtPage[] {
       text: lines.slice(start, start + 17).join("\n"),
       height: 0.032,
       y: 0.19,
-      color: "#eef0f6",
+      color: print ? "#161b24" : "#eef0f6",
     };
     pages.push({ name: n.data.label, base, layers: [title, body] });
   }
@@ -98,25 +101,34 @@ function ProjectPages({
   const [format, setFormat] = useState("pptx"),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
+  const [proof, setProof] = useState<PrintPage[]>();
   async function run() {
     setBusy(true);
     setError("");
     try {
-      const choose = ids
-        .map((id) => pages.find((p) => p.id === id))
-        .filter((n): n is StudioNode => !!n);
+      const choose = ids.map((id) => {
+        const page = pages.find((p) => p.id === id);
+        if (!page) throw Error("所选节点已改变，请重新选择后导出");
+        return page;
+      });
       if (!choose.length || choose.length > 24)
         throw new Error("每次请选择 1 至 24 个节点");
       const output: ArtPage[] = [];
+      const print: PrintPage[] = [];
+      const fullSize = format === "pdf" || (format === "psd" && choose.length === 1);
       for (const n of choose) {
         if (n.data.outputUrl) {
           const { source, layout } = artSource(project, n);
+          if (n.data.artwork && source === n && ["pptx", "psd"].includes(format))
+            throw Error(n.data.label + " 的底图已更换或缺失，无法保留可编辑图层。请恢复底图或导出 PDF 校样。");
           const im = await loadImage(source.data.outputUrl!);
-          output.push({
+          const page = {
             name: n.data.label,
-            base: renderBase(im, layout, format === "gif" ? 640 : 1200),
+            base: renderBase(im, layout, fullSize ? 4096 : format === "gif" ? 640 : 1200),
             layers: layout.layers,
-          });
+          };
+          if (format === "pdf") print.push(await preparePrintPage(page, { image: im, layout }));
+          else output.push(page);
         } else {
           const shots = n.data.shots
             ?.map((s) =>
@@ -125,17 +137,16 @@ function ProjectPages({
                 .join(" / "),
             )
             .join("\n");
-          output.push(
-            ...textPages({
-              ...n,
-              data: {
-                ...n.data,
-                content: [n.data.content, shots].filter(Boolean).join("\n"),
-              },
-            }),
-          );
+          const text = textPages({
+            ...n,
+            data: { ...n.data, content: [n.data.content, shots].filter(Boolean).join("\n") },
+          }, format === "pdf");
+          if (format === "pdf") {
+            for (const page of text) print.push(await preparePrintPage(page));
+          } else output.push(...text);
         }
       }
+      if (format === "pdf") return setProof(print);
       await exportArtwork(format, projectTitle(project), output);
       activity("export", format, project.id, team);
     } catch (e) {
@@ -182,6 +193,7 @@ function ProjectPages({
                 <input
                   aria-label={"选择 " + n.data.label}
                   type="checkbox"
+                  disabled={busy}
                   checked={ids.includes(n.id)}
                   onChange={(e) =>
                     setIds(
@@ -240,9 +252,15 @@ function ProjectPages({
             {error}
           </p>
         )}
+        {format === "psd" && ids.length > 1 && (
+          <p className="mb-3 text-xs text-[var(--ink-2)]">
+            分组 PSD 使用首页画幅，长边最多 1200 px。需保留单张大图尺寸时，请从图片编辑台导出。
+          </p>
+        )}
         <footer className="flex flex-wrap items-center gap-2">
           <button
             className="studio-secondary"
+            disabled={busy}
             onClick={() =>
               setIds(ids.length ? [] : pages.filter(n=>!project.director || project.director.steps.some(s=>s.id===n.id && s.deliver)).slice(0,24).map(n=>n.id))
             }
@@ -251,6 +269,7 @@ function ProjectPages({
           </button>
           <select
             aria-label="项目交付格式"
+            disabled={busy}
             className="studio-field ml-auto !w-auto"
             value={format}
             onChange={(e) => setFormat(e.target.value)}
@@ -258,7 +277,7 @@ function ProjectPages({
             <option value="pptx">演示文稿 PPTX</option>
             <option value="html">HTML 画册</option>
             <option value="prototype">HTML 页面原型</option>
-            <option value="pdf">打印 / PDF</option>
+            <option value="pdf">打印校样 PDF</option>
             <option value="gif">GIF 轮播</option>
             <option value="psd">PSD 图层组</option>
           </select>
@@ -267,10 +286,18 @@ function ProjectPages({
             disabled={busy || !ids.length}
             onClick={run}
           >
-            {busy ? "正在生成…" : "导出所选"}
+            {busy ? "正在生成…" : format === "pdf" ? "预检 PDF" : "导出所选"}
           </button>
         </footer>
       </section>
+      {proof && (
+        <PrintProof
+          pages={proof}
+          name={projectTitle(project)}
+          close={() => setProof(undefined)}
+          downloaded={() => activity("export", "pdf", project.id, team)}
+        />
+      )}
     </div>
   );
 }

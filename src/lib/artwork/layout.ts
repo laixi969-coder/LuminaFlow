@@ -6,7 +6,11 @@ export type PosterReview = {
   thumbnailTitlePx: number | null;
   placement: string;
 };
-export type PictureFrame = Point & { width: number; height: number; color: string };
+export type PictureFrame = Point & {
+  width: number; height: number; color: string;
+  // Source-space bounds, used only to omit transparent margins of this image.
+  crop?: Point & { width: number; height: number };
+};
 // A decoded, bounded RGBA patch keeps the logo independent from the source photo.
 // Synchronous redraws and offline exports use the exact same pixels after reload.
 export type LogoPatch = { width: number; height: number; rgba: string };
@@ -125,6 +129,28 @@ function keyCorner(
   ctx.putImageData(data, 0, 0);
 }
 
+// Use the same source-pixel scale for rendering and physical print resolution.
+export function basePlacement(
+  image: Pick<HTMLImageElement, "naturalWidth" | "naturalHeight">,
+  state: Pick<Artwork, "turns" | "zoom" | "frame">,
+  w: number,
+  h: number,
+) {
+  const naturalW = image.naturalWidth, naturalH = image.naturalHeight;
+  const odd = Math.abs(state.turns) % 2 === 1;
+  const frame = state.frame;
+  const fw = frame ? w * frame.width : w, fh = frame ? h * frame.height : h;
+  const crop = frame?.crop ?? { x: 0, y: 0, width: 1, height: 1 };
+  if (![crop.x, crop.y, crop.width, crop.height].every(Number.isFinite) ||
+      crop.x < 0 || crop.y < 0 || crop.width <= 0 || crop.height <= 0 ||
+      crop.x + crop.width > 1 || crop.y + crop.height > 1)
+    throw Error("主体图取景范围无效，请重新选择商品图");
+  const sw = naturalW * crop.width, sh = naturalH * crop.height;
+  const cw = odd ? sh : sw, ch = odd ? sw : sh;
+  const scale = (frame ? Math.min(fw / cw, fh / ch) : Math.max(w / cw, h / ch)) * state.zoom;
+  return { frame, fw, fh, crop, sw, sh, cw, ch, scale };
+}
+
 export function renderBase(
   image: HTMLImageElement,
   state: Artwork,
@@ -147,9 +173,7 @@ export function renderBase(
   const ctx = canvas.getContext("2d", {
     willReadFrequently: true,
   })!;
-  const frame = state.frame;
-  const fw = frame ? w * frame.width : w, fh = frame ? h * frame.height : h;
-  const scale = (frame ? Math.min(fw / iw, fh / ih) : Math.max(w / iw, h / ih)) * state.zoom;
+  const { frame, fw, fh, crop, sw, sh, cw, ch, scale } = basePlacement(image, state, w, h);
   ctx.save();
   if (frame) {
     ctx.fillStyle = frame.color;
@@ -160,8 +184,8 @@ export function renderBase(
     ctx.clip();
   }
   ctx.translate(
-    fw / 2 + state.panX * Math.abs(iw * scale - fw) / 2,
-    fh / 2 + state.panY * Math.abs(ih * scale - fh) / 2,
+    fw / 2 + state.panX * Math.abs(cw * scale - fw) / 2,
+    fh / 2 + state.panY * Math.abs(ch * scale - fh) / 2,
   );
   ctx.scale(state.flipX ? -1 : 1, state.flipY ? -1 : 1);
   ctx.rotate((state.turns * Math.PI) / 2);
@@ -169,10 +193,11 @@ export function renderBase(
     "brightness(" + state.light + "%) saturate(" + state.saturation + "%)";
   ctx.drawImage(
     image,
-    (-naturalW * scale) / 2,
-    (-naturalH * scale) / 2,
-    naturalW * scale,
-    naturalH * scale,
+    crop.x * naturalW, crop.y * naturalH, sw, sh,
+    (-sw * scale) / 2,
+    (-sh * scale) / 2,
+    sw * scale,
+    sh * scale,
   );
   ctx.restore();
   if (state.removeCorner) keyCorner(ctx, w, h);
@@ -328,10 +353,35 @@ export const xml = (text: string) =>
         "'": "&apos;",
       })[c]!,
   );
-export function svgText(text: string, x: number, y: number, height: number, fill: string, family = "sans-serif", weight = 600) {
-  return text.split("\n").map((line, i) =>
-    `<text x="${x}" y="${y+i*height*1.2}" dominant-baseline="text-before-edge" font-family="${xml(family)}" font-weight="${Number(weight)}" font-size="${height}" fill="${xml(fill)}">${xml(line)}</text>`
-  ).join("");
+export function svgText(
+  text: string,
+  x: number,
+  y: number,
+  height: number,
+  fill: string,
+  family = "sans-serif",
+  weight = 600,
+  fit?: { ctx: CanvasRenderingContext2D; width: number },
+) {
+  const ctx = fit?.ctx;
+  if (ctx) {
+    ctx.save();
+    ctx.font = textFont({ fontFamily: family, weight }, height);
+    ctx.textBaseline = "top";
+  }
+  // Canvas top and SVG text-before-edge refer to different font metrics.
+  // Anchor each editable line to its painted baseline and fillText maxWidth.
+  const lines = text.split("\n").map((line, i) => {
+    const metrics = ctx?.measureText(line);
+    const width = fit && metrics ? Math.min(fit.width, metrics.width) : 0;
+    const length = width > 0 ? ` textLength="${width}" lengthAdjust="spacingAndGlyphs"` : "";
+    const offset = metrics?.alphabeticBaseline;
+    const baseline = Number.isFinite(offset) ? "" : ' dominant-baseline="text-before-edge"';
+    const top = y + i * height * 1.2 - (offset || 0);
+    return `<text x="${x}" y="${top}"${baseline}${length} xml:space="preserve" font-family="${xml(family)}" font-weight="${Number(weight)}" font-size="${height}" fill="${xml(fill)}">${xml(line)}</text>`;
+  });
+  ctx?.restore();
+  return lines.join("");
 }
 
 export function toSvg(base: HTMLCanvasElement, layers: ArtLayer[]) {
@@ -394,7 +444,8 @@ export function toSvg(base: HTMLCanvasElement, layers: ArtLayer[]) {
           height +
           '" stroke-linecap="round" stroke-linejoin="round"/>'
         );
-      return svgText(l.text, x, y, height, l.color, l.fontFamily, l.weight);
+      const ctx = base.getContext?.("2d");
+      return svgText(l.text, x, y, height, l.color, l.fontFamily, l.weight, ctx ? { ctx, width } : undefined);
     });
   return (
     '<svg xmlns="http://www.w3.org/2000/svg" width="' +

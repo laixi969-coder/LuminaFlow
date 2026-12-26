@@ -15,6 +15,7 @@
     "start:operations": "next start apps/operations --hostname 127.0.0.1 --port 3101",
     "start:ledger": "node build/ledger/apps/ledger/src/server.js",
     "release": "node scripts/release.mjs",
+    "test:poster": "node --test tests/poster-delivery.e2e.cjs",
     "test:deployment": "node --test tests/deployment.e2e.cjs"
   },
   "keywords": [],
@@ -29,6 +30,7 @@
     "jszip": "^3.10.2",
     "lucide-react": "^1.82.0",
     "next": "^15.5.29",
+    "pdf-lib": "1.17.1",
     "pptxgenjs": "4.0.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -42,6 +44,7 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "jiti": "2.7.0",
+    "playwright": "1.65.0",
     "postcss": "^8.5.34",
     "tailwindcss": "^4.3.5",
     "typescript": "^5.8.3"

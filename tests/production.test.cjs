@@ -240,7 +240,9 @@ test("FLUX edit sends both images in order and unsupported models reject extra r
       additionalImages,
       apiConfig: { imageProtocol: "fal", imageBaseUrl: base, imageModel: model, imageApiKey: "fixture" },
     });
-  assert.equal((await run("fal-ai/imagen4/preview", [image2])).status, 400);
+  const unsupported = await run("fal-ai/imagen4/preview", [image2]);
+  assert.equal(unsupported.status, 400);
+  assert.equal((await unsupported.json()).submitted, false);
   let sent;
   const path = "/fal-ai/flux-2-pro/requests/reference-test";
   mock

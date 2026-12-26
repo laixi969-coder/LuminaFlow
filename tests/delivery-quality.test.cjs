@@ -86,7 +86,7 @@ test("ordered pixel dimensions and file formats survive planning and cannot drif
   out.width = 1024;
   assert.throws(() => verifyPlan(p));
   assert.throws(() => plan("做一张1:1海报，尺寸1080×1920"), /画幅/);
-  assert.throws(() => plan("做一张海报，交付PDF"), /PDF/);
+  assert.throws(() => plan("做一张海报，交付TIFF"), /TIFF/);
   assert.deepEqual(plan("做一张1080x1440海报，输出 PNG、SVG 和 PSD").director.manifest[0].formats, [
     "PNG",
     "SVG",
@@ -127,11 +127,11 @@ test("declared package size is checked before production and again on the final 
   const copy = p.director.steps.find((s) => s.deliver);
   node(p, copy.id).content = "净含量 120 mL";
   assert.match(qualityCheck(p).errors.join(" "), /120mL.*150mL/);
-  const fields = skuAreas.map((area) => ({
+  const fields = skuAreas.map((area, i) => ({
     area,
     position: "瓶身",
-    original: "净含量 0.15 L",
-    candidate: "净含量 150 毫升",
+    original: ["圆形翻盖", "松叶图案", "净含量 0.15 L", "淡绿"][i],
+    candidate: ["圆形翻盖", "松叶图案", "净含量 150 毫升", "淡绿"][i],
     result: "一致",
   }));
   assert.match(skuFindings(fields), /150 毫升/);
@@ -237,11 +237,11 @@ test("a client bundle requires current approval, facts and resolved comments, ev
 });
 test("vague verdicts and mismatched package quantities require human verification", () => {
   assert.equal(readReview('{"decision":"pass","reason":"可以"}').decision, "manual");
-  const fields = skuAreas.map((area) => ({
+  const fields = skuAreas.map((area, i) => ({
     area,
     position: "正面",
-    original: "净含量 120ml",
-    candidate: "净含量 120ml",
+    original: ["圆形翻盖", "松叶图案", "净含量 120ml", "淡绿"][i],
+    candidate: ["圆形翻盖", "松叶图案", "净含量 120ml", "淡绿"][i],
     result: "一致",
   }));
   assert.match(skuFindings(fields), /120ml/);
@@ -263,4 +263,122 @@ test("batch outputs cannot be treated as approved or silently resubmitted", () =
   assert.equal(batch().remaining.length, 0);
   tasks[1].kit.decision = "rejected";
   assert.deepEqual(batch().remaining, [slots[1]]);
+});
+
+test("PDF proof paper, RGB scope, per-image assignment and repricing survive the plan", () => {
+  const { planSummary } = load("@/lib/director/plan");
+  const request = "给春山乌龙做2张3:4海报，售价28元，交付PNG和A4 PDF";
+  const p = done(plan(request));
+  assert.deepEqual(p.director.print, { paper: "A4", margin: 5 });
+  assert.deepEqual(
+    p.director.manifest.map((item) => item.formats),
+    [
+      ["PNG", "PDF"],
+      ["PNG", "PDF"],
+    ],
+  );
+  assert.match(planSummary(request, routeSkills(request), true), /RGB.*PDF.*A4.*5 mm/);
+  const repriced = pricePlan("只把春山乌龙海报的价格从28元改为19.90元", [p], p.id);
+  assert.deepEqual(verifyPlan(repriced).print, { paper: "A4", margin: 5 });
+  assert.deepEqual(
+    repriced.director.manifest.map((item) => item.formats),
+    [
+      ["PNG", "PDF"],
+      ["PNG", "PDF"],
+    ],
+  );
+  assert.equal(cost(repriced.director.steps), 0);
+  p.director.print = { paper: "A3", margin: 5 };
+  assert.throws(() => verifyPlan(p), /PDF/);
+  p.director.print = { paper: "A4", margin: 0 };
+  assert.throws(() => verifyPlan(p), /PDF/);
+  delete p.director.print;
+  assert.throws(() => verifyPlan(p), /PDF/);
+  const mixed = plan("给春山乌龙做1张3:4海报A3 PDF和1张1:1电商主图PNG");
+  assert.deepEqual(
+    mixed.director.manifest.map((item) => item.formats),
+    [["PDF"], ["PNG"]],
+  );
+  assert.deepEqual(mixed.director.print, { paper: "A3", margin: 5 });
+  assert.deepEqual(plan("给春山乌龙做海报，交付PDF").director.print, { paper: "native", margin: 0 });
+});
+
+test("reference PDFs are inputs and unsupported press, paper and text-only requests fail before creation", () => {
+  for (const request of [
+    "参考品牌PDF手册，做一张海报，交付PNG",
+    "参考说明.pdf，做一张海报，交付PNG",
+    "做一张海报，要PNG，不要PDF",
+  ]) {
+    const p = plan(request);
+    assert.equal(p.director.print, undefined);
+    assert.deepEqual(p.director.manifest[0].formats, ["PNG"]);
+  }
+  assert.equal(plan("参考A3 PDF手册，给春山乌龙做一张海报，交付A4 PDF").director.print.paper, "A4");
+  assert.equal(plan("给B5修护精华做海报，交付PDF").director.print.paper, "native");
+  assert.equal(plan("做海报，交付矢量 SVG 和 PDF，不要出血").director.print.paper, "native");
+  for (const request of [
+    "做海报，交付矢量PDF",
+    "做海报，交付PDF/X-4",
+    "做海报，导出可编辑PDF",
+    "做海报，交付CMYK PDF",
+    "做海报，交付PDF带3mm出血",
+    "做海报，交付A5 PDF",
+    "做海报，交付A4 PDF和A3 PDF",
+    "做海报，交付A4 PDF，边距10mm",
+    "做海报，交付PDF，600dpi",
+    "只写一篇春山乌龙小红书文案，交付PDF",
+  ])
+    assert.throws(() => plan(request), /PDF/, request);
+});
+
+test("a signed poster cannot silently switch editable sources during handoff, export or repricing", async () => {
+  const p = done(plan("给春山乌龙做2张3:4海报，售价28元，交付PNG和可编辑SVG"));
+  const [a, b] = p.director.steps.filter((s) => s.action === "layout");
+  const original = node(p, a.id).artwork;
+  const q = qualityCheck(p);
+  assert.deepEqual(q.errors, []);
+  p.director.qualityReports = [
+    {
+      stamp: q.stamp,
+      edition: 1,
+      decision: "accept",
+      reviewer: "主编",
+      note: "已校对两张图片",
+      scores: [5, 4, 4, 4, 4, 4],
+      at: new Date().toISOString(),
+    },
+  ];
+  assert.equal(qualityCheck(p).approved, true);
+  const other = node(p, b.id).artwork;
+  node(p, a.id).artwork = { ...original, sourceId: other.sourceId, sourceStamp: other.sourceStamp };
+  assert.equal(qualityCheck(p).approved, false);
+  await assert.rejects(deliveryArchive(p), /底图/);
+  await assert.rejects(deliveryArchive(p, true), /底图/);
+  assert.throws(() => pricePlan("只把春山乌龙海报的价格从28元改为25元", [p], p.id), /底图/);
+  node(p, a.id).artwork = original;
+  assert.equal(qualityCheck(p).approved, true);
+});
+
+test("repricing honours SKU, product and old value on either side of the word poster", () => {
+  const p = done(plan("给春山乌龙做一张3:4海报，售价28元", { productKey: "TEA28", productName: "春山乌龙" }));
+  for (const request of [
+    "只把海报上龙井茶的价格改成25元",
+    "只把海报中SKU TEA38 的价格改成25元",
+    "海报价格改成25元，只改 SKU TEA38",
+    "把海报上38元的价格改为25元",
+    "只把春山乌龙海报上龙井茶的价格改成25元",
+    "只把海报上原价38元改价25元",
+    "只把价格改为25元5",
+    "价格由38元调整为25元",
+  ])
+    assert.throws(() => pricePlan(request, [p], p.id), /不匹配|价格/, request);
+  for (const request of [
+    "只把海报上春山乌龙的价格改成25元",
+    "只把海报中SKU TEA28 的价格改成25元",
+    "海报价格改成25元，只改 SKU TEA28",
+    "把海报上28元的价格改为25元",
+    "只把春山乌龙的3:4海报价格改为25元",
+    "请把3:4海报价签调整为25元",
+  ])
+    assert.equal(pricePlan(request, [p], p.id).director.price, "25", request);
 });

@@ -188,7 +188,7 @@ async function handlePOST(req: Request) {
           !/^(data:image\/(webp|jpeg|png);base64,|\/images\/studio\/[a-z0-9-]+\.webp$|https:\/\/)/.test(url),
       )
     )
-      return NextResponse.json({ error: "附加参考图格式或数量无效" }, { status: 400 });
+      return NextResponse.json({ error: "附加参考图格式或数量无效", submitted: false }, { status: 400 });
     const styleReferenceUrl = live && !isVideoApp && body.styleReferenceUrl !== body.referenceImageUrl ? await studioReference(body.styleReferenceUrl) : undefined;
     let cleanPrompt = enrichPromptWithMeta(
       (prompt || `${appName} commercial studio visual`).trim(),
@@ -214,7 +214,7 @@ async function handlePOST(req: Request) {
       );
       if (extras.length >= referenceLimit(protocol, modelToUse))
         return NextResponse.json(
-          { error: "所选模型不支持这么多张参考图，请减少参考图或切换模型" },
+          { error: "所选模型不支持这么多张参考图，请减少参考图或切换模型", submitted: false },
           { status: 400 },
         );
       const additionalImages = await Promise.all(
