@@ -22,6 +22,8 @@ export type ArtLayer = {
   priority?: boolean;
   fontFamily?: string;
   weight?: number;
+  // Thousandths of an em, the same unit used by editable Photoshop type.
+  tracking?: number;
   region?: Region;
   keyBackground?: boolean;
   x: number;
@@ -254,8 +256,13 @@ function logoCanvas(patch: LogoPatch) {
   return canvas;
 }
 
-export function textFont(layer: Pick<ArtLayer, "fontFamily" | "weight">, size: number) {
-  return (layer.weight || 600) + " " + Math.max(1, size) + "px " + (layer.fontFamily || "sans-serif");
+export function setTextStyle(
+  ctx: CanvasRenderingContext2D,
+  layer: Pick<ArtLayer, "fontFamily" | "weight" | "tracking">,
+  size: number,
+) {
+  ctx.font = (layer.weight || 600) + " " + Math.max(1, size) + "px " + (layer.fontFamily || "sans-serif");
+  if ("letterSpacing" in ctx) ctx.letterSpacing = ((layer.tracking || 0) * size) / 1000 + "px";
 }
 
 export function paintLayer(
@@ -290,7 +297,7 @@ export function paintLayer(
     if (!l.logo) throw Error("缺少品牌标志像素");
     ctx.drawImage(logoCanvas(l.logo), 0, 0, width, height);
   } else if (l.kind === "text") {
-    ctx.font = textFont(l, height);
+    setTextStyle(ctx, l, height);
     ctx.textBaseline = "top";
     l.text
       .split("\n")
@@ -361,12 +368,12 @@ export function svgText(
   fill: string,
   family = "sans-serif",
   weight = 600,
-  fit?: { ctx: CanvasRenderingContext2D; width: number },
+  fit?: { ctx: CanvasRenderingContext2D; width: number; tracking?: number },
 ) {
   const ctx = fit?.ctx;
   if (ctx) {
     ctx.save();
-    ctx.font = textFont({ fontFamily: family, weight }, height);
+    setTextStyle(ctx, { fontFamily: family, weight, tracking: fit?.tracking }, height);
     ctx.textBaseline = "top";
   }
   // Canvas top and SVG text-before-edge refer to different font metrics.
@@ -378,7 +385,8 @@ export function svgText(
     const offset = metrics?.alphabeticBaseline;
     const baseline = Number.isFinite(offset) ? "" : ' dominant-baseline="text-before-edge"';
     const top = y + i * height * 1.2 - (offset || 0);
-    return `<text x="${x}" y="${top}"${baseline}${length} xml:space="preserve" font-family="${xml(family)}" font-weight="${Number(weight)}" font-size="${height}" fill="${xml(fill)}">${xml(line)}</text>`;
+    const spacing = fit?.tracking ? ` letter-spacing="${(fit.tracking * height) / 1000}"` : "";
+    return `<text x="${x}" y="${top}"${baseline}${length}${spacing} xml:space="preserve" font-family="${xml(family)}" font-weight="${Number(weight)}" font-size="${height}" fill="${xml(fill)}">${xml(line)}</text>`;
   });
   ctx?.restore();
   return lines.join("");
@@ -445,7 +453,7 @@ export function toSvg(base: HTMLCanvasElement, layers: ArtLayer[]) {
           '" stroke-linecap="round" stroke-linejoin="round"/>'
         );
       const ctx = base.getContext?.("2d");
-      return svgText(l.text, x, y, height, l.color, l.fontFamily, l.weight, ctx ? { ctx, width } : undefined);
+      return svgText(l.text, x, y, height, l.color, l.fontFamily, l.weight, ctx ? { ctx, width, tracking: l.tracking } : undefined);
     });
   return (
     '<svg xmlns="http://www.w3.org/2000/svg" width="' +

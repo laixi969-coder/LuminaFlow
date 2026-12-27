@@ -253,3 +253,48 @@ test("graph undo restores the plan, old broken plans and corrupted projects rema
   assert.ok(get(second.id).detachedPlan);
   assert.equal(get("broken"), undefined);
 });
+
+test("an unchanged canvas edit survives transfer but a stale one stays invalid", async () => {
+  const media = "data:video/mp4;base64,AA==";
+  const p = state().createProject(
+    "竖版高清",
+    [
+      {
+        id: "m",
+        type: "studioNode",
+        position: { x: 0, y: 0 },
+        data: {
+          nodeType: "upload",
+          label: "源片",
+          status: "done",
+          outputUrl: media,
+          outputMediaType: "video",
+        },
+      },
+      {
+        id: "c",
+        type: "studioNode",
+        position: { x: 450, y: 0 },
+        data: {
+          nodeType: "video-compose",
+          label: "交付",
+          aspectRatio: "9:16",
+          status: "done",
+          outputUrl: media,
+          outputMediaType: "video",
+          timeline: { fullHD: true, clips: [{ id: "m", start: 0, seconds: 2 }] },
+        },
+      },
+    ],
+    [{ id: "e", source: "m", target: "c" }],
+  );
+  const [source, target] = p.nodes;
+  target.data.inputStamp = mediaInputStamp(target, [source], {}, "");
+  const transfer = async () => state().importProjectJson(await exportHandoff(p));
+  assert.deepEqual(affectedPlan(await transfer(), {}, "", []), []);
+  target.data.timeline.fullHD = false;
+  assert.deepEqual(
+    affectedPlan(await transfer(), {}, "", []).map((s) => s.label),
+    ["交付"],
+  );
+});

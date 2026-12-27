@@ -6,9 +6,17 @@ const formats: Record<string, [number, number]> = {
   "4:3": [960, 720],
 };
 
-export function filmDimensions(ratio: string, width?: number, height?: number): [number, number] {
+export function timelineDimensions(ratio: string, fullHD = false): [number, number] | undefined {
   const base = formats[ratio];
-  if (!Array.isArray(base)) throw Error("不支持此短片画幅");
+  if (!Array.isArray(base)) return;
+  if (!fullHD) return base;
+  const scale = 1080 / Math.min(...base);
+  return [base[0] * scale, base[1] * scale];
+}
+
+export function filmDimensions(ratio: string, width?: number, height?: number): [number, number] {
+  const base = timelineDimensions(ratio);
+  if (!base) throw Error("不支持此短片画幅");
   if (width === undefined && height === undefined) return base;
   if (
     !width ||

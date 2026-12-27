@@ -44,3 +44,17 @@ test("affected run blocks cycles, missing baselines and outstanding polls after 
   delete p.nodes[0].data.inputStamp;
   assert.throws(() => affectedPlan(p, api, "red", []), /Aimage.*上次输入/);
 });
+
+test("a fresh assembly inherits its first clip ratio once and follows connection order", () => {
+  const clips = ["9:16", "16:9"].map((aspectRatio, i) => ({
+    id: "v" + i,
+    data: { nodeType: "upload", aspectRatio, status: "done", outputUrl: "/clip" + i, outputMediaType: "video" },
+  }));
+  const cut = { id: "cut", data: { nodeType: "video-compose", status: "idle" } };
+  const p = { nodes: [...clips, cut], edges: clips.map(n => ({ source: n.id, target: "cut" })) };
+  const [{ stamp }] = affectedPlan(p, api, "", []);
+  Object.assign(cut.data, { status: "done", outputUrl: "/assembled", aspectRatio: "9:16", inputStamp: stamp });
+  assert.deepEqual(affectedPlan(p, api, "", []), []);
+  p.edges.reverse();
+  assert.deepEqual(affectedPlan(p, api, "", []).map(s => s.id), ["cut"]);
+});

@@ -1,7 +1,7 @@
 import { isReviewOnly } from "./routing";
 import { stripOffer } from "./commerce";
 import {
-  assertDistinct,
+  readConcept,
   ballotFormat,
   conceptFormat,
   conceptVisual,
@@ -338,7 +338,7 @@ async function textStep(p: CanvasProject, s: DirectorStep, inputs: StudioNode[],
   // Sibling concepts are examples to avoid, never production dependencies.
   const previous =
     s.purpose === "concept" && judge
-      ? judge.inputs.flatMap((id, index) => {
+      ? judge.inputs.slice(0, creativeDirections.length).flatMap((id, index) => {
           const step = d.steps.find((candidate) => candidate.id === id)!;
           return id !== s.id && completed(p, step)
             ? [{ id: creativeDirections[index].id, text: node(p, id).data.content! }]
@@ -353,9 +353,12 @@ async function textStep(p: CanvasProject, s: DirectorStep, inputs: StudioNode[],
         ? 2400
         : 1100;
   const instructions = [
-    s.action === "write" ? n.data.content || s.instruction : s.instruction,
-    s.purpose === "concept" && conceptFormat,
     contrastBrief(previous),
+    s.action === "write" ? n.data.content || s.instruction : s.instruction,
+    s.purpose === "concept" &&
+      images.some((image) => image.role === "商品外观") &&
+      "先核对商品原图。保留实物的数量、比例、纹样和开合状态，严禁拉伸商品。除非简报另有要求，沿用物件间的相对位置，不新增人物或道具。静物海报的动作写光影或物件关系，不写运镜。",
+    s.purpose === "concept" && conceptFormat,
     s.purpose === "concept" &&
       n.data.status === "error" &&
       "重新构思这一案。保留指定的方向，改变主体与环境的关系、构图重心或视线走向，避免仅换色或改写措辞。",
@@ -365,6 +368,9 @@ async function textStep(p: CanvasProject, s: DirectorStep, inputs: StudioNode[],
     s.purpose === "script" &&
       '只返回 JSON 数组，每镜一项，格式为 [{"visual":"画面和运镜","voice":"","caption":""}]。根据本次音轨和字幕要求填写相应字段。',
     s.purpose === "judge" && ballotFormat,
+    s.purpose === "judge" &&
+      images.length > 0 &&
+      "以商品原图为准。核对各案声称的数量、外形、开合、图案与标志，淘汰依赖原图中不存在的部件或不可能动作的方案。不要将候选文案当作实物证据。",
     visual && visualReviewBrief(review),
     film && filmReviewPrompt(cut?.seconds.length ?? 1),
     film && refs.evidence,
@@ -417,8 +423,8 @@ async function textStep(p: CanvasProject, s: DirectorStep, inputs: StudioNode[],
     throw Error("未取得真实文字结果");
   if (visual)
     return JSON.stringify(visualAssessment(readReview(res.content), modelJSON(res.content), review));
-  if (previous.length)
-    assertDistinct(res.content, previous, [brief, ...upstream.map((i) => i.data.content)].join("\n"));
+  if (s.purpose === "concept")
+    return readConcept(res.content, previous, [brief, ...upstream.map((i) => i.data.content)].join("\n"));
   if (film) {
     const seconds = cut?.seconds ?? [parseFloat(inputs[0].data.duration!)];
     return JSON.stringify(
@@ -902,7 +908,7 @@ export async function runDirector(id: string, signal: AbortSignal) {
                   : decisionNote(
                       verdict.winner,
                       verdict.reason,
-                      inputs.map((item, i) => ({ id: creativeDirections[i].id, text: item.data.content! })),
+                      creativeDirections.map(({ id }, i) => ({ id, text: inputs[i].data.content! })),
                       verdict.evidence,
                       verdict.overlap,
                     ),

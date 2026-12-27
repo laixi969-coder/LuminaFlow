@@ -1,6 +1,6 @@
 import type { CanvasProject, StudioNode } from "@/types/studio";
 import { mentionsOffer, quantities, quantityConflict, ungroupAmounts } from "../director/commerce";
-import { composite, loadImage, renderBase, sourceStamp, textFont, type Artwork } from "./layout";
+import { composite, loadImage, renderBase, sourceStamp, setTextStyle, type Artwork } from "./layout";
 import { auditArtwork, inkFor } from "./poster";
 import { balancedLines } from "./lineBreak";
 import { imageCrop } from "./subject";
@@ -117,7 +117,7 @@ export async function previewVersion(
   for (const layer of text) {
     if (layer.id !== layerId && !Object.hasOwn(replacements ?? {}, layer.id)) continue;
     if (/[\r\n]/.test(layer.text)) throw Error("换款文案请按单行填写");
-    ctx.font = textFont(layer, layer.height * base.height);
+    setTextStyle(ctx, layer, layer.height * base.height);
     const measure = (s: string) => ctx.measureText(s).width / base.width;
     let natural = measure(layer.text);
     if (natural <= layer.width) continue;

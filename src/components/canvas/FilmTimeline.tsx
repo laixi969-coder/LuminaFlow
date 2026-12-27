@@ -4,6 +4,7 @@ import type { CanvasProject } from "@/types/studio";
 import { useStudioStore } from "@/store/useStudioStore";
 import { invalidate } from "@/lib/director/revision";
 import { asDataUrl } from "@/lib/remake/proof";
+import { timelineDimensions } from "@/lib/remake/format";
 import {
   audioRoles,
   timelineInputs,
@@ -28,10 +29,15 @@ const formats = {
 };
 
 export function FilmTimeline({ project, nodeId }: { project: CanvasProject; nodeId: string }) {
-  const { target, videos, clips, planned, conflicts, sourceGain, silent } = timelineInputs(project, nodeId);
+  const { target, videos, clips, planned, conflicts, sourceGain, silent, ratio } = timelineInputs(
+    project,
+    nodeId,
+  );
   const audioOnly = target.data.nodeType === "audio";
   const editable = !target.data.remake && !planned;
   const timeline = target.data.timeline || {};
+  const standard = timelineDimensions(ratio);
+  const hd = timelineDimensions(ratio, true);
   const disabled = !!target.data.approved || target.data.status === "running";
   const cut = planned ? project.director?.cut : undefined;
   const duration = clips.reduce((sum, c) => sum + c.seconds, 0);
@@ -103,6 +109,22 @@ export function FilmTimeline({ project, nodeId }: { project: CanvasProject; node
           <>
             {!clips.length && <p>连接视频片段后可排序、裁剪和添加字幕。</p>}
             {planned && <p>镜序和时长沿用分镜。{cut?.width && cut.width + " × " + cut.height}</p>}
+            {editable && standard && hd && (
+              <label className="block space-y-1">
+                <span>输出尺寸</span>
+                <select
+                  className={field}
+                  value={timeline.fullHD === true ? "hd" : "standard"}
+                  onChange={(e) => {
+                    const fullHD = e.target.value === "hd";
+                    change((t) => ({ ...t, fullHD, confirmVisual: false }));
+                  }}
+                >
+                  <option value="standard">标准 · {standard.join(" × ")}</option>
+                  <option value="hd">高清 · {hd.join(" × ")}</option>
+                </select>
+              </label>
+            )}
             <ol className="space-y-2">
               {clips.map((c, i) => {
                 const video = videos.find((n) => n.id === c.id)!;

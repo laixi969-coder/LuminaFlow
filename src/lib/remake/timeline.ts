@@ -2,6 +2,8 @@ import type { CanvasProject, StudioNode } from "@/types/studio";
 import { workspaceHeaders } from "@/lib/operations/activity";
 import { assemble, asDataUrl } from "./proof";
 import { captionOverlay } from "./captions";
+import { isTimelineVideo, timelineParents, timelineRatio } from "../affectedNodes";
+import { timelineDimensions } from "./format";
 
 export const audioRoles = ["voice", "music", "ambience"] as const;
 export type AudioRole = (typeof audioRoles)[number];
@@ -13,21 +15,16 @@ export type Timeline = {
   tracks?: Partial<Record<AudioRole, AudioTrack>>;
   sourceGain?: number;
   confirmVisual?: boolean;
+  fullHD?: boolean;
 };
 
 export function timelineInputs(p: CanvasProject, id: string) {
   const target = p.nodes.find((n) => n.id === id);
   if (!target) throw Error("找不到合片节点");
   const timeline = target.data.timeline;
-  const parents = p.edges
-    .filter((e) => e.target === id)
-    .map((e) => p.nodes.find((n) => n.id === e.source))
-    .filter((n): n is StudioNode => !!n);
-  const videos = parents.filter(
-    (n) =>
-      ["video", "video-compose"].includes(n.data.nodeType) ||
-      (n.data.nodeType === "upload" && n.data.outputMediaType === "video"),
-  );
+  const parents = timelineParents(p, id);
+  const videos = parents.filter(isTimelineVideo);
+  const ratio = timelineRatio(target, videos);
   const tracks = { ...timeline?.tracks };
   const conflicts: string[] = [];
   for (const n of parents.filter((n) => n.data.nodeType === "audio")) {
@@ -54,7 +51,7 @@ export function timelineInputs(p: CanvasProject, id: string) {
   }
   const silent = planned && /静音|无声(?:版|短片|视频)|去掉原声|不要原声/.test(p.director!.request);
   const sourceGain = silent ? 0 : (timeline?.sourceGain ?? 1);
-  return { target, videos, clips, tracks, conflicts, planned, sourceGain, silent };
+  return { target, videos, clips, tracks, conflicts, planned, sourceGain, silent, ratio };
 }
 
 export function requireTracks(tracks: Timeline["tracks"], narration?: boolean, music?: boolean) {
@@ -68,7 +65,7 @@ export function requireTracks(tracks: Timeline["tracks"], narration?: boolean, m
 }
 
 export async function composeTimeline(p: CanvasProject, nodeId: string) {
-  const { target, videos, clips, tracks, conflicts, sourceGain, planned } = timelineInputs(p, nodeId);
+  const { target, videos, clips, tracks, conflicts, sourceGain, planned, ratio } = timelineInputs(p, nodeId);
   if (planned) throw Error("请从制作计划运行成片合成");
   if (!clips.length) throw Error("请连接已完成的视频片段");
   if (conflicts.length) throw Error("同类音轨重复，请保留一条" + conflicts.join("、"));
@@ -80,11 +77,15 @@ export async function composeTimeline(p: CanvasProject, nodeId: string) {
     return data.outputUrl;
   });
   const seconds = clips.map((c) => c.seconds);
-  const ratio = target.data.aspectRatio || videos[0].data.aspectRatio || "9:16";
+  const dimensions = timelineDimensions(ratio, target.data.timeline?.fullHD === true);
+  if (!dimensions) throw Error("不支持此短片画幅");
+  const [width, height] = dimensions;
   const captions = clips.some((c) => c.caption?.trim())
     ? await Promise.all(clips.map((c) => captionOverlay(c.caption || "")))
     : [];
   const file = await assemble(inputs, seconds, ratio, false, workspaceHeaders(p.teamId, p.id), {
+    width,
+    height,
     starts: clips.map((c) => c.start),
     captions,
     tracks,
@@ -98,6 +99,6 @@ export async function composeTimeline(p: CanvasProject, nodeId: string) {
     outputMediaType: "video" as const,
     duration: total + "s",
     aspectRatio: ratio,
-    outputNote: clips.length + " 镜 · " + total + " 秒 · 本地合成",
+    outputNote: clips.length + " 镜 · " + total + " 秒 · " + width + " × " + height + " · 本地合成",
   };
 }

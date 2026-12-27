@@ -174,7 +174,9 @@ test("late votes cannot change a replacement node, its status or its design", as
   const judge = current().director.steps.find((s) => s.purpose === "judge");
   mockAgent(t, ["竹影", "雨窗", "印章"], () => {
     editPlan(id, { design: { variant: "emotion", ink: "#123456" } });
-    store.getState().updateNodeData(id, judge.id, { status: "done", content: "新稿", outputNote: "人工选定" });
+    store
+      .getState()
+      .updateNodeData(id, judge.id, { status: "done", content: "新稿", outputNote: "人工选定" });
     return "C";
   });
   await assert.rejects(run(), /任务已变更/);
@@ -356,7 +358,8 @@ const repaint = [
 ].join("\n");
 const alternate =
   "焦点｜打开的书页\n动作｜茶杯压住翻动的书页\n构图｜从窗缝平视\n光色｜雨后天光\n取舍｜书页虚化以免分散注意";
-const last = "焦点｜浮雕茶章\n动作｜茶章倒影叠入山峰\n构图｜低角度对角线\n光色｜掠射光\n取舍｜虚实交界避开商标";
+const last =
+  "焦点｜浮雕茶章\n动作｜茶章倒影叠入山峰\n构图｜低角度对角线\n光色｜掠射光\n取舍｜虚实交界避开商标";
 
 test("the second pitch sees the used device and cannot resubmit its action and framing in other words", async (t) => {
   const calls = mockAgent(t, [first, repaint, alternate, last]);
@@ -424,4 +427,100 @@ test("the comparison cannot attribute invented quotations or an ungrounded overl
   const note = p.nodes.find((n) => n.id === judge.id).data.outputNote;
   assert.doesNotMatch(note, /珐琅杯|可能雷同/);
   assert.match(note, /茶罐圆口.*打开的书页.*浮雕茶章/);
+});
+
+test("a copied focal detail and the same staging do not count as a new pitch", async (t) => {
+  const focus = "茶罐的竹叶纹饰在光线下形成微弱的立体感，是唯一的视觉焦点。";
+  const one = [
+    "焦点｜" + focus,
+    "动作｜茶杯与茶罐呈对称姿态，茶罐的罐盖与茶杯的杯口相互呼应。",
+    "构图｜茶罐为构图主轴，位于中上部，茶杯在左下方，礼盒在中下部，形成稳定的视觉三角。",
+    "光色｜暖光",
+    "取舍｜强化纹饰",
+  ].join("\n");
+  const two = [
+    "**焦点**：" + focus,
+    "**动作**：茶杯在左，茶罐在右，礼盒在中下部，形成稳定的视觉三角。",
+    "**构图**：竖版海报，茶罐在中上部，茶杯在左下方，礼盒在中下部，形成稳定的视觉三角。",
+    "**光色**：晨光",
+    "**取舍**：保留礼盒",
+  ].join("\n");
+  const calls = mockAgent(t, [
+    one,
+    two,
+    two.replace(/构图.*\n/, "构图｜侧逆光微距，先见杯口的竹叶倒影再拉远至双罐全貌。\n"),
+    last,
+  ]);
+  const p = project();
+  await assert.rejects(p.run(), /焦点与构图重复/);
+  assert.equal(calls.length, 2);
+  assert.match(await p.run(), /确认创意方向/);
+});
+
+test("a model cannot turn the field directions into a completed creative action", async (t) => {
+  const { conceptFormat } = load("@/lib/director/concepts");
+  const calls = mockAgent(t, [conceptFormat, first, alternate, last]);
+  const p = project();
+  await assert.rejects(p.run(), /复述|照抄/);
+  assert.equal(calls.length, 1);
+  assert.match(await p.run(), /确认创意方向/);
+});
+
+test("automatic judging sees the real package, never a layout reference as a fourth proposal", async (t) => {
+  const original = [global.Image, global.document, global.window.location];
+  t.after(() => {
+    [global.Image, global.document, global.window.location] = original;
+  });
+  global.window.location = { href: "http://localhost/" };
+  global.Image = class {
+    naturalWidth = 32;
+    naturalHeight = 32;
+    async decode() {}
+  };
+  global.document = {
+    createElement: () => ({
+      getContext: () => ({
+        drawImage(img) {
+          this.src = img.src;
+        },
+        fillRect() {},
+        getImageData: () => ({ data: new Uint8ClampedArray(32 * 32 * 4) }),
+      }),
+      toDataURL: () => "data:image/jpeg;base64,/9j/2Q==",
+    }),
+  };
+  const calls = mockAgent(t, [first, alternate, last], "C");
+  const p = project({ references: [{ name: "原罐", url: "/tea.png", role: "商品外观" }] });
+  assert.match(await p.run(), /确认创意方向/);
+  const judge = calls.find((c) => c.directorPurpose === "judge");
+  assert.equal(judge.referenceImages.length, 1);
+  assert.match(judge.prompt, /原罐/);
+  assert.match(chosenDirection(p.current()), /浮雕茶章/);
+  const q = project({ references: [{ name: "构图照片", url: "/layout.png", role: "构图" }] });
+  const plan = q.current().director;
+  assert.equal(plan.steps.find((s) => s.purpose === "judge").inputs.length, 3);
+});
+
+test("looped pitches have one vote and conflicting drafts require a retry", async (t) => {
+  const calls = mockAgent(t, [first + "\n" + first, alternate + "\n" + last, alternate, last]);
+  const p = project();
+  await assert.rejects(p.run(), /多份不同/);
+  assert.equal(calls.length, 2);
+  assert.match(await p.run(), /确认创意方向/);
+  assert.equal(calls.at(-1).prompt.split("茶罐圆口").length, 2);
+  assert.equal(chosenDirection(p.current()).split("茶罐圆口").length, 2);
+});
+
+test("hard breaks after labels keep risk notes out of the image prompt and cannot hide a duplicate", async (t) => {
+  const hardBreaks = (text) => text.replaceAll("｜", "｜  \n");
+  mockAgent(t, [hardBreaks(first), repaint, alternate, last]);
+  const p = project();
+  await assert.rejects(p.run(), /动作与构图重复/);
+  assert.match(await p.run(), /确认创意方向/);
+  const current = p.current();
+  const image = current.director.steps.find((s) => s.action === "image");
+  const inputs = image.inputs.map((id) => current.nodes.find((n) => n.id === id));
+  const prompt = mediaPrompt(current, image, inputs, request);
+  assert.match(prompt, /茶汤注入瓷杯/);
+  assert.doesNotMatch(prompt, /黑卡挡光/);
 });

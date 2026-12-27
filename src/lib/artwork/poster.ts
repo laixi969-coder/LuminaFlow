@@ -6,7 +6,7 @@ import {
   newCanvas,
   paintLayer,
   renderBase,
-  textFont,
+  setTextStyle,
   type ArtLayer,
   type Artwork,
   type LogoPatch,
@@ -156,7 +156,7 @@ export function auditArtwork(base: HTMLCanvasElement, layers: ArtLayer[], placem
       if (l.kind === "text") {
         const name = l.text.slice(0, 14);
         const box = layerBounds(l);
-        ctx.font = textFont(l, l.height * base.height);
+        setTextStyle(ctx, l, l.height * base.height);
         if (l.text.split("\n").some((line) => ctx.measureText(line).width > l.width * base.width + 1))
           warnings.add("原图「" + name + "」超出字框，需缩小字号或加宽");
         if (
@@ -262,6 +262,8 @@ export function posterPlan(
   const align = (width: number) => left + (centered ? (available - width) / 2 : 0);
   const main = variant === "emotion" ? 500 : 700;
   const sparse = !logo && !logoText && !subtitle && !selling && !cta;
+  const shortTitle =
+    h > w && !price && !logo && !logoText && !selling && !cta && /^\p{Script=Han}{2,6}$/u.test(title);
   function line(
     role: NonNullable<ArtLayer["role"]>,
     text: string,
@@ -270,7 +272,14 @@ export function posterPlan(
     weight: number,
   ) {
     if (/[\u0000-\u001f]/.test(text)) throw Error("请将海报文案按单行分层填写");
-    ctx.font = textFont({ fontFamily, weight }, 100);
+    const tracking =
+      shortTitle && centered && "letterSpacing" in ctx && /^\p{Script=Han}{2,12}$/u.test(text)
+        ? role === "title"
+          ? 110
+          : 240
+        : undefined;
+    const style = { fontFamily, weight, tracking };
+    setTextStyle(ctx, style, 100);
     const measure = (str: string) => ctx.measureText(str).width;
     const target = unit * scale;
     const fit = (width: number) => (maxWidth * 98) / Math.max(1, width);
@@ -287,20 +296,19 @@ export function posterPlan(
     }
     size = Math.floor(size);
     if (size < 10) throw Error("「" + text.slice(0, 16) + "」过长或底图太小，请缩短文案或提高分辨率");
-    ctx.font = textFont({ fontFamily, weight }, size);
+    setTextStyle(ctx, style, size);
     const width = Math.min(maxWidth, Math.ceil(Math.max(...text.split("\n").map(measure))) + 1);
     const layer: ArtLayer = {
       id: "poster-" + role,
       kind: "text",
       role,
-      x: align(width),
+      x: align(width) + (tracking ? Math.min(available - width, (size * tracking) / 1000) / 2 : 0),
       y: 0,
       width,
       height: size,
       text,
       color: "",
-      fontFamily,
-      weight,
+      ...style,
     };
     if (role === "price") layer.priority = priceFirst;
     content.push(layer);
@@ -341,7 +349,7 @@ export function posterPlan(
       "title",
       title,
       available - (money ? money.width + gap : 0),
-      priceFirst ? 0.074 : sparse && variant === "product" ? 0.119 : 0.094,
+      priceFirst ? 0.074 : shortTitle && centered ? 0.134 : sparse && variant === "product" ? 0.119 : 0.094,
       main,
     );
     const rows = heading.text.split("\n").length;
@@ -353,9 +361,9 @@ export function posterPlan(
       money.y = y + (size - money.height) * (rows > 1 ? 0.6 : 0.68);
     }
     heading.y = y + (size - heading.height * rows) * 0.68;
-    y += size * 1.2 + unit * 0.01;
+    y += size * 1.2 + unit * (shortTitle && subtitle ? 0.032 : 0.01);
   }
-  if (subtitle) row(line("subtitle", subtitle, available, 0.036, 500), 0.008);
+  if (subtitle) row(line("subtitle", subtitle, available, shortTitle ? 0.049 : 0.036, 500), 0.008);
   if (selling) row(line("sellingPoint", selling, available, 0.029, 400), 0.01);
   if (stacked && price && !priceFirst) {
     y += 0.02 * unit;
@@ -388,7 +396,7 @@ export function posterPlan(
       : { x: 0, y: side === "top" ? 0 : 1 - zoneHeight, width: 1, height: zoneHeight },
   }));
   if (zones[0].box.height * h < y) throw Error("当前文案超出预留区，请精简副标题或卖点");
-  return { zones, content, depth: y };
+  return { zones, content, depth: y, shortTitle };
 }
 
 export function photoBox({ side, box }: { side: Region; box: NormalizedBox }) {
@@ -412,7 +420,7 @@ export async function posterArtwork(
   let base = renderBase(image, layout, 4096);
   const { width: w, height: h } = base;
   const logo = design.logoUrl ? await readLogo(design.logoUrl) : undefined;
-  const { zones, content, depth } = posterPlan(
+  const { zones, content, depth, shortTitle } = posterPlan(
     base.getContext("2d")!,
     w,
     h,
@@ -427,7 +435,19 @@ export async function posterArtwork(
     hex(design.background) || (ink ? inkFor(ink) : design.variant === "emotion" ? "#201c20" : "#faf9f5");
   const panel = !!design.background || !!logo;
   const pixels = samplePixels(base);
-  const placement = posterPlacement(pixels, zones, panel ? undefined : ink, design.protect);
+  let placement = posterPlacement(pixels, zones, panel ? undefined : ink, design.protect);
+  // The minimum band fits the words but can pin a short headline to the trim.
+  // Centre it in actual clear space, keeping the same side and all protected areas.
+  if (shortTitle && !placement.framed && !panel) {
+    const { side, box } = placement;
+    const bands = [0.46, 0.38, 0.3]
+      .filter((height) => height > box.height)
+      .map((height) => ({ side, box: { ...box, height, y: side === "top" ? 0 : 1 - height } }));
+    if (bands.length) {
+      const expanded = posterPlacement(pixels, bands, ink, design.protect);
+      if (!expanded.framed) placement = expanded;
+    }
+  }
   const { side, box, framed } = placement;
   const fg = framed || panel ? ink || inkFor(paper) : placement.ink;
   const accent = hex(design.accent) || fg;

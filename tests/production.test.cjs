@@ -273,3 +273,24 @@ test("FLUX edit sends both images in order and unsupported models reject extra r
   assert.deepEqual(sent.image_urls, [image1, image2]);
   mock.assertNoPendingInterceptors();
 });
+
+test("a length-truncated creative vote cannot reach production even when its JSON looks complete", async (t) => {
+  const mock = provider(t);
+  mock
+    .get("https://vision.example")
+    .intercept({ method: "POST", path: "/v1/chat/completions" })
+    .reply(200, {
+      choices: [
+        { finish_reason: "length", message: { content: JSON.stringify({ winner: "B", reason: "比稿" }) } },
+      ],
+    });
+  const res = await request("agent", {
+    director: "write",
+    directorPurpose: "judge",
+    skill: { id: "creative-brainstorm" },
+    prompt: "选择构图方向",
+    apiConfig: { llmBaseUrl: "https://vision.example/v1", llmModel: "vision", llmApiKey: "fixture" },
+  });
+  assert.equal(res.status, 502);
+  assert.match((await res.json()).error, /截断/);
+});

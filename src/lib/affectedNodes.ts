@@ -3,10 +3,24 @@ import { referenceLimit } from "./skills/references";
 import { sourceStamp } from "./artwork/layout";
 
 const media = (n: StudioNode) => ["image", "video", "video-compose"].includes(n.data.nodeType);
+// Unsequenced clips play in connection order, independently of canvas z-order.
+export function timelineParents(graph: Pick<CanvasProject, "nodes" | "edges">, id: string) {
+  const byId = new Map(graph.nodes.map((node) => [node.id, node]));
+  return graph.edges.filter((edge) => edge.target === id)
+    .map((edge) => byId.get(edge.source))
+    .filter((node): node is StudioNode => !!node);
+}
+
+export const isTimelineVideo = ({ data }: StudioNode) =>
+  data.nodeType === "video" || data.nodeType === "video-compose" ||
+  (data.nodeType === "upload" && data.outputMediaType === "video");
+
+export function timelineRatio(target: StudioNode, parents: StudioNode[]) {
+  return target.data.aspectRatio || parents.find(isTimelineVideo)?.data.aspectRatio || "9:16";
+}
+
 export function checkTimelineInputs(parents: StudioNode[], scheduled = new Set<string>()) {
-  const clips = parents.filter(({ data }) =>
-    ["video", "video-compose"].includes(data.nodeType) ||
-    (data.nodeType === "upload" && data.outputMediaType === "video"));
+  const clips = parents.filter(isTimelineVideo);
   if (!clips.length) throw Error("请先连接视频片段再合成");
   for (const { id, data } of clips)
     if (!scheduled.has(id) && (data.status !== "done" || !data.outputUrl || data.outputMediaType !== "video"))
@@ -18,11 +32,23 @@ export function checkTimelineInputs(parents: StudioNode[], scheduled = new Set<s
 
 // Match the inputs read by runSingleNode. Ignore changes to position, selection,
 // UI status, and the result of the node itself. Never store raw provider settings.
+export function assemblyStamp(node: StudioNode, parents: StudioNode[]) {
+  const d = node.data;
+  // Explicit edits precede newly connected clips. Audio connections do not set shot order.
+  const saved = new Map(d.timeline?.clips?.map(({ id }, i) => [id, i]));
+  const rank = (n: StudioNode) => isTimelineVideo(n) ? (saved.get(n.id) ?? saved.size) : saved.size + 1;
+  const ordered = [...parents].sort((a, b) => rank(a) - rank(b));
+  return sourceStamp(JSON.stringify([
+    timelineRatio(node, parents),
+    d.timeline,
+    ordered.map(({ id, data }) =>
+      [id, data.outputUrl && sourceStamp(data.outputUrl), data.duration, data.timeline, data.content]),
+  ]));
+}
+
 export function mediaInputStamp(node: StudioNode, parents: StudioNode[], api: ApiProviderConfig, accent: string) {
   const d = node.data;
-  if (d.nodeType === "video-compose")
-    return sourceStamp(JSON.stringify([d.aspectRatio, d.timeline, parents.map(({ id, data }) =>
-      [id, data.outputUrl && sourceStamp(data.outputUrl), data.duration, data.timeline, data.content])]));
+  if (d.nodeType === "video-compose") return assemblyStamp(node, parents);
   const video = d.nodeType === "video";
   const protocol = video ? api.videoProtocol : api.imageProtocol;
   return sourceStamp(JSON.stringify([
@@ -59,7 +85,9 @@ export function affectedPlan(project: CanvasProject, api: ApiProviderConfig, acc
       remaining.delete(node);
       const d = node.data;
       const links = parents.get(node.id)!;
-      const inputs = project.nodes.filter(n => links.has(n.id));
+      const inputs = d.nodeType === "video-compose"
+        ? timelineParents(project, node.id)
+        : project.nodes.filter(n => links.has(n.id));
       const downstream = inputs.some(n => changed.has(n.id));
       if (d.status === "running" || (d.generationTaskId && pending.has(d.generationTaskId)))
         throw new Error(`${d.label} 仍在执行，请先查询任务`);

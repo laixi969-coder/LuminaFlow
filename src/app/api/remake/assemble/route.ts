@@ -238,6 +238,9 @@ async function handlePOST(req: Request) {
         "2",
         "-preset",
         "veryfast",
+        // Re-encoding at x264's default CRF 23 smears fine packaging details.
+        // Cap peaks on long timelines; boards are preview-only stills.
+        ...(frames ? [] : ["-crf", "17", "-maxrate", "16M", "-bufsize", "24M"]),
         "-pix_fmt",
         "yuv420p",
         part,

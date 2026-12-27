@@ -263,6 +263,7 @@ export async function artworkPsd(pages: ArtPage[]): Promise<Blob> {
             style: {
               font: { name: !family || family === "sans-serif" ? "ArialMT" : family },
               fontSize, leading: fontSize * 1.2, autoLeading: false,
+              tracking: l.tracking,
               fauxBold: (l.weight ?? 600) >= 600,
               fillColor: { r, g, b },
             },

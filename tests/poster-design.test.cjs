@@ -40,9 +40,7 @@ test("the selected direction reserves the same side when requesting a clean plat
   assert.match(posterSpaceHint("16:9", { variant: "emotion" }), /右栏/);
 });
 
-test("a longer SKU title stays in its original column and off the replacement photograph", async (t) => {
-  const { previewVersion } = load("../src/lib/artwork/productVersions");
-  const { layerBounds } = load("../src/lib/artwork/spaceMeasure");
+function blankPhoto(t) {
   const globals = ["document", "window", "Image"];
   const previous = globals.map((name) => global[name]);
   t.after(() =>
@@ -53,8 +51,11 @@ test("a longer SKU title stays in its original column and off the replacement ph
   );
   const ctx = new Proxy(
     {
+      letterSpacing: "0px",
       measureText(s) {
-        return { width: [...s].length * Number(this.font.match(/([\d.]+)px/)[1]) };
+        return {
+          width: [...s].length * (Number(this.font.match(/([\d.]+)px/)[1]) + parseFloat(this.letterSpacing)),
+        };
       },
       getImageData(x, y, w, h) {
         return { data: new Uint8ClampedArray(w * h * 4).fill(255) };
@@ -73,6 +74,38 @@ test("a longer SKU title stays in its original column and off the replacement ph
     naturalHeight = 810;
     async decode() {}
   };
+}
+
+test("a short portrait title uses clear space without intruding on the product or changing the text", async (t) => {
+  blankPhoto(t);
+  const { toSvg } = load("../src/lib/artwork/layout");
+  const image = Object.assign(new Image(), { naturalWidth: 1080, naturalHeight: 1440 });
+  const title = "山水成双",
+    subtitle = "竹纹双罐茶礼";
+  const render = (y) =>
+    posterArtwork(image, title, "", false, {
+      variant: "emotion",
+      subtitle,
+      protect: [{ x: 0.1, y, width: 0.8, height: 1 - y }],
+    });
+  const { base, layout } = await render(0.5);
+  const [headline, label] = layout.layers;
+  assert.ok(headline.y > 0.1);
+  assert.ok((label.height * 168 * 1440) / 1080 >= 8);
+  assert.ok(label.y + label.height < 0.5);
+  const svg = toSvg(base, layout.layers);
+  assert.match(svg, /letter-spacing="[^"]+"[^>]*>山水成双<\/text>/);
+  assert.match(svg, />竹纹双罐茶礼<\/text>/);
+  const limited = await render(0.28);
+  const sub = limited.layout.layers.find((l) => l.role === "subtitle");
+  assert.ok(sub.y + sub.height < 0.28);
+  assert.ok(sub.y < label.y);
+});
+
+test("a longer SKU title stays in its original column and off the replacement photograph", async (t) => {
+  blankPhoto(t);
+  const { previewVersion } = load("../src/lib/artwork/productVersions");
+  const { layerBounds } = load("../src/lib/artwork/spaceMeasure");
   const copy = "龙井礼盒全新上市";
   for (const variant of ["product", "emotion", "brand"]) {
     for (const title of ["春山乌龙", "桂花入茶，留住一季秋天"]) {

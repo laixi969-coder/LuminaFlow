@@ -319,3 +319,31 @@ test("a local nonmusical audio file passes through the real assembler without pl
   assert.equal(rejected.status, 422);
   assert.match((await rejected.json()).error, /环境声/);
 });
+
+test("the free canvas timeline sends explicit delivery dimensions for portrait, landscape and square edits", async (t) => {
+  const p = editor();
+  const { data } = p.nodes[2];
+  const forms = [];
+  t.mock.method(global, "fetch", async (_, { body }) => {
+    forms.push([body.get("width"), body.get("height")]);
+    return Response.json({ error: "验收到此" }, { status: 422 });
+  });
+  for (const [ratio, fullHD] of [
+    ["9:16", true],
+    ["16:9", true],
+    ["1:1", true],
+    ["3:4", true],
+    ["1:1", false],
+  ]) {
+    data.aspectRatio = ratio;
+    data.timeline.fullHD = fullHD;
+    await assert.rejects(composeTimeline(p, "cut"), /验收到此/);
+  }
+  assert.deepEqual(forms, [
+    ["1080", "1920"],
+    ["1920", "1080"],
+    ["1080", "1080"],
+    ["1080", "1440"],
+    ["900", "900"],
+  ]);
+});

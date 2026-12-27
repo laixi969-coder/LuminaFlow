@@ -1,6 +1,6 @@
 "use client";
 
-import { affectedPlan, checkTimelineInputs, mediaInputStamp, type AffectedStep } from "@/lib/affectedNodes";
+import { affectedPlan, checkTimelineInputs, mediaInputStamp, timelineParents, type AffectedStep } from "@/lib/affectedNodes";
 import { composeTimeline } from "@/lib/remake/timeline";
 import { operationHeaders } from "@/lib/operations/activity";
 import { refreshTask, submissionNotice } from "@/lib/api/taskProgress";
@@ -390,13 +390,14 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
       try {
         const nt = targetNode.data.nodeType;
         if (nt === "video-compose") {
-          checkTimelineInputs(upstreamNodes);
-          const inputStamp = mediaInputStamp(targetNode, upstreamNodes, apiConfig, "");
+          const inputs = timelineParents(currentProj, nodeId);
+          checkTimelineInputs(inputs);
+          const inputStamp = mediaInputStamp(targetNode, inputs, apiConfig, "");
           const output = await composeTimeline(currentProj, nodeId);
           const current = useStudioStore.getState().projects.find(p => p.id === projectId && !p.deleted);
           const latest = current?.nodes.find(n => n.id === nodeId);
           if (!current || !latest || latest.data.generationTaskId !== taskId) return;
-          const parents = current.nodes.filter(n => current.edges.some(e => e.target === nodeId && e.source === n.id));
+          const parents = timelineParents(current, nodeId);
           if (latest.data.approved || mediaInputStamp(latest, parents, apiConfig, "") !== inputStamp)
             throw Error("时间线或素材已变化，请核对后重新合成");
           updateNodeData(projectId, nodeId, { ...output, inputStamp, status: "done", generationTaskId: undefined });

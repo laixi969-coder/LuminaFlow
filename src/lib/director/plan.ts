@@ -77,13 +77,14 @@ export const creativeDirections = [
     id: "B",
     label: "情绪场景",
     variant: "emotion",
-    action: "捕捉受众使用商品的一个关键瞬间，用动作、视线或场景前后景引导视线落到商品。",
+    action: "用前景与商品的空间关系捕捉一个使用瞬间，让视线从环境落回实物。没有人物时，用环境变化暗示时间。",
   },
   {
     id: "C",
     label: "品牌识别",
     variant: "brand",
-    action: "从已有品牌标志、包装或材质提取独有形态，用局部与整体的尺度反差组织画面，保留完整商品。",
+    action:
+      "从已有品牌标志、包装或材质提取独有形态。让细节与环境形成呼应，以局部和整体的尺度反差建立记忆点，保留完整商品。",
   },
 ] as const;
 export type DirectorPlan = {
@@ -611,6 +612,7 @@ function compilePlan(
           { purpose: "concept" },
         ),
       );
+      const product = refs.find((id) => nodes.find((n) => n.id === id)?.data.referenceRole === "商品外观");
       direction = step(
         "creative-brainstorm",
         "write",
@@ -618,7 +620,7 @@ function compilePlan(
         choice
           ? "直接采用用户指定的方案 " + choice + "。"
           : "对照商品事实、受众需求和渠道，分别比较三案在缩略图下的轮廓、第一眼焦点、品牌辨识度和制作风险。指出只换色或可套用竞品的弱点，选出一案。",
-        candidates,
+        product && !choice && mode === "live" ? [...candidates, product] : candidates,
         false,
         undefined,
         { purpose: "judge" },
@@ -1111,12 +1113,18 @@ export function verifyPlan(p: CanvasProject) {
   }
   const candidates = d.steps.filter((s) => s.purpose === "concept");
   const judges = d.steps.filter((s) => s.purpose === "judge");
+  const ballot = judges[0]?.inputs ?? [];
+  const photo = p.nodes.find((n) => n.id === ballot[creativeDirections.length])?.data;
   if (
     (candidates.length || judges.length) &&
-    (candidates.length !== 3 ||
+    (candidates.length !== creativeDirections.length ||
       judges.length !== 1 ||
-      judges[0].inputs.length !== 3 ||
-      candidates.some((s, i) => judges[0].inputs[i] !== s.id))
+      (ballot.length !== candidates.length &&
+        (ballot.length !== candidates.length + 1 ||
+          photo?.nodeType !== "upload" ||
+          photo.referenceRole !== "商品外观" ||
+          !candidates.every((s) => s.inputs.includes(ballot[candidates.length])))) ||
+      candidates.some((s, i) => ballot[i] !== s.id))
   )
     throw Error("比稿方案或顺序不符，请重新规划");
   if (d.cut) {

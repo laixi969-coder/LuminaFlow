@@ -2,6 +2,7 @@ import type { BrandKit, CanvasProject, StudioNode, StudioEdge } from "@/types/st
 import { validateCanvasGraph } from "./canvasGraph";
 import { completed, signature, verifyPlan } from "./director/plan";
 import { sourceStamp } from "./artwork/layout";
+import { assemblyStamp, timelineParents } from "./affectedNodes";
 
 type Graph = Pick<CanvasProject, "nodes" | "edges" | "director">;
 type Base = { project: string; revision: string };
@@ -28,6 +29,24 @@ const privateField =
   /^(?:__proto__|constructor|prototype|apiConfig|externalPoll|generationTaskId|remakeTask|pendingConfirmation|reviewCopy|detachedPlan|.*(?:apiKey|secretKey|accessToken|password|authorization))$/i;
 function clean<T>(value: T): T {
   return JSON.parse(JSON.stringify(value, (key, item) => (privateField.test(key) ? undefined : item)));
+}
+
+// Copying IDs and embedding media both change the inputs to a local edit.
+// Both operations preserve node order. Never revalidate an already stale cut.
+function transferEdits(before: Graph, after: Graph) {
+  const stamp = (graph: Graph, node: StudioNode) => assemblyStamp(node, timelineParents(graph, node.id));
+  before.nodes.forEach((node, index) => {
+    if (
+      node.data.nodeType !== "video-compose" ||
+      node.data.status !== "done" ||
+      !node.data.inputStamp ||
+      node.data.remake ||
+      before.director?.steps.some((s) => s.id === node.id)
+    )
+      return;
+    const copy = after.nodes[index];
+    if (node.data.inputStamp === stamp(before, node)) copy.data.inputStamp = stamp(after, copy);
+  });
 }
 
 export function copyGraph(graph: Graph, ids = new Map<string, string>()) {
@@ -78,7 +97,9 @@ export function copyGraph(graph: Graph, ids = new Map<string, string>()) {
         nodes.find((n) => n.id === plan.steps[i].id)!.data.inputStamp = signature(after, plan.steps[i]);
     });
   }
-  return { nodes, edges, director: plan };
+  const copy = { nodes, edges, director: plan };
+  transferEdits(graph, copy);
+  return copy;
 }
 
 export function projectCopy(p: CanvasProject, teamId: string, origin?: Base): SharedProject {
@@ -225,6 +246,7 @@ export async function exportHandoff(p: CanvasProject, brand?: BrandKit): Promise
   [project, ...(project.historySnapshots ?? [])].forEach((graph, i) => {
     const prior = { ...p, ...before[i] };
     const current = { ...project, ...graph };
+    transferEdits(prior, current);
     for (const step of graph.director?.steps ?? [])
       if (completed(prior, step))
         graph.nodes.find((n) => n.id === step.id)!.data.inputStamp = signature(current, step);
