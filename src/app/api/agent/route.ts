@@ -1,12 +1,12 @@
 import { readGuides, routerInstructions, readSelection } from "@/lib/director/routing";
-import { formatVisualCraftHint } from "@/data/visualCraft";
+import { applyVisualIdea, formatVisualCraftHint, matchVisualIdea, withVisualIdea } from "@/data/visualCraft";
 import { graphicBrief, layoutRules, wantsLayoutReview } from "@/data/visualLayout";
 import { isDesignReview, visualLayout } from "@/data/designReviewSkills";
 import { designMeasurements, layoutMeasurements } from "@/lib/skills/designMeasurements";
 import { measuredApi, describeModel, textReceipt } from "@/lib/operations/meter";
 import { readJsonRequest } from "@/lib/api/request";
 import { NextResponse } from "next/server";
-import { planSkill, readCustomSkill, skillInstructions } from "@/lib/skills/workflow";
+import { designConstraints, ideaSkills, planSkill, readCustomSkill, skillInstructions } from "@/lib/skills/workflow";
 import { OFFICIAL_SKILLS } from "@/data/skills";
 import { resolveProviders } from "@/lib/providers";
 import { ProviderPolicyError, providerFailureMessage, providerUrlOptions, fetchModel } from "@/lib/providers/mediaAdapters";
@@ -100,13 +100,16 @@ async function handlePOST(req: Request) {
       }
     }
     const preference=typeof body.preference==="string" ? body.preference.trim().slice(0,2000) : "";
-    const prompt = typeof body.prompt === "string" ? body.prompt.trim().slice(0, 6000) : "";
+    const task = body.director;
+    const raw = typeof body.prompt === "string" ? body.prompt.trim().slice(0, 6000) : "";
+    const constraints = designConstraints(brandKit, preference);
+    const selected = task ? undefined : matchVisualIdea(raw, constraints);
+    const prompt = selected || task ? raw : withVisualIdea(raw);
 
     if (!prompt) {
       return NextResponse.json({ error: "请输入创作需求" }, { status: 400 });
     }
 
-    const task = body.director;
     const purpose = body.directorPurpose;
     if (!task && !skill && wantsLayoutReview(prompt, !!(body.referenceImage || body.referenceImages?.length)))
       skill = visualLayout;
@@ -147,9 +150,19 @@ async function handlePOST(req: Request) {
             .join("、")}`
         : "";
 
+    const graphic = graphicBrief.test(prompt) || (skill && graphicBrief.test(skill.name));
+    const reviewIdea = skill?.id === visualLayout.id || skill?.id === "critique-composition";
+    // The director already resolved the original brief per output. Its prompt
+    // may also contain competing drafts and review notes, never match those.
+    const useIdea = skill
+      ? skill.source === "official" && (ideaSkills.has(skill.id) || reviewIdea || (graphic && skill.recommendedNodeTypes.includes("image")))
+      : graphic || !/视频|影片|短片|分镜|运镜|口播|局部精修|换脸|只写文案/.test(prompt);
+    const idea = useIdea ? selected : undefined;
+    const ideaHint = idea && (reviewIdea
+      ? "按实际画面复查「" + idea.name + "」。" + idea.check + " 有偏差时才建议调整。" + idea.usage
+      : "只在对应平面画面中落实这项构图，不把手法名称画进图中。" + idea.usage);
     if (providers.llm.isLive) {
       const options = providerUrlOptions("llm", providers.llm.baseUrl);
-      const graphic = graphicBrief.test(prompt) || (skill && graphicBrief.test(skill.name));
       const layoutGuidance = (graphic || wantsLayoutReview(prompt)) && [
         layoutRules,
         "仅应用于平面设计稿。将选中的调整写进对应画面指令，不要输出手法清单或新增交付物。",
@@ -162,12 +175,13 @@ async function handlePOST(req: Request) {
         skill?.id === "poster-3d-breakout" ||
         skill?.id === "brand-key-visual";
       const craftHint = craftAugmented
-        ? formatVisualCraftHint(prompt, { isVideo: false, includeMethods: true, termLimit: 4, methodLimit: 2 })
+        ? formatVisualCraftHint(prompt, { includeMethods: !idea && !matchVisualIdea(prompt), context: constraints })
         : "";
       const instructions = [
         skill && skillInstructions(skill),
         skill?.id === "visual-prompt-studio" && layoutGuidance,
         craftHint,
+        ideaHint,
         graphic && skill?.id === "aesthetic-direction" &&
           "给排版和出图保留明确的第一眼落点、对齐轴、文字净空与不可覆盖区。点缀从主题或品牌已有元素提取，避免套用固定线条。",
       ].filter(Boolean).join("\n");
@@ -178,6 +192,7 @@ async function handlePOST(req: Request) {
         "你是 LuminaFlow AI 视觉画布编排助手。你的任务是把用户的创作需求拆解为清晰的视觉执行方案，并返回 JSON 结构。",
         existingSummary,
         (!skill || skill.source === "official") && layoutGuidance,
+        !skill && ideaHint,
         preference && "用户设定的创作偏好 · "+preference,
         skill
           ? `【激活技能：${skill.styleProfile ? "参考图风格" : skill.name}】\n规则：${instructions}\n成本护栏：${skill.costGuardrail || "无"}`
@@ -319,6 +334,11 @@ async function handlePOST(req: Request) {
             }
           }
         }
+        if (idea && !plannedNodes.some(n => n.nodeType === "video")) {
+          for (const node of plannedNodes) {
+            if (node.nodeType === "image") node.prompt = applyVisualIdea(node.prompt || prompt, idea);
+          }
+        }
         const estimatedCredits = estimateMediaCredits(plannedNodes);
         return NextResponse.json({
           providerMode: "live",
@@ -453,12 +473,13 @@ async function handlePOST(req: Request) {
         {
           nodeType: "text",
           label: skill ? `${skill.name} · 视觉策略` : "商业视觉与提示词方案",
-          content: `【核心构图】围绕「${prompt}」构建主体占比 60% 的视觉重心。\n【光影材质】柔光箱主光 5200K + 侧面轮廓光分离背景。\n${brandNote}`,
+          content: idea ? [idea.name, "构图复查 · " + idea.check, brandNote].filter(Boolean).join("\n")
+            : `【核心构图】围绕「${prompt}」构建主体占比 60% 的视觉重心。\n【光影材质】柔光箱主光 5200K + 侧面轮廓光分离背景。\n${brandNote}`,
         },
         {
           nodeType: "image",
           label: "AI 主视觉出图节点",
-          prompt: `${prompt}，商业棚拍级视觉主图，精致材质纹理，干净留白构图，50mm 镜头${
+          prompt: idea ? applyVisualIdea(prompt, idea) : `${prompt}，商业棚拍级视觉主图，精致材质纹理，干净留白构图，50mm 镜头${
             brandKit ? `，融合品牌识别色 ${brandKit.secondaryColor}` : ""
           }`,
           connectToPrev: true,

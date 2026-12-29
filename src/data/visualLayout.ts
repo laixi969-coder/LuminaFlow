@@ -116,14 +116,18 @@ export const layoutRules = [
 
 type Choice = { family: Family; method: Method };
 
+export function layoutConstraints(brief: string, context = "") {
+  return [brief, context].join("\n").replace(
+    /(?:(?:禁忌|避开的处理)[ \t]*[·：:]?[ \t]*)+([^\n·/]+)/g,
+    (_, banned: string) => banned.split(/[、,，；;]/).map(item => "禁止" + item.trim()).join("、"),
+  );
+}
+
 // Match symptoms only in the brief. Brand rules and style may constrain or
 // prioritize a method, but must never invent a defect.
 export function layoutChoices(brief: string, context = "", explore = false): Choice[] {
   if (/无需修改|保持原样|不改版式|原稿已达标/.test(brief)) return [];
-  const constraints = [brief, context].join("\n").replace(
-    /(?:禁忌|避开的处理)\s*[·：:]?\s*([^\n·/]+)/g,
-    (_, banned: string) => banned.split(/[、,，；;]/).map(item => "禁止" + item.trim()).join("、"),
-  );
+  const constraints = layoutConstraints(brief, context);
   const choices: Choice[] = [];
   const matched = layoutFamilies.filter(f => f.symptom.test(brief));
   const crowded = matched.some(f => f.group === "space");

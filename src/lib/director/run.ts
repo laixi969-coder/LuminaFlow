@@ -1,4 +1,5 @@
 import { isReviewOnly } from "./routing";
+import { VISUAL_IDEAS, withVisualIdea } from "@/data/visualCraft";
 import { stripOffer } from "./commerce";
 import {
   readConcept,
@@ -445,6 +446,7 @@ export function mediaPrompt(p: CanvasProject, s: DirectorStep, inputs: StudioNod
   const shot = script && shots(script.data.content!, p.director!.cut!)[s.shot!];
   const d = p.director!;
   const base = d.steps.some((step) => step.action === "layout" && step.inputs[0] === s.id);
+  const idea = s.visualIdea && VISUAL_IDEAS.find(i => i.code === s.visualIdea);
   // The visual direction and the current shot already carry the relevant brief.
   // Price, lettering and dialogue belong to editable layers or the final cut.
   const separate = base || !!shot;
@@ -476,10 +478,13 @@ export function mediaPrompt(p: CanvasProject, s: DirectorStep, inputs: StudioNod
     d.offer?.hidden && "本次所有输出禁止写入价格或金额，包括背景、角标与字幕。",
     n.data.prompt,
     referenceInstructions(images),
-    separate || campaignImage ? d.productName : compactBrief(brief, 2400),
+    separate || campaignImage ? d.productName : compactBrief(withVisualIdea(brief), 2400),
     ...inputs
       .filter((i) => i.data.nodeType === "text" && i.id !== p.director!.brief && i !== script)
-      .map((i) => i.data.content?.slice(0, 950)),
+      .map((i) => {
+        const content = i.data.content;
+        return (idea && n.data.prompt?.includes(idea.usage) ? content?.replaceAll(idea.usage, "") : content)?.slice(0, 950);
+      }),
   ]
     .filter((line): line is string => typeof line === "string" && !!line)
     .map((line) => (omitPrice ? stripOffer(line) : line))
@@ -505,6 +510,7 @@ async function submitMedia(p: CanvasProject, s: DirectorStep, inputs: StudioNode
       referenceImageUrl: images[0]?.url,
       additionalImages: images.slice(1).map((i) => i.url),
       requireLive: true,
+      promptReady: true,
     },
     p,
   );

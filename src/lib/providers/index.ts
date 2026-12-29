@@ -5,6 +5,7 @@ import type {
 } from "@/types/studio";
 import { isMediaProtocolConfigured, ProviderPolicyError } from "./mediaAdapters";
 import { defaultBaseUrlForProtocol, IMAGE_PROTOCOLS, VIDEO_PROTOCOLS } from "@/data/models";
+import { visualIdeaSvg } from "@/data/visualIdeaArt";
 export { defaultBaseUrlForProtocol };
 
 export interface ResolvedProviders {
@@ -160,6 +161,7 @@ export function buildDemoVisualDataUrl(params: {
   aspectRatio?: string;
   accentHex?: string;
   badge?: string;
+  ideaCode?: string;
 }): string {
   const ratio = ["3:4","4:3","1:1","9:16","16:9"].includes(params.aspectRatio || "") ? params.aspectRatio : "3:4";
   const [w, h] =
@@ -176,6 +178,7 @@ export function buildDemoVisualDataUrl(params: {
   const safeTitle = escapeXml(params.title.slice(0, 32));
   const safeSub = escapeXml(params.subtitle.slice(0, 74));
   const badge = escapeXml(params.badge || "DEMO VIEWFINDER");
+  const study = params.ideaCode && visualIdeaSvg(params.ideaCode, w * 0.68, h * 0.48);
 
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
   <rect width="100%" height="100%" fill="#0a0b0e"/>
@@ -194,6 +197,7 @@ export function buildDemoVisualDataUrl(params: {
   <rect x="${Math.round(w * 0.16)}" y="${Math.round(h * 0.2)}" width="${Math.round(w * 0.68)}" height="${Math.round(h * 0.48)}" rx="16" fill="#12151c" stroke="rgba(220,232,255,0.14)" stroke-width="1"/>
   <circle cx="${Math.round(w * 0.5)}" cy="${Math.round(h * 0.44)}" r="${Math.round(Math.min(w, h) * 0.13)}" fill="none" stroke="${accent}" stroke-width="1.5" stroke-opacity="0.9"/>
   <circle cx="${Math.round(w * 0.5)}" cy="${Math.round(h * 0.44)}" r="${Math.round(Math.min(w, h) * 0.045)}" fill="#eef0f6" fill-opacity="0.92"/>
+  ${study ? `<g transform="translate(${w * 0.16} ${h * 0.2})">${study}</g>` : ""}
   <text x="48" y="60" fill="#b4bac8" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" letter-spacing="0.8">${badge}</text>
   <text x="${w - 110}" y="60" fill="#8c93a6" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12">${ratio}</text>
   <text x="48" y="${h - 80}" fill="#eef0f6" font-family="system-ui, sans-serif" font-size="22" font-weight="500">${safeTitle}</text>

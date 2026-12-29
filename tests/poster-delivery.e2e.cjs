@@ -4,11 +4,11 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const { chromium } = require("playwright");
 
-test("from mobile concept selection to a repriced five-format delivery", { timeout: 90000 }, async (t) => {
+async function openPreview(t, viewport) {
   const origin = "http://127.0.0.1:" + Number(process.env.LUMINAFLOW_TEST_PORT || 3000);
   const b = await chromium.launch({ executablePath: process.env.CHROMIUM_BIN || undefined });
   t.after(() => b.close());
-  const p = await b.newPage({ viewport: { width: 1420, height: 1040 } });
+  const p = await b.newPage({ viewport });
   const issues = [],
     external = [];
   p.setDefaultTimeout(15000);
@@ -25,6 +25,11 @@ test("from mobile concept selection to a repriced five-format delivery", { timeo
   await p.goto(origin, { waitUntil: "networkidle" });
   const btn = (text) => p.getByRole("button", { name: text, exact: true }).first();
   await btn("一句话创作").click();
+  return { p, btn, issues, external };
+}
+
+test("from mobile concept selection to a repriced five-format delivery", { timeout: 90000 }, async (t) => {
+  const { p, btn, issues, external } = await openPreview(t, { width: 1420, height: 1040 });
   for (const invalid of ["价格改成9:16", "售价调整为25元或35元", "只把价格改成25.999元"]) {
     await p.locator("textarea").first().fill(invalid);
     await p.getByRole("alert").filter({ hasText: "明确的新价格" }).waitFor();
@@ -135,6 +140,34 @@ test("from mobile concept selection to a repriced five-format delivery", { timeo
     );
     assert.deepEqual(size, [psd.width, psd.height]);
   }
+  assert.deepEqual(issues, []);
+  assert.deepEqual(external, []);
+});
+
+test("mobile visual ideas respect exclusions, switch, undo and produce an editable poster", { timeout: 60000 }, async t => {
+  const { p: page, btn: button, issues, external } = await openPreview(t, { width: 320, height: 850 });
+  const brief = page.getByLabel("创作需求", { exact: true });
+  const original = "给音箱做一张海报，主标题「听见浪花」，突出低音，不用线条";
+  await brief.fill(original);
+  const picker = page.getByRole("region", { name: "视觉创意手法" });
+  await picker.getByRole("button", { name: /自动匹配 · 感官可视化/ }).click();
+  assert.ok(await button("动态线条").isDisabled());
+  assert.ok(await picker.evaluate(e => e.scrollWidth <= e.clientWidth));
+  await button("大小对比").click();
+  await button("破版出框").click();
+  assert.match(await brief.inputValue(), /破版出框/);
+  assert.doesNotMatch(await brief.inputValue(), /大小对比/);
+  await button("撤销指定").click();
+  assert.equal(await brief.inputValue(), original);
+  await picker.getByText(/水面.*波纹/).waitFor();
+  await button("开始预演").click();
+  const review = page.getByRole("dialog", { name: "成品审稿" });
+  await review.getByRole("button", { name: /核对交付清单/ }).first().waitFor();
+  assert.equal(await review.getByLabel("海报标题").inputValue(), "听见浪花");
+  assert.ok(await review.getByRole("img", { name: "可编辑海报", exact: true }).evaluate(async img => {
+    await img.decode();
+    return img.naturalHeight > img.naturalWidth;
+  }));
   assert.deepEqual(issues, []);
   assert.deepEqual(external, []);
 });

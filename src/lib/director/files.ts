@@ -1,4 +1,6 @@
 import { stripOffer } from "./commerce";
+import { VISUAL_IDEAS } from "@/data/visualCraft";
+import { visualIdeaUrl } from "@/data/visualIdeaArt";
 import { isImageFormat } from "./brief";
 import { artworkPdf, preparePrintPage, printLabel } from "@/lib/artwork/print";
 import { assertRelease, qualityCheck, proofStamp, posterBaseUrl } from "./quality";
@@ -122,6 +124,7 @@ export function posterSample(
   ratio: string,
   reference?: string,
   image?: HTMLImageElement,
+  study?: string,
 ) {
   const { width: w, height: h } = canvas;
   const ctx = canvas.getContext("2d")!;
@@ -142,7 +145,11 @@ export function posterSample(
   ctx.fillStyle = paper;
   ctx.fillRect(0, 0, w, h);
   ctx.imageSmoothingQuality = "high";
-  if (image) {
+  if (image && study) {
+    const scale = Math.min(width / image.naturalWidth, height / image.naturalHeight);
+    const dw = image.naturalWidth * scale, dh = image.naturalHeight * scale;
+    ctx.drawImage(image, left + (width - dw) / 2, top + (height - dh) / 2, dw, dh);
+  } else if (image) {
     const iw = image.naturalWidth,
       ih = image.naturalHeight;
     const subject = isolateSubject(samplePixels(image));
@@ -223,7 +230,7 @@ export function posterSample(
   ctx.font = "500 " + unit * 0.024 + "px sans-serif";
   ctx.textAlign = mood ? "center" : "left";
   ctx.fillText(
-    "本地预演   /   " + ratio + (image ? "" : "   /   商品占位"),
+    "本地预演   /   " + ratio + (study ? "   /   " + study + "示意" : image ? "" : "   /   商品占位"),
     mood ? left + width / 2 : left + labelInset,
     top + height + footer / 2,
     width - labelInset * 2,
@@ -242,6 +249,8 @@ export async function sample(d: DirectorPlan, node: StudioNode, reference?: stri
     throw Error("预览像素超出支持范围");
   const c = newCanvas(w, h),
     ctx = c.getContext("2d")!;
+  const study = !reference && spec?.visualIdea ? VISUAL_IDEAS.find(i => i.code === spec.visualIdea) : undefined;
+  if (study) reference = visualIdeaUrl(study.code);
   if (d.steps.some((s) => s.action === "layout" && s.inputs[0] === node.id))
     return posterSample(
       c,
@@ -249,6 +258,7 @@ export async function sample(d: DirectorPlan, node: StudioNode, reference?: stri
       node.data.aspectRatio || "3:4",
       reference,
       reference ? await loadImage(reference) : undefined,
+      study?.name,
     );
   const title = d.offer?.hidden || d.steps.some((s) => s.action === "layout") ? stripOffer(d.title) : d.title;
   const version = Number(node.data.label.match(/ (\d+)(?: ·|$)/)?.[1] || 1) - 1;
@@ -299,7 +309,7 @@ export async function sample(d: DirectorPlan, node: StudioNode, reference?: stri
       ctx.fillText(subtitle, unit * 0.05, top * 0.68, w - unit * 0.1);
     }
     ctx.font = "500 " + unit * 0.029 + "px sans-serif";
-    ctx.fillText("本地预演   /   " + node.data.label, unit * 0.05, h - footer / 2, w - unit * 0.1);
+    ctx.fillText("本地预演   /   " + (study ? study.name + "示意" : node.data.label), unit * 0.05, h - footer / 2, w - unit * 0.1);
     return c.toDataURL("image/png");
   } else {
     ctx.fillStyle = sun;

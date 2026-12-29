@@ -1,3 +1,5 @@
+import { layoutConstraints } from "./visualLayout";
+
 export type VisualTermDomain =
   | "lighting"
   | "surface"
@@ -23,13 +25,100 @@ export interface VisualMethod {
   check: string;
 }
 
+export interface VisualIdea extends VisualMethod {
+  group: "强化对比" | "打破固势" | "简化处理" | "夸张手法";
+  cue?: RegExp;
+  avoid: RegExp;
+  examples?: { when: RegExp; action: string }[];
+}
+
+// Strong composition requests, distinct from the broad style keywords below.
+// Only usage goes to an image model. Reviewers and previews also get check.
+export const VISUAL_IDEAS: VisualIdea[] = [
+  {
+    code: "accent", group: "强化对比", name: "跳色聚焦",
+    keywords: ["用色彩抢焦点", "单点跳色", "跳色突出", "主体跳色", "一抹跳色", "色彩聚焦", "用跳色", "跳色对比", "强调色聚焦"],
+    cue: /(?:同色系|同一色系|统一底色|单色背景).{0,16}(?:跳色|撞色|一抹|一处亮色)|(?:跳色|撞色).{0,6}(?:焦点|主角|主体)/,
+    avoid: /配色锁定|颜色锁定|色彩锁定|不改(?:配色|颜色|色彩)|保持原色|黑白稿|纯黑白|只用单色|(?:禁止|不要|不用|不加|不许|避免|不能)(?:任何)?(?:调色|改色|跳色|撞色|彩色)/,
+    usage: "让大面积背景和陪体保持同一色系，把唯一的跳色留给主角。保留商品原色，靠背景衬出色差。",
+    check: "缩小后先看到主角，转灰度后仍能分清轮廓。",
+  },
+  {
+    code: "scale", group: "强化对比", name: "大小对比",
+    keywords: ["把大小差拉开", "拉开大小差", "大小反差", "尺度对比", "巨物与小人", "巨物对比", "微缩小人", "大小悬殊"],
+    cue: /(?:巨大|巨型|巨物|放大主体).{0,12}(?:迷你|微缩|小人|参照物)|(?:微缩|迷你).{0,8}(?:巨物|巨大|巨型)/,
+    avoid: /(?:大小|比例|尺寸|主体)锁定|(?:大小|比例|尺寸)不变|保持(?:原有)?(?:大小|比例|尺寸)|等大|不加(?:陪体|参照物)|只留商品/,
+    usage: "让主角占据大块画面，旁边保留一个小而熟悉的参照物。以同一落脚面和光向拉开大小差，保持实物自身比例。",
+    check: "主角一眼可辨，小参照仍看得清，二者的接触和投影可信。",
+  },
+  {
+    code: "diagonal", group: "打破固势", name: "倾斜构图",
+    keywords: ["把画面斜过来", "斜向构图", "对角线构图", "斜线构图", "斜向色带", "沿一条斜线", "对角线引导"],
+    avoid: /轴线锁定|构图锁定|严格对称|中轴对称|横平竖直|(?:禁止|不要|不用|不许|避免|不能)(?:倾斜|斜线|对角线)/,
+    usage: "选一条对角线作为主轴，让主体姿态与背景分界同向延伸，引导视线穿过焦点。保持实物结构和画幅边界端正。",
+    check: "缩略图里只有一个主方向，斜线没有切断主体或侵占净空。",
+  },
+  {
+    code: "breakout", group: "打破固势", name: "破版出框",
+    keywords: ["破版", "破框", "出框效果", "冲出画面", "冲出画框", "越过边框", "越过画框", "突破画框"],
+    avoid: /无边框|无框|不出框|不破版|(?:不要|不加|禁止|不能|避免)(?:任何)?(?:边框|画框|遮挡|越界|出框)/,
+    usage: "在画内建立一层内框，主体局部越过内框并遮住一段框线，以接触影交代前后。完整保留画幅内的脸、商品和标志。",
+    check: "框线在交界处自然中断，越框部分没有被画布外缘截断。",
+  },
+  {
+    code: "speed", group: "打破固势", name: "动态线条",
+    keywords: ["速度线", "动感线条", "运动线条", "运动轨迹线", "沿运动方向加线", "沿骑行方向延伸"],
+    cue: /(?:骑行|冲刺|奔跑|赛车|疾驰).{0,10}(?:速度感|动势|动感)/,
+    avoid: /静止构图|(?:不(?:要|用|加|许|能|可|得)?|禁止|避免|去掉|禁用|别用)(?:使用|加|画)?(?:任何)?(?:线条|线段|装饰|拖影|动感|速度线)/,
+    usage: "从运动主体后方拉出少量由密到疏的线条，与前进方向平行。前方留出行进空间，主体边缘保持锐利。",
+    check: "遮住文案仍能判断前进方向，线条未穿过面部或商品标识。",
+  },
+  {
+    code: "space", group: "简化处理", name: "留白聚焦",
+    keywords: ["把留白留给主角", "留白突出主体", "留白衬托", "主角留白", "大留白小主体", "以空衬实"],
+    cue: /(?:大片|大面积|大量)留白.{0,12}(?:主角|小人|小主体|孤独|空旷)|(?:小人|小主体).{0,12}(?:大片|大面积)留白/,
+    avoid: /必须满版|必须铺满|不能留白|无留白|不留白|不要留白|禁止留白|不可删|不能删|装饰全部保留/,
+    usage: "删减主角四周的非必要装饰，让低细节背景连成一片。用清晰的轮廓反差托住唯一焦点，保留约定的主体占比。",
+    check: "缩小后主角仍可辨，四周空处连贯，没有零碎装饰抢眼。",
+  },
+  {
+    code: "fusion", group: "简化处理", name: "图形合并",
+    keywords: ["只留一个记忆点", "图形融合", "共用轮廓", "共用一个轮廓", "共享轮廓", "共形图形", "合成一个图形", "合为一个图形"],
+    cue: /(?:合并|融合|合成).{0,6}(?:一个剪影|一个轮廓|同一轮廓)/,
+    avoid: /实物保真|商品外观锁定|轮廓锁定|不改外形|不改轮廓|禁止变形|不能变形|禁止合成|禁止概念化|独立展示/,
+    usage: "找出两个主题意象形状相近的边缘，把它们接成一个连续剪影。各留一处识别特征，简化内部细节，商品和商标原貌不动。",
+    check: "只看剪影能认出两个意象，轮廓连贯，没有并排拼贴感。",
+  },
+  {
+    code: "exaggerate", group: "夸张手法", name: "比例夸张",
+    keywords: ["把卖点放大", "夸张比例", "夸张尺度", "比例夸大", "卖点夸张", "放大到离谱", "超现实放大"],
+    cue: /(?:巨大|放大|变成).{0,8}(?:一轮太阳|像太阳|太阳般)/,
+    avoid: /实物保真|真实比例|真实尺度|比例锁定|尺寸锁定|禁止夸张|不要夸张|不夸张|不能放大|不许放大|禁止放大|禁止合成|写实白底|放大(?:字体|字号|文字)/,
+    usage: "从已确认的卖点提取一个形状相似的意象，只夸大它在场景中的尺度。保留商品原貌，让其余透视、光影和接触关系真实。",
+    check: "夸大之处只有一处，能回到原卖点，没有暗示虚假规格或功效。",
+  },
+  {
+    code: "sensory", group: "夸张手法", name: "感官可视化",
+    keywords: ["用画面表现声音", "声音可视化", "声波可视化", "低音可视化", "把声音画出来", "把卖点画成一件事", "卖点事件化"],
+    cue: /(?:音箱|音响|低音|低频|声波).{0,14}(?:震动|震出|振动|波纹|涟漪|震撼|低音|低频)|(?:表现|画出|看见|看得见的|突出)(?:强劲的?)?(?:低音|低频|声音|香气|清凉感)/,
+    avoid: /禁止特效|不加特效|不要特效|不加波纹|禁止波纹|禁止隐喻|禁止夸张|不要夸张|禁止合成/,
+    usage: "让周围环境随感受发生变化，从来源向外逐渐减弱。保持商品结构和使用条件真实。",
+    examples: [
+      { when: /声音|声波|低音|低频|音箱|音响/, action: "让声源附近的水面泛起一圈圈向外扩散的波纹，实物保持干燥。" },
+      { when: /香气|香味|香水|香氛/, action: "用一缕沿气流渐次散开的细雾描出香气的路径，避开包装正面。" },
+      { when: /清凉感|凉意/, action: "借接触面凝结的细小水珠表现凉意，远处逐渐消散。" },
+    ],
+    check: "看得出变化从哪里发生、怎样传开，画面没有暗示未经确认的性能。",
+  },
+];
+
 export const READ_IMAGE_BEFORE_TYPE_RULES = [
   "【读图落字四步】看到真实底图后，先标出①主体轮廓（区分禁压区与可穿插边缘）、②明暗交界（连续亮暗面与杂纹）、③负空间（对照真实文案量是否连续够用）、④可依附边线（实物边/光影边/视线/网格轴），再决定标题落位、字色与分行。",
   "【反过拟合约束】借鉴参考图时，除替换主体与文案外，至少主动改变 2 个结构变量（轴线方向、物件节奏、主辅色相或容器形态），保留机制而非照搬骨架。",
   "【三联验收】成稿须核对原尺寸细节、信息流缩略图第一眼入口与去色灰度图视觉重量。",
 ].join("\n");
 
-// 26 high-leverage composition & image-type mechanisms distilled from visual design craft.
+// Keep the original A–Z codes stable for existing callers.
 export const VISUAL_METHODS: VisualMethod[] = [
   { code: "A", name: "顺着轮廓排字", keywords: ["顺形", "负空间", "轮廓", "拆字", "人物", "山谷"], usage: "沿手臂、山坡等可见方向线，把短标题拆为两个连读单元落于线两侧空处，说明文字单独对齐。", check: "缩到手机宽度仍按原顺序读出，脸部与轮廓转折清楚。" },
   { code: "B", name: "在明暗空处落字", keywords: ["暗面", "留白", "负空间", "建筑", "克制", "窗影"], usage: "选背景纹理少、亮度稳定的区域定字色，主标题落入净空，辅助信息贴近一条画面边线。", check: "眯眼仍看得见主字，笔画不跨高反差边缘。" },
@@ -57,6 +146,7 @@ export const VISUAL_METHODS: VisualMethod[] = [
   { code: "X", name: "让道具说明产品", keywords: ["静物", "产品", "商品", "托举", "道具", "电商", "主图"], usage: "选与产品弧度或成分呼应的道具托举主体，露出接触位置，识别面正对清晰。", check: "着力点真实，标签、瓶口或核心特征无遮挡。" },
   { code: "Y", name: "让文字稳住有纹理的背景", keywords: ["纯文字", "中轴", "质感底", "纸纹", "纹理", "极简"], usage: "标题、副题与日期沿中轴成组，纹理向边角退让，保证文字区明度相对均匀。", check: "最细笔画在真实显示尺寸下不被底纹吞掉。" },
   { code: "Z", name: "让图案进入人物和场景", keywords: ["插画", "花卉", "布料", "装饰", "叙事", "国风"], usage: "用重复纹样连接人物与背景，在轮廓交界改变疏密，在脸部与核心物件周围减密。", check: "先认出人物剪影与表情，再读到图案细节。" },
+  ...VISUAL_IDEAS,
 ];
 
 // Curated bilingual visual craft lexicon distilled from Visual Taste Atlas (72 high-frequency terms).
@@ -156,6 +246,77 @@ function escapeRegExp(str: string): string {
   return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+const ideaLabel = (idea: VisualIdea) => "画面手法 · " + idea.name;
+
+export function selectedVisualIdea(value: string) {
+  const lines = value.split("\n");
+  return VISUAL_IDEAS.find(idea => lines.includes(ideaLabel(idea)));
+}
+
+// The selection lives in the editable brief and travels with saved projects.
+export function withVisualIdea(value: string, name?: string) {
+  const lines = value.split("\n").filter(line => !VISUAL_IDEAS.some(idea => line === ideaLabel(idea)));
+  const choice = VISUAL_IDEAS.find(idea => idea.name === name);
+  if (choice) {
+    if (lines.length === 1 && !lines[0]) lines.pop();
+    lines.push(ideaLabel(choice));
+  }
+  return lines.join("\n");
+}
+
+const negative = /(?:禁止|禁用|严禁|不要|不用|不加|不能|不得|不许|不可|不做|不想|避免|去掉|取消|别用|无需)/;
+const ideaTriggers = VISUAL_IDEAS.map(idea => ({
+  idea,
+  banned: new RegExp(
+    negative.source + "(?:再|添加|使用|采用|做|加|任何|出现|让|主体|主角|用)*(?:" +
+    [idea.name, ...idea.keywords].map(escapeRegExp).join("|") + ")",
+  ),
+}));
+
+const fixedComposition = /(?:只|仅)(?:改|动|修改)(?:文字|字|文案|价格|价签)|不动底图|不改图|保持原样|不改构图|构图锁定|纯文字|纯白底|白底图|整理画布|画布排版|只写(?:文案|脚本)/;
+
+// A rejected request must not come back through a looser A–Z keyword match
+// or a colour/composition term such as “Single accent color”.
+function restrictSuggestions(query: string) {
+  const constraints = layoutConstraints(query).replace(/[ \t]/g, "");
+  return fixedComposition.test(constraints) || ideaTriggers.some(({ idea, banned }) =>
+    banned.test(constraints) || (idea.avoid.test(constraints) &&
+      (constraints.includes(idea.name) || idea.keywords.some(word => constraints.includes(word)) ||
+       idea.cue?.test(constraints) || (idea.code === "accent" && /跳色|撞色/.test(constraints)))),
+  );
+}
+
+export function matchVisualIdea(brief: string, context = ""): VisualIdea | undefined {
+  const constraints = layoutConstraints(brief, context).replace(/[ \t]/g, "");
+  if (fixedComposition.test(constraints)) return;
+  const picked = selectedVisualIdea(brief);
+  const request = brief
+    .replace(/(?:禁忌|避开的处理)[^\n·/]*|(?:标题|文案|标语|品名)[为：:\s]*[「“《"][^」”》"\n]*[」”》"]/g, "")
+    .replace(/(?:标题|文案|标语|品名)\s*[为：:][^，,。；;\n]*/g, "")
+    .replace(/[ \t]/g, "")
+    .split(/([，,。；;\n、])/)
+    .map(clause => clause.split(negative, 1)[0])
+    .join("");
+  let suggested: VisualIdea | undefined;
+  for (const { idea, banned } of ideaTriggers) {
+    if ((picked && picked !== idea) || idea.avoid.test(constraints) || banned.test(constraints)) continue;
+    if (picked || request.includes(idea.name)) {
+      suggested = idea;
+      break;
+    }
+    if (!suggested && (idea.keywords.some(kw => request.includes(kw)) || idea.cue?.test(request))) suggested = idea;
+  }
+  const example = suggested?.examples?.find(e => e.when.test(request));
+  return suggested && example ? { ...suggested, usage: suggested.usage + example.action } : suggested;
+}
+
+export function applyVisualIdea(prompt: string, idea: VisualIdea | undefined) {
+  const content = withVisualIdea(prompt).split("\n")
+    .filter(line => !VISUAL_IDEAS.some(i => line === "构图复查 · " + i.check)).join("\n");
+  if (!idea || VISUAL_IDEAS.some(i => content.includes(i.usage))) return content;
+  return [content, idea.usage].filter(Boolean).join("\n");
+}
+
 function containsKeyword(normalizedQuery: string, rawKeyword: string): boolean {
   const kw = normalizeQuery(rawKeyword);
   if (kw.length < 2) return false;
@@ -167,7 +328,7 @@ function containsKeyword(normalizedQuery: string, rawKeyword: string): boolean {
 
 export function matchVisualTerms(
   query: string,
-  options?: { limit?: number; isVideo?: boolean },
+  options?: { limit?: number; isVideo?: boolean; context?: string },
 ): VisualTerm[] {
   const limit = Math.max(0, Math.min(12, options?.limit ?? 4));
   if (!limit) return [];
@@ -176,8 +337,10 @@ export function matchVisualTerms(
 
   const explicitlyMentionsPrint = /纸|印刷|烫金|烫银|烫箔|击凸|压凹|压纹|礼盒|包装|画册|名片|请柬|专色|哑膜|uv/.test(normalized);
 
+  const restricted = !options?.isVideo && restrictSuggestions(query + "\n" + (options?.context || ""));
   const scored: Array<{ score: number; index: number; term: VisualTerm }> = [];
   VISUAL_TERMS.forEach((term, index) => {
+    if (restricted && (term.domain === "composition" || term.domain === "motion")) return;
     if (options?.isVideo && term.domain === "print" && !explicitlyMentionsPrint) return;
     let score = 0;
     if (containsKeyword(normalized, term.zh)) score += 6;
@@ -196,7 +359,7 @@ export function matchVisualTerms(
 
 export function matchVisualMethods(
   query: string,
-  options?: { limit?: number; excludeCodes?: string[] },
+  options?: { limit?: number; excludeCodes?: string[]; context?: string },
 ): VisualMethod[] {
   const limit = Math.max(0, Math.min(8, options?.limit ?? 3));
   if (!limit) return [];
@@ -204,10 +367,13 @@ export function matchVisualMethods(
   if (normalized.length < 2) return [];
 
   const excluded = new Set((options?.excludeCodes ?? []).map((c) => c.toUpperCase()));
+  const idea = matchVisualIdea(query, options?.context);
+  if (idea && !excluded.has(idea.code.toUpperCase())) return [idea];
+  if (restrictSuggestions(query + "\n" + (options?.context || ""))) return [];
   const scored: Array<{ score: number; index: number; method: VisualMethod }> = [];
 
   VISUAL_METHODS.forEach((method, index) => {
-    if (excluded.has(method.code)) return;
+    if ("group" in method || excluded.has(method.code)) return;
     let score = 0;
     if (containsKeyword(normalized, method.name)) score += 6;
     for (const kw of method.keywords) {
@@ -224,15 +390,16 @@ export function matchVisualMethods(
 
 export function formatVisualCraftHint(
   query: string,
-  options?: { isVideo?: boolean; includeMethods?: boolean; termLimit?: number; methodLimit?: number },
+  options?: { isVideo?: boolean; includeMethods?: boolean; termLimit?: number; methodLimit?: number; context?: string },
 ): string {
   const terms = matchVisualTerms(query, {
     limit: options?.termLimit ?? 4,
     isVideo: options?.isVideo,
+    context: options?.context,
   });
   const methods =
     options?.includeMethods && !options?.isVideo
-      ? matchVisualMethods(query, { limit: options?.methodLimit ?? 2 })
+      ? matchVisualMethods(query, { limit: options?.methodLimit ?? 2, context: options.context })
       : [];
 
   const lines: string[] = [];
@@ -245,7 +412,8 @@ export function formatVisualCraftHint(
   }
   if (methods.length) {
     lines.push(
-      "可参考构图与图文机制（借鉴时至少改 2 个结构变量）：" +
+      ("group" in methods[0] ? "按本次构图要求写出可见动作，保留商品和品牌约束，不在图中写手法名称。" :
+      "可参考构图与图文机制（借鉴时至少改 2 个结构变量）：") +
         methods.map((m) => `${m.name}（${m.usage}）`).join("；"),
     );
   }

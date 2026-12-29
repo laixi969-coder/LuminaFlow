@@ -1,5 +1,6 @@
 import { layoutMeasurements } from "./designMeasurements";
 import { layoutChoices, graphicBrief, layoutSuggestion } from "@/data/visualLayout";
+import { matchVisualIdea, VISUAL_IDEAS, withVisualIdea } from "@/data/visualCraft";
 import { isDesignReview, visualLayout } from "@/data/designReviewSkills";
 import { referenceInstructions, type InputImage } from "./references";
 import { OFFICIAL_SKILLS, SKILL_CATEGORIES } from "@/data/skills";
@@ -61,6 +62,9 @@ export function getWorkflow(skill: SkillDefinition): SkillWorkflow {
   };
 }
 
+export const ideaSkills = new Set(["poster-production", "visual-prompt-studio", "brand-key-visual", "aesthetic-direction"]);
+const ideaSearch = VISUAL_IDEAS.flatMap(i => [i.group, i.name, ...i.keywords]).join(" ");
+
 export function searchSkills(skills: SkillDefinition[], query: string) {
   const words = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return skills;
@@ -70,6 +74,7 @@ export function searchSkills(skills: SkillDefinition[], query: string) {
       skill.category,
       skill.description,
       skill.positiveTrigger,
+      ideaSkills.has(skill.id) ? ideaSearch : "",
       ...(skill.workflow?.deliverables.map((d) => d.name) || []),
     ]
       .join(" ")
@@ -83,6 +88,13 @@ export function slashQuery(value: string) {
     value.match(/(?:^|\s|[\u3000-\u9fff])\/([^/\s]*)$/u)?.[1] ??
     (value.endsWith("/") ? "" : null)
   );
+}
+
+export function applySkillQuery(value: string, skill: SkillDefinition, fallback = "") {
+  const query = slashQuery(value);
+  const brief = (query === null ? value : value.replace(/\/[^/\s]*$/, "")).trim() || fallback;
+  const idea = query && ideaSkills.has(skill.id) && matchVisualIdea(query);
+  return idea ? withVisualIdea(brief, idea.name) : brief;
 }
 
 export interface WorkflowBrief {
@@ -104,13 +116,17 @@ export interface WorkflowAction {
   connectToPrev?: boolean;
 }
 
-export function previewLayout(request: string, brand?: BrandKit | null, preference?: string) {
-  const context = [
+export function designConstraints(brand?: BrandKit | null, preference?: string) {
+  return [
     brand?.toneOfVoice,
     brand?.forbiddenRules && "禁忌 " + brand.forbiddenRules,
     ...(brand?.rules ?? []).map(r => r.text),
     preference,
   ].filter(Boolean).join("\n");
+}
+
+export function previewLayout(request: string, brand?: BrandKit | null, preference?: string) {
+  const context = designConstraints(brand, preference);
   return [layoutSuggestion(request, context), layoutMeasurements(request)].filter(Boolean).join("\n");
 }
 
@@ -120,7 +136,7 @@ export function planSkill(
 ): WorkflowAction[] {
   const workflow = getWorkflow(skill);
   const brand = brief.brand;
-  const context = [
+  const rawContext = [
     brief.subject.trim(),
     brief.details.trim(),
     brief.references?.length ? referenceInstructions(brief.references) : brief.reference && "参考素材 · " + brief.reference.name,
@@ -142,7 +158,10 @@ export function planSkill(
     .filter(Boolean)
     .join("\n");
   const request = [brief.subject, brief.details].join("\n");
-  const layoutContext = [context, skill.styleProfile && formatStyleProfile(skill.styleProfile)].filter(Boolean).join("\n");
+  const layoutContext = [rawContext, skill.styleProfile && formatStyleProfile(skill.styleProfile)].filter(Boolean).join("\n");
+  const idea = matchVisualIdea(request, layoutContext);
+  const context = idea ? rawContext : withVisualIdea(rawContext);
+  const ideaBrief = idea && (ideaSkills.has(skill.id) || skill.id === visualLayout.id || skill.id === "critique-composition");
   const plan: WorkflowAction[] = [
     {
       nodeType: "text",
@@ -154,6 +173,8 @@ export function planSkill(
         ...workflow.steps.map((s, i) => i + 1 + ". " + s),
         "交付核对",
         ...workflow.checks,
+        ideaBrief && skill.responseMode === "visual-text" && "构图建议 · " + idea.usage,
+        ideaBrief && "构图复查 · " + idea.check,
         skill.id === visualLayout.id && previewLayout(request, brand, brief.preference),
       ].filter(Boolean).join("\n"),
     },
@@ -163,12 +184,15 @@ export function planSkill(
     // Image-only workflows bypass the director. Send actions, never the method catalogue.
     const graphic = output.nodeType === "image" && (skill.source === "official" || skill.styleProfile) &&
       graphicBrief.test([skill.name, output.name, request].join(" "));
-    const adjustments = graphic ? layoutChoices(request, layoutContext + "\n" + output.instruction) : [];
+    const constraints = layoutContext + "\n" + output.instruction;
+    const imageIdea = graphic && idea && matchVisualIdea(request, constraints);
+    const adjustments = graphic ? layoutChoices(request, imageIdea && imageIdea.code === "space" ? constraints + "\n有意留白" : constraints) : [];
     // The server supplies the built-in review instructions. Only show the editable brief.
     const directions = isDesignReview(skill) ? context : [
-      context,
+      output.nodeType === "image" ? withVisualIdea(context) : context,
       ...(skill.source === "custom" || skill.id === "live-graphics" ? [skillInstructions(skill)] : []),
       output.instruction,
+      ...(imageIdea ? [imageIdea.usage] : []),
       ...adjustments.map(({ method }) => method.action),
       "验收 · " + workflow.checks.join(" / "),
     ].join("\n");

@@ -16,8 +16,12 @@ const {
 const {
   VISUAL_TERMS,
   VISUAL_METHODS,
+  VISUAL_IDEAS,
   matchVisualTerms,
   matchVisualMethods,
+  matchVisualIdea,
+  selectedVisualIdea,
+  withVisualIdea,
   formatVisualCraftHint,
 } = load("@/data/visualCraft");
 const { publicConnection } = load("@/lib/providers/addresses");
@@ -180,8 +184,8 @@ test("measureSpace guards transparent pixels, boundary clamps, protect overlaps,
 });
 
 test("visualCraft lexicon and methods are structurally valid, noise-free, and domain-aware", () => {
-  assert.equal(VISUAL_METHODS.length, 26);
-  assert.equal(new Set(VISUAL_METHODS.map((m) => m.code)).size, 26);
+  assert.equal(VISUAL_METHODS.length, 26 + VISUAL_IDEAS.length);
+  assert.equal(new Set(VISUAL_METHODS.map((m) => m.code)).size, VISUAL_METHODS.length);
   assert.equal(new Set(VISUAL_TERMS.map((t) => t.id)).size, VISUAL_TERMS.length);
 
   for (const term of VISUAL_TERMS) {
@@ -213,6 +217,91 @@ test("visualCraft lexicon and methods are structurally valid, noise-free, and do
 
   const portraitMethods = matchVisualMethods("人像杂志封面，前景压字遮挡", { limit: 2 });
   assert.equal(portraitMethods[0].code, "C");
+});
+
+const briefs = [
+  ["用色彩抢焦点", "跳色聚焦", "配色锁定"],
+  ["把大小差拉开", "大小对比", "保持比例"],
+  ["把画面斜过来", "倾斜构图", "中轴对称"],
+  ["让主体冲出画面", "破版出框", "不要边框"],
+  ["用动态线条", "动态线条", "禁忌 线条、点阵"],
+  ["把留白留给主角", "留白聚焦", "必须满版"],
+  ["只留一个记忆点", "图形合并", "实物保真"],
+  ["把卖点放大到离谱", "比例夸张", "真实比例"],
+  ["用画面表现声音", "感官可视化", "禁止特效"],
+];
+
+test("the nine composition briefs outrank generic poster keywords and honor locks", () => {
+  assert.equal(VISUAL_IDEAS.length, briefs.length);
+  for (const [cue, name, lock] of briefs) {
+    const prompt = "做一张商业创意海报，产品主图，" + cue;
+    assert.deepEqual(matchVisualMethods(prompt).map(m => m.name), [name]);
+    assert.equal(matchVisualIdea(prompt, lock), undefined, lock);
+    assert.equal(matchVisualIdea("海报，避免使用" + name), undefined);
+    assert.equal(matchVisualIdea("标题「" + name + "」"), undefined);
+    assert.equal(matchVisualIdea("海报", name), undefined);
+  }
+  for (const text of [
+    "留白给标题", "给音箱做一张海报", "整理画布节点，倾斜构图", "只改价签，保留原来的大小对比",
+    "海报标题：冲出画面", "猫咪海报，不要让主体冲出画面", "音箱海报，不要突出低音", "骑行海报，不要速度感",
+  ])
+    assert.equal(matchVisualIdea(text), undefined);
+  assert.match(matchVisualIdea("音箱海报，突出低音").usage, /波纹/);
+  const perfume = matchVisualIdea("香水海报，突出香气");
+  assert.match(perfume.usage, /香气/);
+  assert.doesNotMatch(perfume.usage, /水面|声源/);
+  assert.doesNotMatch(formatVisualCraftHint("海报，单点跳色", { includeMethods: true, context: "配色锁定" }), /跳色|醒目主色/);
+  assert.doesNotMatch(formatVisualCraftHint("海报，不要对角线构图", { includeMethods: true }), /对角线/);
+});
+
+test("a manual choice replaces only the selection and can be cleared to restore automatic matching", () => {
+  const original = "滑板封面，斜向色带\n保留服装颜色";
+  assert.equal(matchVisualIdea(original).name, "倾斜构图");
+  const first = withVisualIdea(original, "动态线条");
+  assert.equal(matchVisualIdea(first).name, "动态线条");
+  assert.equal(matchVisualIdea(first, "禁止线条"), undefined);
+  const next = withVisualIdea(first, "破版出框");
+  assert.equal(selectedVisualIdea(next).name, "破版出框");
+  assert.equal(withVisualIdea(next, "破版出框"), next);
+  assert.equal(withVisualIdea(next), original);
+});
+
+test("skill search, canvas, director image submission and review carry the same selected idea", () => {
+  const { planSkill, searchSkills, applySkillQuery } = load("@/lib/skills/workflow");
+  const { skills, routeSkills } = load("@/lib/director/routing");
+  const { makePlan, verifyPlan, cost } = load("@/lib/director/plan");
+  const { mediaPrompt } = load("@/lib/director/run");
+  const poster = skills.get("poster-production");
+  for (const [, name, lock] of briefs) {
+    const idea = VISUAL_IDEAS.find(i => i.name === name);
+    assert.ok(searchSkills([...skills.values()], name).includes(poster));
+    const request = applySkillQuery("给春茶做一张海报，售价28元 /" + name, poster);
+    assert.equal(selectedVisualIdea(request).name, name);
+    const brief = { subject: "春茶", details: request };
+    const image = brand => planSkill(poster, { ...brief, brand }).find(n => n.nodeType === "image");
+    assert.ok(image().prompt.includes(idea.usage));
+    assert.ok(!image({forbiddenRules: lock}).prompt.includes(idea.usage));
+    for (const mode of ["live", "preview"]) {
+      const p = makePlan({ request, selection: routeSkills(request), mode, strategy: "auto" });
+      const plan = verifyPlan(p);
+      assert.equal(cost(plan.steps), 11);
+      assert.equal(plan.title, "春茶");
+      const s = plan.steps.find(t => t.action === "image");
+      const visual = plan.steps.find(t => t.skill === "visual-prompt-studio");
+      const review = plan.steps.find(t => t.skill === "visual-layout");
+      assert.ok(visual.instruction.includes(idea.usage));
+      assert.ok(review.instruction.includes(idea.check));
+      const upstream = p.nodes.filter(n => s.inputs.includes(n.id));
+      upstream.find(n => n.id === visual.id).data.content = "商业摄影";
+      const prompt = mediaPrompt(p, s, upstream, request);
+      assert.match(prompt, /无字底图/);
+      assert.doesNotMatch(prompt, /28元|画面手法/);
+      assert.equal(prompt.split(idea.usage).length, 2, name);
+      assert.ok(!prompt.includes(idea.check));
+      upstream.find(n => n.id === visual.id).data.content = idea.usage;
+      assert.equal(mediaPrompt(p, s, upstream, request).split(idea.usage).length, 2);
+    }
+  }
 });
 
 test("rewrite-prompt and agent inject matched visual craft terms without polluting lipsync or video rules", async () => {

@@ -5,6 +5,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { referenceLimit } from "@/lib/skills/references";
 import { studioImages } from "@/data/studioImages";
+import { applyVisualIdea, matchVisualIdea, VISUAL_IDEAS } from "@/data/visualCraft";
 import { FormData } from "undici";
 import { buildDemoVisualDataUrl, resolveProviders } from "@/lib/providers";
 import {
@@ -31,6 +32,7 @@ interface GenerateRequestBody {
   model?: string;
   count?: number;
   requireLive?: boolean;
+  promptReady?: boolean;
   requireReference?: boolean;
   referenceImageUrl?: string;
   additionalImages?: string[];
@@ -190,10 +192,11 @@ async function handlePOST(req: Request) {
     )
       return NextResponse.json({ error: "附加参考图格式或数量无效", submitted: false }, { status: 400 });
     const styleReferenceUrl = live && !isVideoApp && body.styleReferenceUrl !== body.referenceImageUrl ? await studioReference(body.styleReferenceUrl) : undefined;
-    let cleanPrompt = enrichPromptWithMeta(
-      (prompt || `${appName} commercial studio visual`).trim(),
-      extraMeta
-    );
+    const raw = (prompt || `${appName} commercial studio visual`).trim();
+    // A director step has already applied its own constraints and selected
+    // concept. Never reinterpret its references, script or revision history.
+    const compose = !body.promptReady && (appSlug === "image-generate" || appSlug === "poster-remake");
+    let cleanPrompt = enrichPromptWithMeta(compose ? applyVisualIdea(raw, matchVisualIdea(raw)) : raw, extraMeta);
     const safeCount = Math.min(Math.max(Number(count) || 1, 1), 9);
 
     // ===============================================================
@@ -465,6 +468,7 @@ async function handlePOST(req: Request) {
       : null;
 
     const paletteCycle = [accentHex, "#e5a03b", "#2fd3c5", "#35c48b", "#d9822b", "#7c98b6"];
+    const study = compose ? VISUAL_IDEAS.find(i => cleanPrompt.includes(i.usage)) : undefined;
 
     const outputs = slotLabels && slotLabels.length > 0
       ? slotLabels.map((slot, i) =>
@@ -479,9 +483,10 @@ async function handlePOST(req: Request) {
       : Array.from({ length: safeCount }).map((_, i) =>
           buildDemoVisualDataUrl({
             title: `${appName}${safeCount > 1 ? ` · #${i + 1}` : ""}`,
-            subtitle: cleanPrompt,
+            subtitle: study ? study.name + "示意" : cleanPrompt,
             aspectRatio,
             accentHex: paletteCycle[i % paletteCycle.length],
+            ideaCode: study?.code,
             badge: isVideoApp ? "DEMO VIDEO FRAME" : "DEMO STUDIO FRAME",
           })
         );

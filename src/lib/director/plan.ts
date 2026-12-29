@@ -35,10 +35,11 @@ import {
   type Cut,
 } from "./brief";
 import { visualLayout } from "@/data/designReviewSkills";
+import { matchVisualIdea, withVisualIdea, type VisualIdea } from "@/data/visualCraft";
 import { graphicBrief } from "@/data/visualLayout";
 import { sourceStamp } from "@/lib/artwork/layout";
 import type { BrandKit, CanvasProject, StudioNode, StudioEdge } from "@/types/studio";
-import { getWorkflow, previewLayout } from "@/lib/skills/workflow";
+import { designConstraints, getWorkflow, ideaSkills, previewLayout } from "@/lib/skills/workflow";
 import type { InputImage } from "@/lib/skills/references";
 import { production, readGuides, readSelection, skills, isReviewOnly } from "./routing";
 
@@ -49,6 +50,7 @@ export type DirectorStep = {
   purpose?: "concept" | "judge" | "script" | "film" | "revision" | "copy" | "guide";
   shot?: number;
   layoutPriority?: "title-first" | "price-first";
+  visualIdea?: string;
   expectedRatio?: string;
   width?: number;
   height?: number;
@@ -136,6 +138,7 @@ const requestedProduct = (request: string) =>
     )?.[1]
     ?.trim();
 export function initialTitle(request: string) {
+  request = withVisualIdea(request);
   const specified =
     request.match(/(?<!副)(?:主标题|标题)\s*[:：为]?\s*[「“《"]([^」”》"]{1,60})[」”》"]/)?.[1] ||
     request.match(/(?<!副)(?:主标题|标题)\s*[:：为]\s*([^，。；,\n]{1,60})/)?.[1];
@@ -314,7 +317,7 @@ export function stepBuilder(
     parents: string[],
     deliver = false,
     aspectRatio?: string,
-    options: Pick<DirectorStep, "purpose" | "shot" | "expectedRatio" | "width" | "height" | "formats"> & {
+    options: Pick<DirectorStep, "purpose" | "shot" | "expectedRatio" | "width" | "height" | "formats" | "visualIdea"> & {
       seconds?: number;
     } = {},
   ) {
@@ -356,6 +359,7 @@ export function stepBuilder(
       width: options.width,
       height: options.height,
       formats: options.formats,
+      ...(options.visualIdea && { visualIdea: options.visualIdea }),
     });
     return id;
   }
@@ -363,7 +367,7 @@ export function stepBuilder(
     target: string,
     name: string,
     refs: string[],
-    options: { anchor?: string; layout?: string[] } = {},
+    options: { anchor?: string; layout?: string[]; idea?: VisualIdea } = {},
   ) {
     const { anchor, layout } = options;
     const original = refs.find((id) => nodes.find((n) => n.id === id)?.data.referenceRole === "商品外观");
@@ -389,6 +393,8 @@ export function stepBuilder(
           skills.get(check)!.description,
           check === visualLayout.id &&
             "对照上游视觉方案和字阶决策核查实际画面，不把意向当成证据。在 reason 中给出区域、证据和最小改动。独立文字层只能切换标题和价格优先级，其他文字层问题转人工。",
+          check === visualLayout.id && options.idea &&
+            "核查「" + options.idea.name + "」并在焦点或缩略图依据中说明实际表现。" + options.idea.check,
           anchor && "与首镜对照，商品、角色、光色应保持一致。",
         ]
           .filter(Boolean)
@@ -461,6 +467,8 @@ function compilePlan(
 ) {
   if (!request.trim() || request.length > 2000) throw Error("请填写 1 至 2000 字的项目需求");
   const ids = readSelection(selection, request);
+  const constraints = designConstraints(brand, preference);
+  const idea = matchVisualIdea(request, constraints);
   const offer = ids.includes("poster-production") || mentionsOffer(request) ? readOffer(request) : undefined;
   productName ||= requestedProduct(request);
   if (!productName && onlyText(request)) {
@@ -521,7 +529,7 @@ function compilePlan(
     status: "done",
     label: "项目简报",
     content: [
-      request,
+      idea ? request : withVisualIdea(request),
       product,
       facts && copyGuidance(facts),
       offer && "锁定价签 " + (offer.display ? "¥" + offer.display : "不显示金额"),
@@ -577,7 +585,7 @@ function compilePlan(
       ? previewLayout(
           request,
           brand,
-          [preference, memory || (brand && brandMemory)].filter(Boolean).join("\n"),
+          [preference, memory || (brand && brandMemory), idea?.code === "space" && "有意留白"].filter(Boolean).join("\n"),
         )
       : "";
   let direction = brief,
@@ -643,6 +651,7 @@ function compilePlan(
         layoutSkills.length &&
           "对平面稿应用视觉排版诊断。沿用选定的审美方向和专项策划中的硬约束，交代阅读顺序、构图轴、净空和保留项，只写选定的画面指令。",
         layoutSkills.length && layoutAdvice,
+        layoutSkills.length && idea && "平面稿采用「" + idea.name + "」。" + idea.usage,
         layoutSkills.includes("poster-production") &&
           !/无字|纯图|不加字/.test(request) &&
           "可编辑海报只做无字底图，按商品轮廓与构图预留连续的中文排字空间，不遮挡主体。",
@@ -808,12 +817,12 @@ function compilePlan(
         const inputs = creative
           ? [direction, ...(script ? [script] : []), ...(frame ? [frame] : refs)]
           : [brief, ...refs, ...(id === visualLayout.id ? reviews : [])];
-        const directions =
-          id === visualLayout.id
-            ? [layoutAdvice, "按项目简报和待审稿给出视觉排版优化单，沿用上游核算和已确认的约束。"]
-                .filter(Boolean)
-                .join("\n")
-            : task;
+        const directions = [
+          id === visualLayout.id ? layoutAdvice : "",
+          id === visualLayout.id ? "按项目简报和待审稿给出视觉排版优化单，沿用上游核算和已确认的约束。" : task,
+          idea && (id === visualLayout.id || id === "critique-composition") && "构图复查 · " + idea.check,
+          idea && ideaSkills.has(id) && idea.usage,
+        ].filter(Boolean).join("\n");
         const t = step(id, "write", title, directions, inputs, true);
         if (!creative) reviews.push(t);
         if (!creative || copy) checkCopy(id, t);
@@ -842,17 +851,22 @@ function compilePlan(
         const prompt = posterLayers
           ? "只生成无字底图，保护商品与包装细节。依照视觉方向在主体之外保留连续低纹理字区，文案与标志由独立图层叠加。"
           : [instruction, flow.steps[0], flow.checks.join("。")].filter(Boolean).join("。");
+        // Editable bases omit the original brief. Keep the selected action on
+        // this image, independent of whether the text model repeats it.
+        const imageIdea = layoutSkills.includes(id) && idea
+          ? matchVisualIdea(request, constraints + "\n" + instruction) : undefined;
         const sources = output.usePreviousImage && frame ? [frame] : refs;
         frame = step(
           id,
           "image",
           posterLayers ? (outputs.length > 1 ? name + " · 底图" : "海报底图") : name,
-          posterLayers && outputs.length > 1 ? prompt + " " + instruction : prompt,
+          [prompt, posterLayers && outputs.length > 1 && instruction, imageIdea?.usage].filter(Boolean).join(" "),
           [visual, ...sources, ...(script ? [script] : [])],
           !posterLayers,
           specificRatio || (ids.length === 1 && ratio) || output.aspectRatio || "3:4",
           {
             expectedRatio: specificRatio,
+            visualIdea: imageIdea?.code,
             width,
             height,
             formats:
@@ -881,7 +895,7 @@ function compilePlan(
             { expectedRatio: specificRatio, width, height, formats: deliverFormats },
           );
         }
-        review(target, name, refs, { layout: layoutSkills.includes(id) ? layoutInputs : undefined });
+        review(target, name, refs, { layout: layoutSkills.includes(id) ? layoutInputs : undefined, idea: imageIdea });
       } else {
         const source = frame ? [frame] : refs.slice(0, 1);
         const clip = step(

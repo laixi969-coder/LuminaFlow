@@ -18,7 +18,9 @@ import {
 } from "lucide-react";
 import { SKILL_CATEGORIES } from "@/data/skills";
 import {
+  designConstraints,
   getWorkflow,
+  ideaSkills,
   nextDesignSkills,
   previewLayout,
   readSkillFile,
@@ -31,6 +33,7 @@ import {
 } from "@/lib/skills/workflow";
 import { SkillPreview } from "./TaskStarts";
 import { ReferenceRoles } from "./ReferenceRoles";
+import { VisualIdeaPicker } from "./VisualIdeaPicker";
 import { layoutFamilies } from "@/data/visualLayout";
 import { visualLayout } from "@/data/designReviewSkills";
 import { referenceLimit, type InputImage } from "@/lib/skills/references";
@@ -391,6 +394,12 @@ function RunBrief({
           </select>
         </label>
       </div>
+      {ideaSkills.has(skill.id) && (
+        <VisualIdeaPicker
+          brief={[subject, details].join("\n")} value={details} onChange={setDetails}
+          constraints={designConstraints(brand, designPreference)} maxLength={3500}
+        />
+      )}
       {skill.id === visualLayout.id && (
         <section aria-label="排版手法预演" className="space-y-2 border-l-2 border-[var(--accent)] pl-3 text-sm leading-relaxed">
           <h4 className="font-semibold">排版手法预演</h4>

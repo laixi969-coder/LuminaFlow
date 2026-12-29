@@ -4,7 +4,7 @@ import { NextResponse } from "next/server";
 import { resolveProviders } from "@/lib/providers";
 import { ProviderPolicyError, providerUrlOptions, fetchModel } from "@/lib/providers/mediaAdapters";
 import { IMAGE_REWRITE_SYSTEM_PROMPT, VIDEO_REWRITE_SYSTEM_PROMPT } from "@/data/directorAndAestheticSkills";
-import { formatVisualCraftHint, matchVisualTerms } from "@/data/visualCraft";
+import { applyVisualIdea, formatVisualCraftHint, matchVisualIdea, matchVisualTerms } from "@/data/visualCraft";
 import type { ApiProviderConfig } from "@/types/studio";
 
 const VIDEO_REWRITE_SLUGS = new Set(["video-generate", "director", "video-edit", "video-remake"]);
@@ -45,6 +45,8 @@ async function handlePOST(req: Request) {
 
     const isVideoRewrite = Boolean(body.appSlug && VIDEO_REWRITE_SLUGS.has(body.appSlug));
     const craftQuery = `${rawPrompt}\n${context}`.trim();
+    const compose = !body.appSlug || body.appSlug === "image-generate" || body.appSlug === "poster-remake";
+    const idea = compose && matchVisualIdea(rawPrompt, context);
 
     if (providers.llm.isLive) {
       const options = providerUrlOptions("llm", providers.llm.baseUrl);
@@ -53,7 +55,7 @@ async function handlePOST(req: Request) {
           ? ""
           : formatVisualCraftHint(craftQuery, {
               isVideo: isVideoRewrite,
-              includeMethods: !isVideoRewrite && body.appSlug !== "region",
+              includeMethods: compose || (!isVideoRewrite && body.appSlug !== "region" && !matchVisualIdea(craftQuery)),
             });
       const sys = [
         `目标应用：「${appName}」。`,
@@ -99,7 +101,9 @@ async function handlePOST(req: Request) {
     const seed = rawPrompt || "极简阳极氧化铝质感旗舰商品";
     const isVertical = context.includes("9:16");
     let rewritten = "";
-    if (body.appSlug === "lipsync") {
+    if (idea) {
+      rewritten = applyVisualIdea([seed, context].filter(Boolean).join("\n"), idea);
+    } else if (body.appSlug === "lipsync") {
       rewritten = `每天都在被细节打动！${seed}，三秒上手真实体验，质感与实用一次到位，评论区告诉我你最心动的配色。`;
     } else if (body.appSlug === "poster-remake") {
       const terms = matchVisualTerms(craftQuery, { limit: 2 }).map((t) => t.zh);

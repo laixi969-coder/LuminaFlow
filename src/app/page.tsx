@@ -8,7 +8,8 @@ import { ProductionExamples } from "@/components/ProductionExamples";
 import { ProjectList } from "@/components/ProjectList";
 import { productionName, projectTitle } from "@/lib/director/delivery";
 import { visualLayout } from "@/data/designReviewSkills";
-import { wantsLayoutReview } from "@/data/visualLayout";
+import { graphicBrief, wantsLayoutReview } from "@/data/visualLayout";
+import { applyVisualIdea, matchVisualIdea } from "@/data/visualCraft";
 import { brandHints, memoryInputs, undoMemory, type BrandMemory } from "@/lib/director/memory";
 import { startDirector } from "@/store/directorSessions";
 import { chosenDirection, makePlan, planSummary, pricePlan, isPriceRevision } from "@/lib/director/plan";
@@ -38,9 +39,13 @@ import {
 } from "lucide-react";
 import { TaskStarts, starterText } from "@/components/skills/TaskStarts";
 import { ReferenceRoles } from "@/components/skills/ReferenceRoles";
+import { VisualIdeaPicker } from "@/components/skills/VisualIdeaPicker";
 import { productReference, referenceInstructions, referenceLimit, type InputImage } from "@/lib/skills/references";
 import {
+  applySkillQuery,
+  designConstraints,
   getWorkflow,
+  ideaSkills,
   searchSkills,
   skillExample,
   skillInstructions,
@@ -233,9 +238,8 @@ export default function HomePage() {
   const handlePickSkill = (sk: SkillDefinition) => {
     setSelectedSkill(sk);
     setSlashMenuOpen(false);
-    const current =
-      !slashMenuOpen || slashQuery(prompt) === null ? prompt.trim() : prompt.replace(/\/[^/\s]*$/, "").trim();
     const suggested = starterText(sk);
+    const current = slashMenuOpen ? applySkillQuery(prompt, sk, suggested) : prompt.trim();
     setPrompt(!current || current === lastSuggestion.current ? suggested : current);
     lastSuggestion.current = suggested.trim();
     setCreationMode("agent");
@@ -513,8 +517,9 @@ export default function HomePage() {
         (output) => output.nodeType === (isVid ? "video" : "image")
       )?.aspectRatio;
       const generationPrompt = [
-        intent,
+        isVid ? intent : applyVisualIdea(intent, matchVisualIdea(intent, designConstraints(activeBrandKit, designPreference))),
         referenceInstructions(images),
+        !isVid && activeBrandKit?.forbiddenRules && "禁忌 " + activeBrandKit.forbiddenRules,
         activeBrandKit?.rules?.map((r) => r.text).join("、"),
         selectedSkill && skillInstructions(selectedSkill),
         designPreference,
@@ -813,6 +818,15 @@ export default function HomePage() {
                 </div>
               )}
             </div>
+            {(directing
+              ? !reprice && graphicBrief.test(prompt) && !onlyText(prompt) && !isReviewOnly(prompt)
+              : planning ? (selectedSkill ? ideaSkills.has(selectedSkill.id) : graphicBrief.test(prompt)) : creationMode === "image"
+            ) && (
+              <VisualIdeaPicker
+                brief={prompt} value={prompt} onChange={handlePromptChange}
+                constraints={designConstraints(activeBrandKit, designPreference)} maxLength={directing ? 2000 : undefined}
+              />
+            )}
             {directing && (
               <div className="space-y-3 px-1">
                 <div className="flex flex-wrap gap-2">

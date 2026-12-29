@@ -87,7 +87,7 @@ import { TEMPLATES } from "@/data/templates";
 import { reviewImages } from "@/lib/skills/referenceStyle";
 import { wantsLayoutReview } from "@/data/visualLayout";
 import { isDesignReview, visualLayout } from "@/data/designReviewSkills";
-import { nextDesignSkills, searchSkills, skillExample, slashQuery } from "@/lib/skills/workflow";
+import { applySkillQuery, nextDesignSkills, searchSkills, skillExample, slashQuery } from "@/lib/skills/workflow";
 import type {
   CanvasNodeType,
   SkillDefinition,
@@ -2181,7 +2181,7 @@ export function CanvasEditor({ projectId }: CanvasEditorProps) {
                           key={sk.id}
                           onClick={() => {
                             setActiveSkill(sk);
-                            setChatInput((prev) => prev.replace(/\/[^/\s]*$/, ""));
+                            setChatInput((prev) => applySkillQuery(prev, sk));
                             setSlashChatOpen(false);
                           }}
                           className="flex w-full flex-col rounded-lg px-2.5 py-1.5 text-left text-xs hover:bg-[var(--panel-2)]"
